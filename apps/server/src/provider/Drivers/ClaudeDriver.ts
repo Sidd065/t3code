@@ -73,6 +73,7 @@ import {
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
+import { withTokenLimits } from "../../fork/claudeTokenLimits.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
@@ -441,6 +442,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.flatMap((enrichedSnapshot) => publishSnapshot(enrichedSnapshot)),
         ),
     }).pipe(
+      Effect.flatMap(
+        withTokenLimits({
+          instanceId,
+          environment: processEnv,
+          cacheDir: host.paths.providerStatusCacheDir,
+        }),
+      ),
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({

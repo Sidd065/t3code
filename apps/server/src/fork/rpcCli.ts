@@ -1,20 +1,14 @@
 /**
- * `t3 fork <call> [json]`: any call of the fork from a terminal or a script, on the running server.
- * It prints the answer as JSON, so setup scripts need no client of their own.
+ * `t3 rpc <call> [json]`: any call the clients make, from a terminal or a script on the running
+ * server. It prints the answer as JSON, so setup scripts need no client of their own.
  */
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { AuthAdministrativeClientScopes } from "@t3tools/contracts/auth";
 import {
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts/environment";
-import {
-  FORK_CLIENT_GUARDED_RPC_SCOPES,
-  FORK_RPC_READ_SCOPES,
-  FORK_WS_METHODS,
-  ForkRequestError,
-  ForkWsRpcGroup,
-} from "@t3tools/contracts/fork/rpc";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -31,7 +25,7 @@ import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as RpcClient from "effect/rpc/RpcClient";
-import type * as RpcClientError from "effect/rpc/RpcClientError";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
@@ -40,50 +34,54 @@ import { baseDirFlag, resolveCliAuthConfig } from "../cli/config.ts";
 import * as ServerConfig from "../config.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 
-const CALLS = Object.values(FORK_WS_METHODS);
-type Call = (typeof CALLS)[number];
-const REQUIRED_SCOPE = { ...FORK_RPC_READ_SCOPES, ...FORK_CLIENT_GUARDED_RPC_SCOPES };
-
-type CallError = ForkRequestError | EnvironmentAuthorizationError | RpcClientError.RpcClientError;
-
-class ForkCommandError extends Schema.TaggedError<ForkCommandError>()("ForkCommandError", {
+class RpcCommandError extends Schema.TaggedError<RpcCommandError>()("RpcCommandError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {
   override readonly [Runtime.errorReported] = false;
 }
-const isForkCommandError = Schema.is(ForkCommandError);
-const isForkRequestError = Schema.is(ForkRequestError);
+const isRpcCommandError = Schema.is(RpcCommandError);
+const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
 
 const encodeAnswer = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const print = (value: unknown) => Effect.flatMap(encodeAnswer(value), Console.log);
 
-const request = Effect.fn("forkCli.request")(function* (call: Call, json: string, follow: boolean) {
-  const { payloadSchema } = ForkWsRpcGroup.requests.get(call)!;
+type AnyCall = ReturnType<(typeof WsRpcGroup.requests)["get"]>;
+
+const request = Effect.fn("rpcCli.request")(function* (
+  call: string,
+  { payloadSchema }: NonNullable<AnyCall>,
+  json: string,
+  follow: boolean,
+) {
   const payload = yield* Schema.decodeEffect(Schema.fromJsonString(payloadSchema))(json).pipe(
     Effect.mapError(
-      (cause) => new ForkCommandError({ message: `The input does not fit ${call}.`, cause }),
+      (cause) => new RpcCommandError({ message: `The input does not fit ${call}.`, cause }),
     ),
   );
-  const client = yield* RpcClient.make(ForkWsRpcGroup, { flatten: true });
+  const client = yield* RpcClient.make(WsRpcGroup, { flatten: true });
   // The call is chosen at run time, and its own schema checked the input above.
   const answer = (
     client as unknown as (
-      call: Call,
+      call: string,
       payload: unknown,
-    ) => Effect.Effect<unknown, CallError> | Stream.Stream<unknown, CallError>
+    ) => Effect.Effect<unknown, Error> | Stream.Stream<unknown, Error>
   )(call, payload);
   if (!Stream.isStream(answer)) return yield* Effect.flatMap(answer, print);
   yield* Stream.runForEach(follow ? answer : Stream.take(answer, 1), print);
 });
 
-const run = Effect.fn("forkCli.run")(
+const run = Effect.fn("rpcCli.run")(
   function* (flags: {
-    readonly call: Call;
+    readonly call: string;
     readonly input: string;
     readonly follow: boolean;
     readonly baseDir: Option.Option<string>;
   }) {
+    const rpc = (WsRpcGroup.requests as ReadonlyMap<string, AnyCall>).get(flags.call);
+    if (rpc === undefined) {
+      return yield* new RpcCommandError({ message: `There is no call named ${flags.call}.` });
+    }
     const stdio = yield* Stdio.Stdio;
     const input =
       flags.input === "-"
@@ -96,7 +94,7 @@ const run = Effect.fn("forkCli.run")(
     );
     const state = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
     if (Option.isNone(state)) {
-      return yield* new ForkCommandError({
+      return yield* new RpcCommandError({
         message: "No server is running here. Start it, or select its --base-dir.",
       });
     }
@@ -110,13 +108,13 @@ const run = Effect.fn("forkCli.run")(
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
       yield* Effect.acquireUseRelease(
         auth.issueSession({
-          scopes: [REQUIRED_SCOPE[flags.call]],
+          scopes: AuthAdministrativeClientScopes,
           subject: "cli",
-          label: "t3 fork cli",
+          label: "t3 rpc cli",
           ttl: Duration.hours(1),
         }),
         (session) =>
-          request(flags.call, input, flags.follow).pipe(
+          request(flags.call, rpc, input, flags.follow).pipe(
             Effect.scoped,
             Effect.provide(
               RpcClient.layerProtocolSocket().pipe(
@@ -142,21 +140,24 @@ const run = Effect.fn("forkCli.run")(
     );
   },
   Effect.mapError((cause) =>
-    isForkCommandError(cause)
+    isRpcCommandError(cause)
       ? cause
-      : new ForkCommandError({
-          // A refused call says why; anything else, such as a lost connection, has no words for people.
-          message: isForkRequestError(cause) ? cause.message : "The running server did not answer.",
+      : new RpcCommandError({
+          // A refused call says why. A lost connection has no words for people.
+          message:
+            cause instanceof Error && !isRpcClientError(cause)
+              ? cause.message
+              : "The running server did not answer.",
           cause,
         }),
   ),
   Effect.tapError(({ message }) => Console.error(message)),
 );
 
-export const forkCommand = Command.make("fork", {
+export const rpcCommand = Command.make("rpc", {
   baseDir: baseDirFlag,
-  call: Argument.Literals("call", CALLS).pipe(
-    Argument.withDescription("The call to make on the running server."),
+  call: Argument.String("call").pipe(
+    Argument.withDescription("The call to make, such as server.getSettings."),
   ),
   input: Argument.String("input").pipe(
     Argument.withDescription(
@@ -169,6 +170,6 @@ export const forkCommand = Command.make("fork", {
     Flag.withDefault(false),
   ),
 }).pipe(
-  Command.withDescription("Read and change what this fork adds, as JSON."),
+  Command.withDescription("Make any call on the running server, as JSON."),
   Command.withHandler(run),
 );
