@@ -11,7 +11,10 @@ import type {
 } from "@t3tools/contracts/fork/accounts";
 import type { ForkWait, ForkWaitActInput } from "@t3tools/contracts/fork/waits";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { offersModel } from "@t3tools/shared/fork/accounts";
 import { Quiescence } from "@t3tools/shared/Quiescence";
@@ -21,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -37,6 +41,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ForkAccounts from "./ForkAccounts.ts";
 import * as ForkDocument from "./ForkDocument.ts";
+import * as ForkFollowUp from "./ForkFollowUp.ts";
 import * as ForkSettings from "./ForkSettings.ts";
 import * as ForkThreadRules from "./ForkThreadRules.ts";
 import * as waitPlans from "./waitPlans.ts";
@@ -144,6 +149,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ForkSettings.ForkSettings;
   const accounts = yield* ForkAccounts.ForkAccounts;
   const rules = yield* ForkThreadRules.ForkThreadRules;
+  const followUp = yield* ForkFollowUp.ForkFollowUp;
   const quiescence = yield* Quiescence;
   const plan = yield* waitPlans.make;
   const held = yield* ForkDocument.open<Held>({
@@ -170,14 +176,27 @@ const make = Effect.gen(function* () {
       return Queue.offer(wake, undefined);
     });
 
-  const look = Effect.fn("ForkWaits.look")(function* (threadId: ThreadId) {
+  const planFor = Effect.fnUntraced(function* (threadId: ThreadId) {
     const stopped = yield* held.get;
     const now = yield* nowMillis;
-    const next = yield* plan({
+    return yield* plan({
       threadId,
       held: (waitId) => waitId in stopped,
       busy: (runId) => (busyUntil.get(runId) ?? 0) > now,
     });
+  });
+
+  const goesOn = Effect.fn("ForkWaits.goesOn")(
+    function* (run: OrchestrationV2Run) {
+      return run.status === "failed" && waitPlans.goesOnSoon(yield* planFor(run.threadId), run.id);
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("fork.follow-up-unknown", { cause }).pipe(Effect.as(false)),
+    ),
+  );
+
+  const look = Effect.fn("ForkWaits.look")(function* (threadId: ThreadId) {
+    const next = yield* planFor(threadId);
     const ids = new Set([...next.waits, ...next.chores].map(({ id }) => id));
     const tried = [...(watched.get(threadId)?.tried ?? [])].filter(([id]) => ids.has(id));
     if (ids.size === 0) watched.delete(threadId);
@@ -329,6 +348,7 @@ const make = Effect.gen(function* () {
     const kept = Object.entries(before).filter(([, at]) => Date.parse(at) > forgotten);
     return kept.length === Object.keys(before).length ? before : Object.fromEntries(kept);
   });
+  yield* Ref.set(followUp.answer, goesOn);
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), heed).pipe(
       Effect.catchCause((cause) => Effect.logWarning("fork.events-lost", { cause })),

@@ -23,9 +23,11 @@ import { autoAnswers } from "./autoAnswer.ts";
 
 const GO_ON_MESSAGE_PREFIX = "message:fork-go-on:";
 
+type Threads = ThreadManagement.ThreadManagementService["Service"];
+
 export type WaitActionError =
   | ProjectionStore.ProjectionStoreV2Error
-  | Effect.Error<ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>>;
+  | Effect.Error<ReturnType<Threads["dispatch"] | Threads["recoverDelegatedTask"]>>;
 
 /** Whether the run is one with which a thread went on by itself. */
 export const isOwnContinuation = (run: OrchestrationV2Run): boolean =>
@@ -219,6 +221,11 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  /** Tells the parent of a delegated thread that the run is the end of the task. */
+  const report = Effect.fn("waitActions.report")(function* (run: OrchestrationV2Run) {
+    yield* threads.recoverDelegatedTask(run.threadId, { sourceRunId: run.id });
+  });
+
   const moveQueued = Effect.fn("waitActions.moveQueued")(function* (
     run: OrchestrationV2Run,
     message: OrchestrationV2ConversationMessage,
@@ -243,5 +250,6 @@ export const make = Effect.gen(function* () {
     implementPlan,
     resumeQueue,
     moveQueued,
+    report,
   } as const;
 });

@@ -133,6 +133,7 @@ import {
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import * as ForkFollowUp from "../fork/ForkFollowUp.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
@@ -9067,6 +9068,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // spawned the work, which delegatedTaskRuns traces through its delivery message.
     const taskSourceRunId =
       command.restartContinuationOfRunId ??
+      command.manualContinuationOfRunId ??
       (command.delegatedCompletion === undefined ? command.steerFollowUpOfRunId : undefined);
     const taskSourceRun = projection.runs.find((run) =>
       taskSourceRunId === undefined
@@ -17858,6 +17860,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
     getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
+  const goesOnByItself = yield* ForkFollowUp.goesOnByItself;
 
   const restartBlocksAutoSettlement = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     const continuation = yield* getRestartContinuation(run);
@@ -17949,10 +17952,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
               awaitsRestartContinuation,
             ).pipe(
-              Effect.map((pending) => {
-                if (Option.isNone(pending)) return false;
+              Effect.flatMap((pending) => {
+                if (Option.isNone(pending)) {
+                  return taskCancelled || resultRun.id === settledContinuationOf
+                    ? Effect.succeed(false)
+                    : goesOnByItself(resultRun);
+                }
                 onPendingContinuation?.(pending.value);
-                return true;
+                return Effect.succeed(true);
               }),
             ),
       ),

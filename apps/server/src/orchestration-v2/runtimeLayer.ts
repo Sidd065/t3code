@@ -75,6 +75,7 @@ import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as ForkFollowUp from "../fork/ForkFollowUp.ts";
 import * as ForkRuntime from "../fork/ForkRuntime.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -440,6 +441,7 @@ const layerLeaves = Layer.mergeAll(
   TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
   // Terminal launch restores through it, so turn start still runs setup.
   layerThreadWorktreeRestore,
+  ForkFollowUp.layer,
 );
 
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));

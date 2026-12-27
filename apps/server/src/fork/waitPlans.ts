@@ -42,6 +42,8 @@ const MINUTE_MS = 60_000;
 const RECENT_RUNS = 40;
 /** Longer than any limit lasts. After that nobody expects a thread to start again by itself. */
 const FORGOTTEN_MS = 14 * 24 * 60 * MINUTE_MS;
+/** How long the parent of a delegated thread waits for it, before it hears about the failure. */
+const PARENT_WAITS_MS = 60 * MINUTE_MS;
 
 export type PlanError = waitActions.WaitActionError | ForkDocumentWriteError;
 
@@ -72,6 +74,15 @@ export interface PlanInput {
   /** Runs whose session refused to end because something still runs in it. */
   readonly busy: (runId: RunId) => boolean;
 }
+
+/** Whether the run goes on by itself, and early enough for a parent that waits for its result. */
+export const goesOnSoon = ({ waits }: ThreadPlan, runId: RunId): boolean =>
+  waits.some(
+    (wait) =>
+      wait.runId === runId &&
+      wait.goesOnAt !== null &&
+      Date.parse(wait.goesOnAt) - Date.parse(wait.failingSince ?? wait.since) <= PARENT_WAITS_MS,
+  );
 
 type Records = ProjectionStore.ProjectionRecords<"runs" | "runtimeRequests" | "providerThreads">;
 type EndedRun = OrchestrationV2Run & { readonly completedAt: DateTime.Utc };
@@ -641,6 +652,25 @@ export const make = Effect.gen(function* () {
     } satisfies ThreadPlan;
   });
 
+  /** The parent of a delegated thread still waits for the result of a run that failed for good. */
+  const planReport = Effect.fnUntraced(function* (
+    { lineage, id }: OrchestrationV2AppThread,
+    run: OrchestrationV2Run,
+  ) {
+    if (lineage.relationshipToParent !== "subagent" || lineage.parentThreadId === null) return [];
+    const tasks = yield* projections
+      .getThreadRecords(lineage.parentThreadId, ["subagents"], { subagentChildThreadIds: [id] })
+      .pipe(
+        Effect.map(({ subagents }) => subagents),
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed([]) }),
+      );
+    const isOpen = tasks.some(
+      ({ origin, childThreadId, result }) =>
+        origin === "app_owned" && childThreadId === id && result === null,
+    );
+    return isOpen ? [{ id: `report:${run.id}`, run: actions.report(run) }] : [];
+  });
+
   /** What the thread waits for, and what it does then. */
   return Effect.fn("waitPlans.plan")(function* (input: PlanInput) {
     const records = yield* projections
@@ -652,21 +682,24 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
     if (records === null) return NOTHING_TO_DO;
     const { thread, runs, runtimeRequests } = records;
-    if (
-      thread.deletedAt !== null ||
-      thread.archivedAt !== null ||
-      isProviderNativeSubagentThread(thread) ||
-      // A thread that moves to another machine starts nothing more here.
-      (thread.handoff !== undefined && thread.handoff.state !== "failed")
-    ) {
+    // A thread that moves to another machine starts nothing more here.
+    const movesAway = thread.handoff !== undefined && thread.handoff.state !== "failed";
+    if (thread.deletedAt !== null || isProviderNativeSubagentThread(thread) || movesAway) {
       return NOTHING_TO_DO;
     }
-    const requests = yield* planRequests(thread, runtimeRequests, input.held);
     const latest = executedRuns(runs)[0];
     const completedAt = latest?.completedAt ?? null;
     const isIdle = runtimeRequests.length === 0 && !runs.some(isActiveRun);
     const ended: EndedRun | null =
       isIdle && latest !== undefined && completedAt !== null ? { ...latest, completedAt } : null;
+    const reportOf = (plan: ThreadPlan) =>
+      ended?.status === "failed" && !goesOnSoon(plan, ended.id)
+        ? planReport(thread, ended)
+        : Effect.succeed([]);
+    if (thread.archivedAt !== null) {
+      return { waits: [], chores: yield* reportOf(NOTHING_TO_DO) } satisfies ThreadPlan;
+    }
+    const requests = yield* planRequests(thread, runtimeRequests, input.held);
     // T3 Code settles a quiet thread as of its last activity. A later time means that a person did.
     const isDone =
       ended !== null &&
@@ -690,7 +723,7 @@ export const make = Effect.gen(function* () {
     const next: ThreadPlan = yield* step();
     return {
       waits: [...requests.waits, ...next.waits],
-      chores: [...requests.chores, ...next.chores],
+      chores: [...requests.chores, ...next.chores, ...(yield* reportOf(next))],
     } satisfies ThreadPlan;
   });
 });

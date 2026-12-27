@@ -18,6 +18,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ForkDatabase from "../src/fork/ForkDatabase.ts";
+import * as ForkFollowUp from "../src/fork/ForkFollowUp.ts";
 import * as ForkRuntime from "../src/fork/ForkRuntime.ts";
 import * as ForkSettings from "../src/fork/ForkSettings.ts";
 import * as ForkThreadRules from "../src/fork/ForkThreadRules.ts";
@@ -168,6 +169,8 @@ export function makeForkStory(name: string) {
     ),
   });
 
+  const followUp = Effect.runSync(ForkFollowUp.make);
+
   let services: Context.Context<ForkRuntime.ForkServices> | undefined;
   let stop: Effect.Effect<void> = Effect.void;
   let start: Effect.Effect<void> = Effect.void;
@@ -188,7 +191,14 @@ export function makeForkStory(name: string) {
     const context = yield* Effect.context<never>();
     const database = yield* Layer.build(ForkDatabase.layerMemory).pipe(Effect.orDie);
     const layer = ForkRuntime.layerServices.pipe(
-      Layer.provide(Layer.mergeAll(layerRegistry, layerSettings, Layer.succeedContext(database))),
+      Layer.provide(
+        Layer.mergeAll(
+          layerRegistry,
+          layerSettings,
+          Layer.succeed(ForkFollowUp.ForkFollowUp, followUp),
+          Layer.succeedContext(database),
+        ),
+      ),
       Layer.provide(Layer.succeedContext(server)),
     );
     start = Effect.gen(function* () {
@@ -205,18 +215,25 @@ export function makeForkStory(name: string) {
     ),
   );
   const findWait = Effect.fnUntraced(function* (threadId: ThreadId) {
-    const waits = (yield* present).filter((wait) => wait.threadId === threadId);
+    const all = yield* present;
+    const own = all.filter((wait) => wait.threadId === threadId);
+    // Only the runner knows the id of a delegated thread, so its wait is the one that is there.
+    const waits = own.length === 0 ? all : own;
     if (waits.length !== 1) return yield* failed(`${waits.length} waits of ${threadId}`);
     return waits[0]!;
   });
 
+  const run = Story.make({
+    name,
+    defaultModel: selectionOf("first"),
+    providers: { ...ACCOUNTS, first: claude, second: claude },
+    beside,
+  });
+  const story = (...steps: ReadonlyArray<Steps>) =>
+    Effect.provideService(run(...steps), ForkFollowUp.ForkFollowUp, followUp);
+
   return {
-    story: Story.make({
-      name,
-      defaultModel: selectionOf("first"),
-      providers: { ...ACCOUNTS, first: claude, second: claude },
-      beside,
-    }),
+    story: Object.assign(story, { providers: run.providers }),
     /** Something runs that the thread does not show, such as a timer of the agent. */
     hiddenWork: (): Steps =>
       Story.run(
