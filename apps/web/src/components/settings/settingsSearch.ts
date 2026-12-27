@@ -13,6 +13,7 @@ import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
+import { FORK_SETTINGS_SEARCH_ITEMS } from "../../fork/settingsSearch";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
@@ -29,6 +30,7 @@ export type SettingsPath =
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
+  | "/settings/accounts"
   | "/settings/providers"
   | "/settings/tools"
   | "/settings/threads"
@@ -112,6 +114,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
+  "/settings/accounts": "Accounts",
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -163,6 +166,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("Agents"),
     paths: [
+      "/settings/accounts",
       "/settings/providers",
       "/settings/tools",
       "/settings/threads",
@@ -538,6 +542,7 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
     scope: "environment-defaults",
   },
+  ...FORK_SETTINGS_SEARCH_ITEMS,
   {
     id: "snooze-limited-threads",
     title: msg("Snooze until limits reset"),
@@ -1834,6 +1839,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/diffs": null,
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
+  "/settings/accounts": null,
   "/settings/providers": null,
   "/settings/threads": null,
   "/settings/browser": null,

@@ -75,6 +75,7 @@ import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
+import { WaitSettings, useHasWaitSettings } from "../../fork/WaitSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
@@ -2133,6 +2134,7 @@ function ScopedCompactIdleThreadsRow() {
 }
 
 export function ThreadsSettingsPanel() {
+  const hasWaitSettings = useHasWaitSettings();
   const setting = useSearchableSetting();
   const messages = useMessages();
   const gt = useGT();
@@ -2265,7 +2267,8 @@ export function ThreadsSettingsPanel() {
         </SettingsSection>
       ) : null}
 
-      <SettingsSection id="usage-limits" title={gt`Usage limits`}>
+      <WaitSettings />
+      <SettingsSection id="usage-limits" title={gt`Usage limits`} hidden={hasWaitSettings}>
         <SettingsRow
           serverScoped
           {...setting("auto-resume-limited-threads")}

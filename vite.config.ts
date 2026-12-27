@@ -316,6 +316,8 @@ export const untranslatedCopy = {
     "**/{test-fixtures,*TestFixtures}.ts",
     "apps/mobile/src/features/development/**",
     "packages/client-runtime/src/rpc/**",
+    // The fork's own screens are in English.
+    "**/fork/**",
   ],
   rules: { "t3code/no-untranslated-copy": "error" as const },
 };
