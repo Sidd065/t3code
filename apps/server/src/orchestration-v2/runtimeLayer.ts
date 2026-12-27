@@ -77,6 +77,7 @@ import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceCont
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as ForkFollowUp from "../fork/ForkFollowUp.ts";
 import * as ForkRuntime from "../fork/ForkRuntime.ts";
+import * as HistorySources from "../fork/historySources.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -261,7 +262,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
 
 // One scanner serves the wizard's scan and imports, so imports can reuse its candidates.
 const layerAgentSessionScannerProvided = AgentSessionScanner.layer.pipe(
-  Layer.provide(ProviderSessionRuntime.layer),
+  Layer.provide(Layer.merge(ProviderSessionRuntime.layer, HistorySources.layer)),
 );
 const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
   Layer.provide(
@@ -465,7 +466,17 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
   ),
   ForkRuntime.layer.pipe(
-    Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
+    Layer.provide(
+      Layer.mergeAll(
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+        layerAgentSessionScannerProvided,
+        layerEventSink,
+        IdAllocator.layer,
+        ProviderSessionRuntime.layer,
+        ThreadCommandExecutor.layer,
+      ),
+    ),
   ),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,

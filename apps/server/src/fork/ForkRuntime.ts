@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 
 import * as ForkAccounts from "./ForkAccounts.ts";
 import * as ForkDatabase from "./ForkDatabase.ts";
+import * as ForkHistory from "./ForkHistory.ts";
 import * as ForkSettings from "./ForkSettings.ts";
 import * as ForkTexts from "./ForkTexts.ts";
 import * as ForkThreadRules from "./ForkThreadRules.ts";
@@ -28,11 +29,11 @@ export class ForkRuntime extends Context.Service<ForkRuntime, Context.Context<Fo
   "t3/fork/ForkRuntime",
 ) {}
 
-export const layerServices = Layer.mergeAll(ForkWaits.layer, ForkTexts.layer).pipe(
+export const layerServices = Layer.merge(ForkWaits.layer, ForkTexts.layer).pipe(
   Layer.provideMerge(Layer.mergeAll(ForkAccounts.layer, ForkSettings.layer, ForkThreadRules.layer)),
 );
 
-export const layer = Layer.effect(ForkRuntime, Effect.context<ForkServices>()).pipe(
-  Layer.provide(layerServices),
-  Layer.provide(ForkDatabase.layer),
-);
+export const layer = Layer.merge(
+  Layer.effect(ForkRuntime, Effect.context<ForkServices>()),
+  ForkHistory.layer,
+).pipe(Layer.provide(layerServices), Layer.provide(ForkDatabase.layer));

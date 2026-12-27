@@ -42,6 +42,7 @@ import { isAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shar
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 import * as ServerConfig from "../config.ts";
+import { HistorySources } from "../fork/historySources.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { CLAUDE_COMPACTION_TITLE } from "../orchestration-v2/Adapters/claudePreparedCompaction.ts";
@@ -260,6 +261,7 @@ const decodeCodexSessionIndexEntry = Schema.decodeUnknownOption(
 type DecodedTranscriptRecord = typeof TranscriptRecord.Type;
 
 interface AgentSessionTranscriptMetadata {
+  readonly maxMessages?: number;
   readonly source: AgentSessionSource;
   readonly providerInstanceId: ProviderInstanceId;
   readonly fallbackSessionId: string;
@@ -310,11 +312,34 @@ export class AgentSessionScanner extends Context.Service<
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
+      /** How many messages to read from a file, whatever its age. 0 leaves it out. */
+      depth?: (filePath: string) => number,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
+    /** For `ForkHistory`, which picks the files itself. */
+    readonly history?: {
+      /** The folders where agents keep transcripts, each once for all accounts that share it. */
+      readonly homes: Effect.Effect<
+        ReadonlyMap<AgentSessionSource, ReadonlyArray<AgentSessionHome>>,
+        AgentSessionScanError
+      >;
+      /** Lists the transcripts anew for `recentThreads`, and says where each of these ran. */
+      readonly foldersOf: (
+        filePaths: ReadonlySet<string>,
+      ) => Effect.Effect<ReadonlyMap<string, string>, AgentSessionScanError>;
+      /** The project folder that each folder counts toward, or null when it is gone or T3 Code's. */
+      readonly rootsOf: (
+        folders: ReadonlyArray<string>,
+      ) => Effect.Effect<ReadonlyMap<string, { readonly path: string } | null>>;
+    };
   }
 >()("t3/project/AgentSessionScanner") {}
 
 type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
+
+export interface AgentSessionHome {
+  readonly homePath: string;
+  readonly providerInstanceId: ProviderInstanceId;
+}
 
 interface RawCandidate {
   readonly cwd: string;
@@ -461,7 +486,7 @@ function foldClaudeFields(fields: ClaudeFields, record: DecodedTranscriptRecord)
 // Codex records setup context, attached image tags (or the error for an image it
 // could not read) and the outcome of `/review` as user text ahead of the real
 // request. Skip these leading blocks when deriving a title; imported messages keep them.
-const CODEX_TITLE_PREAMBLE =
+export const CODEX_TITLE_PREAMBLE =
   /^(?:\s*(?:<(recommended_plugins|environment_context|user_instructions|INSTRUCTIONS|in-app-browser-context|external_codex_apps_open_page|image|user_action)(?:\s[^>]*)?>[\s\S]*?<\/\1>|# AGENTS\.md instructions\b[^\n]*|## My request for Codex:|Codex could not read the local image at `[^`\n]*`:[^\n]*))+/;
 
 // Codex appends an entry per rename; like Codex, the newest nonempty name wins.
@@ -598,7 +623,7 @@ const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 // and Claude Desktop project context as user text ahead of the real request.
 // Skip these leading blocks when deriving a title; imported messages keep them,
 // since a user can quote a reminder too.
-const CLAUDE_TITLE_PREAMBLE =
+export const CLAUDE_TITLE_PREAMBLE =
   /^(?:\s*(?:<(system-reminder|ide_opened_file|ide_selection)>[\s\S]*?<\/\1>|<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>|$)))+/;
 
 // Pi stores `/skill:name request` as the skill file in a `<skill>` block, then the request.
@@ -701,6 +726,7 @@ function parseAgentSessionRecords(
 ): AgentSessionThread | "empty" | null {
   if (input.source === "claudeAgent" && claudeFields.customTitle === CLAUDE_COMPACTION_TITLE)
     return "empty";
+  const maxMessages = input.maxMessages ?? MAX_IMPORTED_MESSAGES;
   const fallbackTimestamp = DateTime.formatIso(DateTime.makeUnsafe(input.lastActiveAtMs));
   // Claude filenames are session IDs. Codex rollout filenames include extra
   // timestamp text, so only transcript metadata can provide a resumable ID.
@@ -795,7 +821,7 @@ function parseAgentSessionRecords(
     hasAssistantMessage ||= message.role === "assistant";
     conversationMessageCount += 1;
     messages.push(message);
-    if (messages.length > MAX_IMPORTED_MESSAGES) messages.shift();
+    if (messages.length > maxMessages) messages.shift();
   };
 
   const hasMatchingCodexEventInTurn = (text: string) => {
@@ -930,7 +956,7 @@ function parseAgentSessionRecords(
   const { codexResponseUser: _codexResponseUser, ...visibleFirstUserMessage } = firstUserMessage;
   const retainedMessages = firstUserMessageRetained
     ? visibleMessages
-    : [visibleFirstUserMessage, ...visibleMessages.slice(-(MAX_IMPORTED_MESSAGES - 1))];
+    : [visibleFirstUserMessage, ...visibleMessages.slice(-(maxMessages - 1))];
 
   return {
     source: input.source,
@@ -980,7 +1006,7 @@ function shouldRetainDecodedRecord(
 
 // The import shows only the first user message and the latest messages, so a
 // long Claude session holds just those and counts the rest as dropped.
-function createClaudeHistoryWindow() {
+function createClaudeHistoryWindow(maxMessages: number) {
   const recent: Array<{ readonly record: DecodedTranscriptRecord; readonly bytes: number }> = [];
   let firstUser: DecodedTranscriptRecord | undefined;
   let droppedMessageCount = 0;
@@ -989,7 +1015,7 @@ function createClaudeHistoryWindow() {
     push: (record: DecodedTranscriptRecord, bytes: number): number => {
       if (firstUser === undefined && claudeRole(record) === "user") firstUser = record;
       recent.push({ record, bytes });
-      if (recent.length <= MAX_IMPORTED_MESSAGES) return 0;
+      if (recent.length <= maxMessages) return 0;
       const evicted = recent.shift();
       if (evicted === undefined || evicted.record === firstUser) return 0;
       droppedMessageCount += 1;
@@ -1624,6 +1650,7 @@ export const make = Effect.gen(function* () {
     source: AgentSessionSource,
     decompressionBudget: { bytesRemaining: number },
     prefix?: { readonly endByteOffset: number; readonly historyBytes: number },
+    maxMessages = MAX_IMPORTED_MESSAGES,
   ) {
     const compressed = isCompressedTranscript(filePath);
     const readToEnd = compressed && prefix === undefined;
@@ -1645,7 +1672,7 @@ export const make = Effect.gen(function* () {
             }
             const readChunk = yield* transcriptChunkReader(file, filePath);
             const records: Array<DecodedTranscriptRecord> = [];
-            const claudeHistory = createClaudeHistoryWindow();
+            const claudeHistory = createClaudeHistoryWindow(maxMessages);
             let cwd = Option.none<string>();
             let claudeFields = emptyClaudeFields;
             let historyBytes = prefix?.historyBytes ?? 0;
@@ -2514,12 +2541,15 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const readByHistory = yield* HistorySources;
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
+    depth?: (filePath: string) => number,
   ) {
     const { roots: explicitRoots } = yield* listProjects();
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
+    if (depth !== undefined) explicitRoots.add(normalizeProjectPathForComparison(root));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
     if (
       isExcludedProjectPath(root, explicitRoots) ||
@@ -2618,7 +2648,9 @@ export const make = Effect.gen(function* () {
       for (const transcript of candidate.transcripts) {
         if (
           transcript.mtimeMs === null ||
-          transcript.mtimeMs < cutoffMs ||
+          (depth === undefined
+            ? transcript.mtimeMs < cutoffMs || readByHistory.has(candidate.source)
+            : depth(transcript.filePath) === 0) ||
           transcript.mtimeMs > nowMs
         ) {
           continue;
@@ -2769,11 +2801,14 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
           }
           bytesRemaining -= identity.size;
+          const maxMessages = depth?.(transcript.filePath) ?? MAX_IMPORTED_MESSAGES;
           const snapshot = yield* readTranscript(
             transcript.filePath,
             identity,
             candidate.source,
             decompressionBudget,
+            undefined,
+            maxMessages,
           );
           if (snapshot === "limit") {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
@@ -2818,6 +2853,7 @@ export const make = Effect.gen(function* () {
                   : ".jsonl",
               ),
               lastActiveAtMs: transcript.mtimeMs,
+              maxMessages,
             },
             inheritedRecords === null
               ? snapshot.records
@@ -2881,9 +2917,31 @@ export const make = Effect.gen(function* () {
   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
     workspaceRoot,
     completedSources = [],
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
+    depth,
+  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, depth));
 
-  return AgentSessionScanner.of({ scan, recentThreads });
+  const foldersOf = Effect.fn("AgentSessionScanner.foldersOf")(function* (
+    filePaths: ReadonlySet<string>,
+  ) {
+    cachedCandidates = yield* collectCandidates();
+    const folders = new Map<string, string>();
+    for (const { cwd, transcripts } of cachedCandidates.candidates) {
+      const folder = expandHomePath(cwd, homeDir);
+      if (!path.isAbsolute(folder)) continue;
+      for (const { filePath } of transcripts) {
+        if (filePaths.has(filePath)) folders.set(filePath, path.resolve(folder));
+      }
+    }
+    return folders;
+  });
+  const rootsOf = (folders: ReadonlyArray<string>) =>
+    resolveDirectoryProjects(folders, new Set(folders.map(normalizeProjectPathForComparison)));
+
+  return AgentSessionScanner.of({
+    scan,
+    recentThreads,
+    history: { homes: resolveHomes(), foldersOf, rootsOf },
+  });
 });
 
 export const layer = Layer.effect(AgentSessionScanner, make).pipe(

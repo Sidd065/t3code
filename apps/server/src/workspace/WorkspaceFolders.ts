@@ -492,6 +492,8 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   const declaredSubmodules: DeclaredSubmodules = (filePath) => Cache.get(declarations, filePath);
   const { realPath, ownsHistory } = yield* folderProbes(declaredSubmodules);
   const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
+  // Nearly every repository of the machine is in there, and a thread would follow them all.
+  if (root === path.resolve(yield* HostProcess.HomeDirectory)) return [];
   const ignored = (
     parseT3ProjectFile(
       yield* readRegularFile(path.join(root, T3_PROJECT_FILE_NAME)).pipe(

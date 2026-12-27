@@ -218,12 +218,13 @@ export function firstReset(choice: AccountChoice, driver: Driver, model: string)
 export function selectionForNewThread(
   choice: AccountChoice,
   selection: ModelSelection,
+  whenAllUsedUp?: ForkWhenAllUsedUp,
 ): ModelSelection {
   const driver = choice.accounts.find(
     ({ instanceId }) => instanceId === selection.instanceId,
   )?.driver;
   if (driver === undefined) return selection;
-  const first = whatHasRoom(choice, driver, selection);
+  const first = whatHasRoom(choice, driver, selection, whenAllUsedUp);
   if (first !== null) return first;
   const instanceId = firstReset(choice, driver, selection.model)?.instanceId;
   return instanceId === undefined ? selection : { ...selection, instanceId };
