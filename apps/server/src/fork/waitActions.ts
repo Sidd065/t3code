@@ -21,17 +21,11 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { autoAnswers } from "./autoAnswer.ts";
 
-const GO_ON_MESSAGE_PREFIX = "message:fork-go-on:";
-
 type Threads = ThreadManagement.ThreadManagementService["Service"];
 
 export type WaitActionError =
   | ProjectionStore.ProjectionStoreV2Error
   | Effect.Error<ReturnType<Threads["dispatch"] | Threads["recoverDelegatedTask"]>>;
-
-/** Whether the run is one with which a thread went on by itself. */
-export const isOwnContinuation = (run: OrchestrationV2Run): boolean =>
-  run.manualContinuationOfRunId !== undefined && run.userMessageId.startsWith(GO_ON_MESSAGE_PREFIX);
 
 /** The session that ends when a thread leaves its account, and what still runs in it. */
 export interface EndingSession {

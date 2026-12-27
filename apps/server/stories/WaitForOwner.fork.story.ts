@@ -54,6 +54,35 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     );
   });
 
+  it.effect("does not call a thread done that goes on by itself", () => {
+    const { story, pass, act, waitFor, hears } = makeForkStory("go-on-waited-for");
+    const { second } = story.providers;
+    const [t, left] = [Thread.ref("waited-for"), Thread.ref("left-alone")];
+    return story(
+      works(left),
+      usedUp(left, 5 * HOUR_MS),
+      waitFor(left),
+      pass("1 second"),
+      hears(left, undefined),
+      act(left, { type: "hold" }),
+      pass("1 minute"),
+      hears(left, "failed"),
+
+      works(t),
+      waitFor(t),
+      usedUp(t, 3 * HOUR_MS),
+      pass("9 minutes"),
+      hears(t, undefined),
+      pass("1 minute"),
+      resumesOn(t, second),
+      pass("1 minute"),
+      hears(t, undefined),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("1 second"),
+      hears(t, "completed"),
+    );
+  });
+
   it.effect("starts a delegated thread at once although its account is used up", () => {
     const { story, pass } = makeForkStory("go-on-delegated-used-up");
     const { first, second } = story.providers;

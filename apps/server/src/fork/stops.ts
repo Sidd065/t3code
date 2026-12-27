@@ -9,7 +9,7 @@ import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestr
 import * as DateTime from "effect/DateTime";
 
 import { type FailureKind, failureKind, UNCLEAR_TRIES } from "./failureKind.ts";
-import { isOwnContinuation } from "./waitActions.ts";
+import { isOwnContinuation } from "./ownContinuation.ts";
 
 const MINUTE_MS = 60_000;
 /** T3 Code ends a turn after ten minutes of retries, so a longer one did some work before that. */

@@ -58,6 +58,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import * as FollowedWait from "../fork/followedWait.ts";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
@@ -1315,6 +1316,7 @@ const make = Effect.gen(function* () {
     return { runId: run.id };
   });
 
+  const withContinuations = yield* FollowedWait.make(orchestrator);
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
@@ -2735,7 +2737,7 @@ const make = Effect.gen(function* () {
     isProviderInstanceEnabledForProject,
     hasReceipt,
     hasAcceptedReceipt,
-    waitForThread,
+    waitForThread: withContinuations(waitForThread),
     closeAfterRun,
     closeThread,
     interruptThread,

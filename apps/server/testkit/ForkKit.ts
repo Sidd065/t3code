@@ -24,6 +24,7 @@ import * as ForkSettings from "../src/fork/ForkSettings.ts";
 import * as ForkThreadRules from "../src/fork/ForkThreadRules.ts";
 import * as ForkWaits from "../src/fork/ForkWaits.ts";
 import { ClaudeProviderCapabilities } from "../src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import * as ThreadManagement from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
@@ -193,8 +194,27 @@ export function makeForkStory(name: string) {
           ),
     );
 
+  let waitedFor: (threadId: ThreadId) => Effect.Effect<void, StepFailed> = () =>
+    Effect.fail(failed("The server does not run."));
+  const heard = new Map<ThreadId, string | undefined>();
+
   const beside = Effect.fnUntraced(function* (server: StoryServer) {
     const outer = yield* Effect.scope;
+    waitedFor = Effect.fnUntraced(
+      function* (threadId) {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const shell = yield* threads.getThreadShell(threadId);
+        if (shell === null) return yield* failed(`${threadId} does not exist`);
+        yield* threads
+          .waitForThread({ projectId: shell.projectId, threadId, timeoutMs: 24 * HOUR_MS })
+          .pipe(
+            Effect.tap(({ run }) => Effect.sync(() => heard.set(threadId, run?.status))),
+            Effect.forkIn(outer),
+          );
+      },
+      Effect.mapError(({ message }) => failed(message)),
+      Effect.provideContext(server),
+    );
     const context = yield* Effect.context<never>();
     const database = yield* Layer.build(ForkDatabase.layerMemory).pipe(Effect.orDie);
     const layer = ForkRuntime.layerServices.pipe(
@@ -269,6 +289,22 @@ export function makeForkStory(name: string) {
         ),
       ),
     ],
+    /** Another agent waits for the end of the thread from now on. */
+    waitFor: (threadId: ThreadId): Steps =>
+      Story.run(
+        `an agent waits for ${threadId}`,
+        Effect.suspend(() => waitedFor(threadId)),
+      ),
+    /** What that agent heard. Undefined: it still waits. */
+    hears: (threadId: ThreadId, expected: string | undefined): Steps =>
+      Story.run(
+        `the agent that waits for ${threadId} hears ${expected}`,
+        Effect.suspend(() =>
+          heard.get(threadId) === expected
+            ? Effect.void
+            : Effect.fail(failed(`It heard ${heard.get(threadId)}`)),
+        ),
+      ),
     /** Lets time pass, and then lets the services finish what became due. */
     pass: (duration: Duration.Input): Steps => [Story.advance(duration), Story.advance("1 second")],
     /** The server's own services end and start again, with the same stored data. */

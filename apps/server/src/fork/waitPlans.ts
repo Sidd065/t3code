@@ -34,6 +34,7 @@ import type { ForkDocumentWriteError } from "./ForkDocument.ts";
 import * as ForkSettings from "./ForkSettings.ts";
 import * as ForkThreadRules from "./ForkThreadRules.ts";
 import { type GoOnPlan, goOnPlan } from "./goOnPlan.ts";
+import { isOwnContinuation } from "./ownContinuation.ts";
 import { executedRuns, type Stop, stopsInARow, whatHelps, workedBefore } from "./stops.ts";
 import * as waitActions from "./waitActions.ts";
 
@@ -148,7 +149,7 @@ function followThread(
 ): ModelSelection {
   let selection = queued.modelSelection;
   for (const run of runs) {
-    if (!waitActions.isOwnContinuation(run)) continue;
+    if (!isOwnContinuation(run)) continue;
     const from = runs.find(({ id }) => id === run.manualContinuationOfRunId)?.providerInstanceId;
     const to = run.modelSelection;
     if (from !== selection.instanceId || from === to.instanceId) continue;
@@ -287,7 +288,7 @@ export const make = Effect.gen(function* () {
       target !== undefined &&
       accountRoom(target, picked.model, present[target.instanceId], now).kind === "ready";
     const followed = Date.parse(present[instanceId]?.followUntil ?? "") > now;
-    const cameFrom = waitActions.isOwnContinuation(first.run)
+    const cameFrom = isOwnContinuation(first.run)
       ? runs.find(({ id }) => id === first.run.manualContinuationOfRunId)?.providerInstanceId
       : undefined;
     // The thread left another account a moment ago, or its first message was refused. Nothing is
