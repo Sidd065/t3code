@@ -11,16 +11,20 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
-import { newestMark } from "@t3tools/shared/fork/accounts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { accountRoom, newestMark, readAt } from "@t3tools/shared/fork/accounts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import type * as Stream from "effect/Stream";
+import * as Stream from "effect/Stream";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as ForkDocument from "./ForkDocument.ts";
 
 const MINUTE_MS = 60_000;
@@ -63,11 +67,9 @@ export class ForkAccounts extends Context.Service<
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Marks));
 const encode = Schema.encodeEffect(Schema.fromJsonString(Marks));
 
-const readAt = (limits: ServerProviderUsageLimits | undefined) =>
-  limits?.windows.length ? Date.parse(limits.checkedAt) : 0;
-
 const make = Effect.gen(function* () {
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
   const document = yield* ForkDocument.open<ForkAccountMarks>({
     key: "accounts",
     empty: {},
@@ -181,6 +183,57 @@ const make = Effect.gen(function* () {
       });
     }
   });
+
+  const nowMillis = Effect.map(DateTime.now, DateTime.toEpochMillis);
+  /**
+   * An outage can make Claude refuse good tokens, and nobody would notice its end. A token that
+   * Claude still refuses costs nothing.
+   */
+  const askRefusedAgain = Effect.gen(function* () {
+    const marks = yield* document.get;
+    const now = yield* nowMillis;
+    for (const { instanceId, snapshot } of yield* instances.listInstances) {
+      const account = yield* snapshot.getSnapshot;
+      const isToken = account.usageLimits?.credentialFingerprint !== undefined;
+      if (isToken && accountRoom(account, null, marks[instanceId], now).kind === "signedOut") {
+        yield* snapshot.refreshUsage?.({ fresh: true }) ?? Effect.void;
+      }
+    }
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning("fork.accounts-not-asked", { cause })));
+
+  /** The limits that were used up when last read, with the reset that each one named. */
+  const usedUpLimits = new Map<string, number>();
+  /** A provider can reset limits before their time. Then the refusals from before are over. */
+  const heedEarlyResets = Effect.fnUntraced(function* (accounts: ReadonlyArray<ServerProvider>) {
+    const now = yield* nowMillis;
+    for (const { instanceId, usageLimits } of accounts) {
+      let isEarly = false;
+      for (const { id, usedPercent = 0, resetsAt } of usageLimits?.windows ?? []) {
+        const limit = `${instanceId} ${id}`;
+        if (usedPercent < 100 && (usedUpLimits.get(limit) ?? 0) > now) isEarly = true;
+        if (usedPercent < 100) usedUpLimits.delete(limit);
+        else usedUpLimits.set(limit, Date.parse(resetsAt ?? ""));
+      }
+      if (!isEarly) continue;
+      const over = { at: iso(now), until: iso(now) };
+      yield* change(instanceId, (mark) => {
+        const refusals = Object.entries(mark.usedUp ?? {});
+        if (!refusals.some(([, { until }]) => Date.parse(until) > now)) return mark;
+        const usedUp = refusals.map(
+          ([model, refusal]) => [model, Date.parse(refusal.until) > now ? over : refusal] as const,
+        );
+        return { ...mark, usedUp: Object.fromEntries(usedUp) };
+      });
+    }
+  });
+
+  yield* forkParked(askRefusedAgain.pipe(Effect.repeat(Schedule.spaced("15 minutes"))));
+  yield* forkParked(
+    Stream.fromEffect(registry.getProviders).pipe(
+      Stream.concat(registry.streamChanges),
+      Stream.runForEach(heedEarlyResets),
+    ),
+  );
 
   return ForkAccounts.of({
     get: document.get,

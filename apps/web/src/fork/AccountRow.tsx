@@ -11,6 +11,7 @@ import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
+import { RefreshIcon } from "../components/ui/refresh-icon";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { LimitWindows } from "../components/usage/UsageLimits";
 import { cn } from "../lib/utils";
@@ -27,6 +28,10 @@ import { useUpcomingTime } from "./words";
 
 const names = (machines: ReadonlyArray<Pick<ForkMachine, "label">>) =>
   machines.map(({ label }) => label).join(", ");
+
+/** T3 Code calls an account that it has not looked at yet "not installed", but without an error. */
+const isUnchecked = ({ provider }: ForkAccountRow["places"][number]) =>
+  provider === undefined || (!provider.installed && provider.status === "warning");
 
 function RoomBadge({ row, isFirst }: { readonly row: ForkAccountRow; readonly isFirst: boolean }) {
   const time = useUpcomingTime();
@@ -45,7 +50,7 @@ function RoomBadge({ row, isFirst }: { readonly row: ForkAccountRow; readonly is
     case "signedOut":
       return <Badge variant="error">Signed out</Badge>;
     case "unavailable":
-      return row.newest.provider === undefined ? (
+      return isUnchecked(row.newest) ? (
         <Badge variant="outline">Checking</Badge>
       ) : (
         <Badge variant="warning">Not ready</Badge>
@@ -72,12 +77,50 @@ function useAccountNotes(row: ForkAccountRow, now: number): ReadonlyArray<string
     notes.push(`Not signed in on ${names(signedOut.map(({ machine }) => machine))}`);
   }
   const notInstalled = row.places.filter(
-    ({ enabled, provider }) => enabled && provider?.installed === false,
+    (place) => place.enabled && place.provider?.installed === false && !isUnchecked(place),
   );
   if (notInstalled.length > 0) {
     notes.push(`Not installed on ${names(notInstalled.map(({ machine }) => machine))}`);
   }
   return notes;
+}
+
+/** Reads the limits again. Claude names those of a setup token only in the answer to a message. */
+function CheckNow({ row }: { readonly row: ForkAccountRow }) {
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const writeTo = useWriteToMachines();
+  const [isChecking, setIsChecking] = useState(false);
+  const { machine, provider } =
+    row.places.find(isSignedOut) ??
+    (row.newest.enabled ? row.newest : (row.places.find(({ enabled }) => enabled) ?? row.newest));
+  const asksWithMessage = provider?.usageLimits?.credentialFingerprint !== undefined;
+  const check = async () => {
+    setIsChecking(true);
+    await writeTo([machine], ({ environmentId }) =>
+      refresh({
+        environmentId,
+        input: { instanceId: row.instanceId, limitsOnly: true, fresh: true },
+      }),
+    );
+    setIsChecking(false);
+  };
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          disabled={isChecking}
+          aria-busy={isChecking}
+          aria-label={`Check the limits of ${row.name} now`}
+          onClick={() => void check()}
+        >
+          <RefreshIcon refreshing={isChecking} />
+        </Button>
+      }
+      label={asksWithMessage ? "Check now with a one-word message" : "Check now"}
+    />
+  );
 }
 
 type AccountDialog = "token" | "rename" | "remove";
@@ -267,7 +310,10 @@ export function AccountRow({
               />
             </div>
           ) : limits?.unavailable?.message === undefined ? null : (
-            <p className="text-xs text-muted-foreground">{limits.unavailable.message}</p>
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              {limits.unavailable.message}
+              <CheckNow row={row} />
+            </div>
           )}
           {notes.map((note) => (
             <p key={note} className="text-xs text-warning-foreground">
@@ -275,10 +321,11 @@ export function AccountRow({
             </p>
           ))}
           {windows.length > 0 && limits !== undefined ? (
-            <p className="text-xs text-muted-foreground/70">
+            <div className="flex items-center gap-1 text-xs text-muted-foreground/70">
               {`Read ${formatRelativeTimeLabel(limits.checkedAt, m, now)}`}
               {machines.length > 1 ? ` on ${machine.label}` : ""}
-            </p>
+              <CheckNow row={row} />
+            </div>
           ) : null}
         </div>
       ) : null}

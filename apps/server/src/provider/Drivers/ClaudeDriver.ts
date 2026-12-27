@@ -445,7 +445,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.flatMap(
         withTokenLimits({
           instanceId,
+          settings: effectiveConfig,
           environment: processEnv,
+          cwd: stateDir,
           cacheDir: host.paths.providerStatusCacheDir,
         }),
       ),

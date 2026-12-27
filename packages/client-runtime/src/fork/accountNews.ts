@@ -5,7 +5,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ForkAccountMark, ForkAccountsNews } from "@t3tools/contracts/fork/accounts";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { newestMark } from "@t3tools/shared/fork/accounts";
+import { newestMark, readAt } from "@t3tools/shared/fork/accounts";
 
 import { sameData } from "../state/sameData.ts";
 import type { ForkMachine } from "./machines.ts";
@@ -23,9 +23,6 @@ function identityOf(provider: ServerProvider): string | undefined {
   const name = tokenOf(provider) ?? (email && `${email.toLowerCase()}:${workspaceId ?? ""}`);
   return name && `${provider.driver}:${name}`;
 }
-
-const readAt = ({ usageLimits }: ServerProvider) =>
-  usageLimits?.windows.length ? Date.parse(usageLimits.checkedAt) : 0;
 
 /** All machines share a token. Any other sign-in belongs to its machine, and can end on that one only. */
 function sharedMark(provider: ServerProvider, mark: ForkAccountMark): ForkAccountMark {
@@ -52,15 +49,17 @@ export function accountNews(machines: ReadonlyArray<ForkMachine>): ReadonlyArray
       {},
     );
     const newest = account.reduce((best, place) =>
-      readAt(place.provider) > readAt(best.provider) ? place : best,
+      readAt(place.provider.usageLimits) > readAt(best.provider.usageLimits) ? place : best,
     ).provider;
     for (const { environmentId, provider, mark } of account) {
       const hasNewMark = !sameData(newestMark(mark, all), mark);
+      // Even the same limits, read later, tell a machine that a refused token works again.
+      const isRefused = provider.auth.status === "unauthenticated" || mark.signedOut !== undefined;
       // T3 Code asks the provider itself about the limits of every other sign-in.
       const hasNewLimits =
         tokenOf(provider) !== undefined &&
-        readAt(newest) > readAt(provider) &&
-        !sameData(newest.usageLimits?.windows, provider.usageLimits?.windows);
+        readAt(newest.usageLimits) > readAt(provider.usageLimits) &&
+        (isRefused || !sameData(newest.usageLimits?.windows, provider.usageLimits?.windows));
       if (!hasNewMark && !hasNewLimits) continue;
       news.set(environmentId, {
         ...news.get(environmentId),

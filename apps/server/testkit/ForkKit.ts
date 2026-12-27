@@ -4,7 +4,9 @@ import type { ForkThreadRulePatch, ForkThreadsMoveInput } from "@t3tools/contrac
 import type { ForkSettingsPatch } from "@t3tools/contracts/fork/settings";
 import type { ForkWait, ForkWaitActInput } from "@t3tools/contracts/fork/waits";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
@@ -82,6 +84,16 @@ const snapshotOf = (name: AccountName): ServerProvider => ({
   slashCommands: [],
   skills: [],
   continuation: { groupKey: ACCOUNTS[name].continuationKey ?? name },
+});
+
+export const weekOf = (week: {
+  readonly usedPercent: number;
+  readonly resetsAt?: string;
+}): ServerProviderUsageWindow => ({
+  id: "seven_day",
+  kind: "weekly",
+  label: "Weekly",
+  ...week,
 });
 
 /** The agent got some work done, so the thread is no longer new when its account stops it. */
@@ -171,6 +183,42 @@ export function makeForkStory(name: string) {
       }),
     ),
   ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+  const report = (account: string, news: Partial<ServerProvider>) =>
+    Effect.suspend(() => {
+      snapshots = snapshots.map((snapshot) =>
+        snapshot.instanceId === account ? { ...snapshot, ...news } : snapshot,
+      );
+      return Effect.asVoid(PubSub.publish(reports, snapshots));
+    });
+
+  const accepted = new Set<string>();
+  /** The question that the server asks an account to learn its limits. */
+  const answer = Effect.fnUntraced(function* ({ instanceId, usageLimits }: ServerProvider) {
+    if (!accepted.has(instanceId)) return;
+    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* report(instanceId, {
+      usageLimits: { ...usageLimits, checkedAt, windows: [weekOf({ usedPercent: 10 })] },
+    });
+  });
+  const layerInstances = Layer.effect(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+    Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+      ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+        ...empty,
+        listInstances: Effect.sync(() =>
+          snapshots.map((snapshot) => {
+            const provider = {
+              getSnapshot: Effect.succeed(snapshot),
+              refreshUsage: () => answer(snapshot),
+            };
+            const instance = { instanceId: snapshot.instanceId, snapshot: provider };
+            // The fork asks an instance for no more than this.
+            return instance as unknown as ProviderInstance;
+          }),
+        ),
+      }),
+    ),
+  ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
   const layerSettings = ServerSettings.layerTest({
     providerInstances: Object.fromEntries(
       snapshots.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
@@ -221,7 +269,7 @@ export function makeForkStory(name: string) {
       Layer.provide(
         Layer.mergeAll(
           layerRegistry,
-          ProviderInstanceRegistry.layerEmpty,
+          layerInstances,
           layerSettings,
           Layer.succeed(ForkFollowUp.ForkFollowUp, followUp),
           Layer.succeedContext(database),
@@ -392,14 +440,12 @@ export function makeForkStory(name: string) {
       ),
     /** The provider list has news about an account. */
     reports: (account: AccountName, news: Partial<ServerProvider>): Steps =>
+      Story.run(`${account} reports ${Object.keys(news).join(", ")}`, report(account, news)),
+    /** The provider accepts the account's sign-in from now on. */
+    accepts: (account: AccountName): Steps =>
       Story.run(
-        `${account} reports ${Object.keys(news).join(", ")}`,
-        Effect.suspend(() => {
-          snapshots = snapshots.map((snapshot) =>
-            snapshot.instanceId === account ? { ...snapshot, ...news } : snapshot,
-          );
-          return Effect.asVoid(PubSub.publish(reports, snapshots));
-        }),
+        `${account} is accepted`,
+        Effect.sync(() => void accepted.add(account)),
       ),
   };
 }

@@ -11,6 +11,7 @@ import {
   resumesOn,
   selectionOf,
   usedUp,
+  weekOf,
   works,
 } from "../testkit/ForkKit.ts";
 import { Provider, type Steps, Story, Thread } from "../testkit/story/Story.ts";
@@ -270,6 +271,61 @@ describe("Fork: threads that stopped go on by themselves", () => {
       waits(t, { reason: "accountSignedOut", inMinutes: 4.9 }),
       pass("5 minutes"),
       resumesOn(t, second),
+    );
+  });
+
+  it.effect("goes on after an outage in which every sign-in was refused", () => {
+    const { story, pass, accepts, reports, waits } = makeForkStory("go-on-outage");
+    const { second } = story.providers;
+    const t = Thread.ref("outage");
+    const refused = Story.emit(
+      Provider.turnFailed(t, { message: "Invalid token", code: "api_error_401" }),
+    );
+    const checkedAt = "1970-01-01T00:00:00.000Z";
+    return story(
+      reports("first", { usageLimits: { checkedAt, windows: [], credentialFingerprint: "a" } }),
+      reports("second", { usageLimits: { checkedAt, windows: [], credentialFingerprint: "b" } }),
+      works(t),
+      refused,
+      pass("10 minutes"),
+      resumesOn(t, second),
+      refused,
+      pass("20 minutes"),
+      waits(t, { reason: "accountSignedOut", inMinutes: null }),
+      accepts("second"),
+      pass("15 minutes"),
+      resumesOn(t, second),
+      Story.runs(t, ["failed", "failed", "running"]),
+    );
+  });
+
+  it.effect("goes on when a limit is reset before its time", () => {
+    const { story, pass, reports, rule, waits } = makeForkStory("go-on-early-reset");
+    const { first } = story.providers;
+    const t = Thread.ref("early-reset");
+    const week = (usedPercent: number) =>
+      reports("first", {
+        usageLimits: {
+          checkedAt: "1970-01-01T00:00:00.000Z",
+          windows: [weekOf({ usedPercent, resetsAt: "1970-01-03T00:00:00.000Z" })],
+        },
+      });
+    return story(
+      rule(t, { pinned: true }),
+      works(t),
+      week(100),
+      usedUp(t, 47 * HOUR_MS),
+      pass("1 hour"),
+      waits(t, {
+        reason: "accountUsedUp",
+        inMinutes: 2818.5,
+        step: { type: "goOn", selection: selectionOf("first") },
+      }),
+      Story.runs(t, ["failed"]),
+      week(2),
+      pass("1 second"),
+      resumesOn(t, first),
+      Story.runs(t, ["failed", "running"]),
     );
   });
 

@@ -52,6 +52,10 @@ function limitedUntil(
   }
 }
 
+/** When the provider last named the account's limits, or 0. */
+export const readAt = (limits: ServerProvider["usageLimits"]): number =>
+  limits?.windows.length ? Date.parse(limits.checkedAt) : 0;
+
 function isSignedOut(
   account: ServerProvider,
   mark: ForkAccountMark | undefined,
@@ -60,11 +64,13 @@ function isSignedOut(
   if (account.auth.status === "unauthenticated") return true;
   const refused = mark?.signedOut;
   if (refused === undefined) return false;
-  // Another sign-in than the refused one has not been tried yet. Without a name for it, the
-  // account gets a new try each hour.
-  return refused.credential === undefined
-    ? now < Date.parse(refused.at) + HOUR_MS
-    : refused.credential === account.usageLimits?.credentialFingerprint;
+  // Without a name for the refused sign-in, the account gets a new try each hour.
+  if (refused.credential === undefined) return now < Date.parse(refused.at) + HOUR_MS;
+  // Another sign-in has not been tried yet, and a later reading shows that this one works again.
+  return (
+    refused.credential === account.usageLimits?.credentialFingerprint &&
+    readAt(account.usageLimits) <= Date.parse(refused.at)
+  );
 }
 
 /** Whether the account can take a turn now. Without a model, only limits of the whole account count. */

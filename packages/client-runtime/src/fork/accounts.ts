@@ -10,6 +10,7 @@ import {
   DEFAULT_ACCOUNT_LIST,
   inOrder,
   newestMark,
+  readAt,
 } from "@t3tools/shared/fork/accounts";
 
 import { remainingPercent, windowLimitsModel } from "@t3tools/shared/usageLimits";
@@ -68,8 +69,6 @@ export function tightestLimit({ newest }: Pick<ForkAccountRow, "newest">) {
 }
 
 const emailOf = ({ provider }: ForkAccountPlace) => provider?.auth.email?.toLowerCase();
-const readAt = ({ provider }: ForkAccountPlace) =>
-  provider?.usageLimits?.windows.length ? Date.parse(provider.usageLimits.checkedAt) : 0;
 
 const placesOn = (machine: ForkMachine): ReadonlyArray<ForkAccountPlace> => {
   const { config, providers } = machine;
@@ -115,7 +114,9 @@ export function accountGroups(input: {
     ...Map.groupBy(places, ({ instance }) => `${instance.driver}:${instance.instanceId}`),
   ].flatMap(([key, members]) =>
     sameAccount(members).map(({ email, places: own }): ForkAccountRow => {
-      const newest = own.reduce((best, place) => (readAt(place) > readAt(best) ? place : best));
+      const newest = own.reduce((best, place) =>
+        readAt(place.provider?.usageLimits) > readAt(best.provider?.usageLimits) ? place : best,
+      );
       const { driver, instanceId } = newest.instance;
       const mark = own.reduce(
         (all: ForkAccountMark, { machine }) => newestMark(all, machine.marks[instanceId] ?? {}),
