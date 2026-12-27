@@ -74,6 +74,11 @@ export type Step =
   | { readonly _tag: "FailWrites"; readonly failing: boolean }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
+      readonly _tag: "Do";
+      readonly label: string;
+      readonly effect: Effect.Effect<void, StepFailed>;
+    }
+  | {
       readonly _tag: "Reconcile";
       readonly trigger: "startup" | "shutdown";
       readonly abortInFlightCalls: boolean;
@@ -179,6 +184,13 @@ export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 export const failWrites = (failing: boolean): Step => ({ _tag: "FailWrites", failing });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
+
+/** Something that a service of `StoryOptions.beside` does, or a check of it. */
+export const run = (label: string, effect: Effect.Effect<void, StepFailed>): Step => ({
+  _tag: "Do",
+  label,
+  effect,
+});
 
 /** `abortInFlightCalls` models a process death: in-flight provider calls never return. */
 export const reconcile = (

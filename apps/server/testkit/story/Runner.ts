@@ -16,6 +16,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -45,6 +46,11 @@ const STEP_TIMEOUT = "5 seconds";
  */
 const QUIET_TURNS = 16;
 
+/** The services of a story's server. */
+export type StoryServer = Context.Context<
+  Layer.Success<ReturnType<typeof ProviderReplayHarness.layerWithRegistry>>
+>;
+
 export interface StoryOptions extends Pick<
   ProviderReplayHarness.ProviderReplayLayerOptions,
   | "threadGroupsEnabled"
@@ -55,6 +61,8 @@ export interface StoryOptions extends Pick<
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
   readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
+  /** Starts services that run beside the server, before the first step. */
+  readonly beside?: (server: StoryServer) => Effect.Effect<void, never, Scope.Scope>;
 }
 
 export interface StoryRunner<Key extends string> {
@@ -78,6 +86,7 @@ const run = Effect.fn("Story.run")(function* (
     defaultModel,
     providers,
     settings,
+    beside,
     ...harnessOptions
   }: StoryOptions & {
     readonly providers: ReadonlyArray<readonly [string, StubAdapter.StoryProviderConfig]>;
@@ -125,6 +134,9 @@ const run = Effect.fn("Story.run")(function* (
       ),
     ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
   ).pipe(Effect.orDie);
+  yield* (beside?.(runtime) ?? Effect.void).pipe(
+    Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
+  );
   const orchestrator = Context.get(runtime, Orchestrator.OrchestratorV2);
   const eventSink = Context.get(runtime, EventSink.EventSinkV2);
   const worker = Context.get(runtime, EffectWorker.OrchestrationEffectWorkerV2);
@@ -443,6 +455,8 @@ const run = Effect.fn("Story.run")(function* (
         }
         return;
       }
+      case "Do":
+        return yield* Effect.andThen(step.effect, settle);
       case "Advance": {
         yield* TestClock.adjust(step.by);
         return yield* settle;

@@ -4,7 +4,7 @@ import * as Runner from "./Runner.ts";
 import * as Step from "./Step.ts";
 
 export { Thread } from "./ThreadCommands.ts";
-export type { StoryOptions, StoryRunner } from "./Runner.ts";
+export type { StoryOptions, StoryRunner, StoryServer } from "./Runner.ts";
 export type { Steps } from "./Step.ts";
 export type { StoryProviderConfig } from "./StubAdapter.ts";
 
@@ -27,6 +27,7 @@ export const Story = {
   resumeQueuedRuns: Step.resumeQueuedRuns,
   failWrites: Step.failWrites,
   advance: Step.advance,
+  run: Step.run,
   reconcile: Step.reconcile,
   runningTurn: Step.runningTurn,
   turnStarts: Step.turnStarts,
