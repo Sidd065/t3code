@@ -33,6 +33,7 @@ import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
+import { FORK_FEATURE_LEVEL } from "@t3tools/contracts/fork/rpc";
 
 export class ServerEnvironmentIdPersistenceError extends Schema.TaggedError<ServerEnvironmentIdPersistenceError>()(
   "ServerEnvironmentIdPersistenceError",
@@ -272,6 +273,7 @@ export const make = Effect.gen(function* () {
       hostPressure: true,
       environmentThemes: true,
       usageLimitSources: true,
+      fork: FORK_FEATURE_LEVEL,
       providerWorkspaceSnapshotsOnDemand: true,
       modelCatalogRefresh: true,
       usagePriceOverrides: true,

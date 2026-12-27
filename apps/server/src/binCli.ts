@@ -42,6 +42,7 @@ import type { uninstallCommand } from "./cli/uninstall.ts";
 import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 import type { updateCommand } from "./cli/update.ts";
 import type { usageCommand } from "./cli/usage.ts";
+import type { forkCommand } from "./fork/forkCli.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
@@ -134,6 +135,7 @@ type LoadedCliSubcommand =
   | typeof threadCommand
   | typeof feedbackCommand
   | typeof usageCommand
+  | typeof forkCommand
   | typeof workflowCommand
   | typeof upCommand
   | typeof statusCommand
@@ -239,6 +241,11 @@ function makeSubcommandEntries(
       name: "usage",
       description: "Read usage and subscription limits as JSON from the running local server.",
       load: () => import("./cli/usage.ts").then((m) => m.usageCommand),
+    },
+    {
+      name: "fork",
+      description: "Read and change what this fork adds, as JSON.",
+      load: () => import("./fork/forkCli.ts").then((m) => m.forkCommand),
     },
     {
       name: "feedback",

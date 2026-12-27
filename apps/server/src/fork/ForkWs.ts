@@ -1,0 +1,54 @@
+/** The WebSocket handlers of the fork's calls. `ws.ts` merges `layer` next to its own handlers. */
+import { FORK_WS_METHODS, ForkRequestError, ForkWsRpcGroup } from "@t3tools/contracts/fork/rpc";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import type * as RpcGroup from "effect/rpc/RpcGroup";
+import * as Stream from "effect/Stream";
+
+import * as ForkRuntime from "./ForkRuntime.ts";
+import * as ForkSettings from "./ForkSettings.ts";
+
+export type ForkWsRpcTag = RpcGroup.Rpcs<typeof ForkWsRpcGroup>["_tag"];
+export const FORK_WS_RPC_TAGS = Object.values(
+  FORK_WS_METHODS,
+) satisfies ReadonlyArray<ForkWsRpcTag>;
+
+export const layer = ForkWsRpcGroup.toLayer(
+  Effect.gen(function* () {
+    const runtime = yield* Effect.serviceOption(ForkRuntime.ForkRuntime);
+    const services = Effect.fnUntraced(function* (method: ForkWsRpcTag) {
+      if (Option.isSome(runtime)) return runtime.value;
+      return yield* new ForkRequestError({ method, message: "The fork is not running here." });
+    });
+    /** Runs a handler with the fork's services, and names the call in the error a client gets. */
+    const run = <A, E extends { readonly message: string }>(
+      method: ForkWsRpcTag,
+      effect: Effect.Effect<A, E, ForkRuntime.ForkServices>,
+    ) =>
+      Effect.flatMap(services(method), (context) =>
+        effect.pipe(
+          Effect.provide(context),
+          Effect.tapError((cause) => Effect.logWarning("fork.request-failed", { method, cause })),
+          Effect.mapError(({ message }) => new ForkRequestError({ method, message })),
+        ),
+      );
+    const stream = <A>(
+      method: ForkWsRpcTag,
+      open: Effect.Effect<Stream.Stream<A>, never, ForkRuntime.ForkServices>,
+    ) =>
+      Stream.unwrap(Effect.flatMap(services(method), (context) => Effect.provide(open, context)));
+
+    return ForkWsRpcGroup.of({
+      [FORK_WS_METHODS.settingsSubscribe]: () =>
+        stream(
+          FORK_WS_METHODS.settingsSubscribe,
+          Effect.map(ForkSettings.ForkSettings, ({ changes }) => changes),
+        ),
+      [FORK_WS_METHODS.settingsUpdate]: (patch) =>
+        run(
+          FORK_WS_METHODS.settingsUpdate,
+          Effect.flatMap(ForkSettings.ForkSettings, ({ update }) => update(patch)),
+        ),
+    });
+  }),
+);
