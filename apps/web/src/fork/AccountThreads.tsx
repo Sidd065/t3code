@@ -15,18 +15,18 @@ import { textDirection } from "../textDirection";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { openMoveThreadsDialog } from "./moveThreadsRequest";
 import { forkMachines } from "./state";
-import { useUpcomingTime } from "./words";
+import { useTimeWords } from "./words";
 
 const SHOWN_AT_FIRST = 8;
 
 function stateOf(
   thread: EnvironmentThreadShell,
   wait: ForkWait | undefined,
-  time: (iso: string) => string,
+  at: (iso: string) => string,
 ): string {
   if (wait?.reason === "move") return "Moves when its turn ends";
   if (wait !== undefined) {
-    return wait.goesOnAt === null ? "Waits for you" : `Goes on at ${time(wait.goesOnAt)}`;
+    return wait.goesOnAt === null ? "Waits for you" : `Continues ${at(wait.goesOnAt)}`;
   }
   if (threadRuntimeIsActive(thread.runtime)) return "Working";
   return thread.settledOverride === "settled" ? "Settled" : "";
@@ -41,7 +41,7 @@ function ThreadLine({
   readonly isPicked: boolean;
   readonly onPick: (isPicked: boolean) => void;
 }) {
-  const time = useUpcomingTime();
+  const { at } = useTimeWords();
   const waits = useAtomValue(forkMachines.waitsAtom(thread.environmentId));
   const wait = waits.find(({ threadId }) => threadId === thread.id);
   return (
@@ -59,7 +59,7 @@ function ThreadLine({
       >
         {thread.title}
       </Link>
-      <span className="shrink-0 text-xs text-muted-foreground">{stateOf(thread, wait, time)}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">{stateOf(thread, wait, at)}</span>
     </li>
   );
 }

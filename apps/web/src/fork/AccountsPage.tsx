@@ -89,7 +89,7 @@ function WhenAllUsedUp({
         </h3>
         <p className="text-xs text-muted-foreground">
           {goesOn
-            ? "Threads go on with this model and stay there."
+            ? "Threads continue with this model and stay there."
             : "Threads wait for the first reset. You can move them at any time."}
         </p>
       </div>
@@ -115,13 +115,13 @@ function WhenAllUsedUp({
         >
           <SelectTrigger size="sm" aria-label="When all are used up">
             <SelectValue>
-              {(next: string | null) => (next === "goOn" ? "Go on with" : "Wait for the reset")}
+              {(next: string | null) => (next === "goOn" ? "Continue with" : "Wait for the reset")}
             </SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             <SelectItem value="waitForReset">Wait for the reset</SelectItem>
             <SelectItem value="goOn" disabled={standIns.length === 0}>
-              Go on with another model
+              Continue with another model
             </SelectItem>
           </SelectPopup>
         </Select>
@@ -271,8 +271,8 @@ export function AccountsPage() {
     <SettingsPageContainer>
       <div className="flex flex-wrap items-start justify-between gap-3 px-3 sm:px-4">
         <p className="max-w-xl min-w-0 flex-1 basis-64 text-sm text-muted-foreground">
-          A thread stays on its account until that is used up. Then it goes on with the next one, in
-          the same conversation. How long it waits for you before is set under{" "}
+          A thread stays on its account until that is used up. Then it continues with the next one,
+          in the same conversation. How long it waits for you before is set under{" "}
           <Link to="/settings/threads" className="text-foreground underline underline-offset-2">
             Threads
           </Link>

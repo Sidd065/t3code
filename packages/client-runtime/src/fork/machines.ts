@@ -1,5 +1,6 @@
 /** What the servers of the fork know, for web and phone, and the calls that change it. */
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ForkAccountMarks, ForkThreadRules } from "@t3tools/contracts/fork/accounts";
 import { FORK_WS_METHODS } from "@t3tools/contracts/fork/rpc";
 import type { ForkSettings } from "@t3tools/contracts/fork/settings";
@@ -11,11 +12,13 @@ import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { matrixEnvironmentIds } from "../environmentMatrix.ts";
 import { createProvidersEnvironmentsAtom, type ProvidersEnvironment } from "../providersMatrix.ts";
+import { parseThreadKey, threadKey } from "../state/entities.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "../state/runtime.ts";
+import { sameData } from "../state/sameData.ts";
 
 export interface ForkMachine extends ProvidersEnvironment {
   /** Null while the machine is offline or not read yet, and on a server without the fork. */
@@ -90,6 +93,13 @@ export function createForkMachineAtoms<R, E>(
     }),
   );
 
+  const threadWaitsAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) =>
+      get(waitsAtom(environmentId)).filter((wait) => wait.threadId === threadId),
+    ).pipe(Atom.withEquality(sameData), Atom.withLabel(`fork:thread-waits:${key}`));
+  });
+
   const environmentsAtom = createProvidersEnvironmentsAtom(sources);
   /** Every machine that is switched on in the client, the offline ones included. */
   const machinesAtom = Atom.make((get): ReadonlyArray<ForkMachine> => {
@@ -115,6 +125,8 @@ export function createForkMachineAtoms<R, E>(
     marksAtom,
     rulesAtom,
     waitsAtom,
+    /** The waits of one thread. It changes only when they do. */
+    threadWaitsAtom: (thread: ScopedThreadRef) => threadWaitsAtomFamily(threadKey(thread)),
     machinesAtom,
     updateSettings: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:fork:settings:update",

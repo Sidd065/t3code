@@ -111,7 +111,7 @@ export function WaitSettings() {
     <SettingsSection
       id="waits"
       title="When you don't answer"
-      description="How long a thread waits for you before it goes on by itself. The same on all your machines."
+      description="How long a thread waits for you before it continues by itself. The same on all your machines."
     >
       {(Object.keys(WAIT_SETTINGS) as Array<ForkWaitCategory & keyof typeof WAIT_SETTINGS>).map(
         (category) => {

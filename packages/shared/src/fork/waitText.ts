@@ -8,7 +8,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 export const WAIT_SETTINGS = {
   accountUsedUp: {
     title: "Account used up",
-    outcome: "Then the thread goes on with the next account that has room.",
+    outcome: "Then the thread continues with the next account that has room.",
   },
   backgroundCommand: {
     title: "Command still running in the background",
@@ -18,11 +18,11 @@ export const WAIT_SETTINGS = {
   agentQuestion: {
     title: "Question of the agent",
     outcome:
-      "Then it goes on with what it recommends, notes what it assumed, and leaves out steps that cannot be undone. You can still answer later.",
+      "Then it continues with what it recommends, notes what it assumed, and leaves out steps that cannot be undone. You can still answer later.",
   },
   accountSignedOut: {
     title: "Token or sign-in no longer works",
-    outcome: "Then the thread goes on with the next account.",
+    outcome: "Then the thread continues with the next account.",
   },
   planApproval: {
     title: "Plan to approve",
@@ -40,6 +40,8 @@ export interface WaitWords {
   readonly selectionName: (selection: ModelSelection) => string;
   /** "14:32", or with the day when that is not today. */
   readonly time: (iso: string) => string;
+  /** "at 14:32", or "on Wed at 14:32". */
+  readonly at: (iso: string) => string;
 }
 
 export interface WaitText {
@@ -54,9 +56,7 @@ function leavingText(wait: ForkWait, words: WaitWords): string {
   const { goesOnAt, step, instanceId, instanceFreeAt, held } = wait;
   const account = instanceId === undefined ? "The account" : words.accountName(instanceId);
   const free =
-    instanceFreeAt === undefined
-      ? ""
-      : `${account} has room again at ${words.time(instanceFreeAt)}.`;
+    instanceFreeAt === undefined ? "" : `${account} has room again ${words.at(instanceFreeAt)}.`;
   const staysHere = step?.type === "goOn" && step.selection.instanceId === instanceId;
   const next =
     step?.type !== "goOn" || goesOnAt === null
@@ -64,14 +64,14 @@ function leavingText(wait: ForkWait, words: WaitWords): string {
         ? "Waits for you."
         : "No other account has room, and nobody said when this one has room again."
       : staysHere
-        ? `Goes on at ${words.time(goesOnAt)}, when it has room again.`
-        : `Goes on with ${words.selectionName(step.selection)} at ${words.time(goesOnAt)}.`;
+        ? `Continues ${words.at(goesOnAt)}, when it has room again.`
+        : `Continues with ${words.selectionName(step.selection)} ${words.at(goesOnAt)}.`;
   return [next, staysHere ? "" : free].filter(Boolean).join(" ");
 }
 
 function plainText(wait: ForkWait, words: WaitWords): WaitText {
   const { goesOnAt, step, instanceId, running = [] } = wait;
-  const at = goesOnAt === null ? null : words.time(goesOnAt);
+  const at = goesOnAt === null ? null : words.at(goesOnAt);
   const account = instanceId === undefined ? "The account" : words.accountName(instanceId);
   const next = step?.type === "goOn" ? words.selectionName(step.selection) : "another account";
   switch (wait.reason) {
@@ -79,11 +79,11 @@ function plainText(wait: ForkWait, words: WaitWords): WaitText {
       return { title: `${account} is used up`, detail: leavingText(wait, words) };
     case "accountSignedOut":
       return {
-        title: `The sign-in of ${account} no longer works`,
+        title: `${account} is signed out`,
         detail:
           at === null
             ? "Waits for a new sign-in."
-            : `Goes on with ${next} at ${at}. A new sign-in on the accounts page ends the wait as well.`,
+            : `Continues with ${next} ${at}. A new sign-in on the accounts page ends the wait as well.`,
       };
     case "backgroundCommand":
       return {
@@ -93,8 +93,8 @@ function plainText(wait: ForkWait, words: WaitWords): WaitText {
             : "A command still runs in the background",
         detail: `${list(running)}. ${
           at === null
-            ? `The thread goes on with ${next} once it ends.`
-            : `At ${at} it is ended, and the thread goes on with ${next}.`
+            ? `The thread continues with ${next} after that.`
+            : `${running.length > 1 ? "They end" : "It ends"} ${at}, then the thread continues with ${next}.`
         }`,
       };
     case "agentQuestion":
@@ -103,28 +103,28 @@ function plainText(wait: ForkWait, words: WaitWords): WaitText {
         detail:
           at === null
             ? "It waits for you."
-            : `Without one, it goes on at ${at} with what it recommends.`,
+            : `Without one, it continues ${at} with what it recommends.`,
       };
     case "planApproval":
       return {
         title: "The plan waits for your approval",
-        detail: at === null ? "It waits for you." : `At ${at} it counts as approved.`,
+        detail: at === null ? "It waits for you." : `It counts as approved ${at}.`,
       };
     case "permissionRequest":
       return {
         title: "The agent asks for permission",
-        detail: at === null ? "It waits for you." : `At ${at} it counts as refused.`,
+        detail: at === null ? "It waits for you." : `It counts as refused ${at}.`,
       };
     case "guestMessage":
       return {
         title: "A guest's message waits for you",
-        detail: at === null ? "It waits for you." : `At ${at} the agent gets it.`,
+        detail: at === null ? "It waits for you." : `The agent gets it ${at}.`,
       };
     case "temporaryError":
       return {
         title: "An error stopped the agent",
         detail: [
-          at === null ? "Waits for you." : `Tries again at ${at}.`,
+          at === null ? "Waits for you." : `Tries again ${at}.`,
           wait.attempt !== undefined && wait.attempt > 1 && wait.failingSince !== undefined
             ? `${wait.attempt} errors since ${words.time(wait.failingSince)}.`
             : "",
@@ -151,32 +151,49 @@ export interface WaitButton {
   readonly isMain?: true;
 }
 
+function holdButton(
+  { reason, step, held, goesOnAt, instanceId, instanceFreeAt }: ForkWait,
+  { accountName }: Pick<WaitWords, "accountName">,
+): ReadonlyArray<WaitButton> {
+  if (held === true) return [{ label: "Don't wait", action: { type: "release" } }];
+  if (goesOnAt === null) return [];
+  if (reason !== "accountUsedUp" || instanceId === undefined || instanceFreeAt === undefined) {
+    return [{ label: "Wait for me", action: { type: "hold" } }];
+  }
+  // A used-up account goes on at its own reset, held or not.
+  return step?.type === "goOn" && step.selection.instanceId === instanceId
+    ? []
+    : [{ label: `Wait for ${accountName(instanceId)}`, action: { type: "hold" } }];
+}
+
 /** The buttons of a stopped thread, the main one first. A question has its own card. */
 export function waitButtons(
   wait: ForkWait,
-  words: Pick<WaitWords, "selectionName">,
+  words: Pick<WaitWords, "accountName" | "selectionName">,
 ): ReadonlyArray<WaitButton> {
-  const { reason, step, takeOver, held, goesOnAt } = wait;
-  const stays: ReadonlyArray<WaitButton> =
-    held === true
-      ? [{ label: "Go on by itself", action: { type: "release" } }]
-      : goesOnAt === null
-        ? []
-        : [{ label: "Wait for me", action: { type: "hold" } }];
+  const { reason, step, takeOver, running = [] } = wait;
+  const stays = holdButton(wait, words);
   switch (reason) {
     case "accountUsedUp":
     case "accountSignedOut": {
       const next = takeOver ?? (step?.type === "goOn" ? step.selection : undefined);
       if (takeOver === undefined || next === undefined) return stays;
-      const label = `Go on with ${words.selectionName(next)}`;
+      const label = `Continue with ${words.selectionName(next)}`;
       return [
         { label, action: { type: "goOnNow" }, isMain: true },
-        { label: "Also all other threads", action: { type: "goOnNow", everyThread: true } },
+        { label: "For all threads", action: { type: "goOnNow", everyThread: true } },
         ...stays,
       ];
     }
     case "backgroundCommand":
-      return [{ label: "End it and go on", action: { type: "goOnNow" }, isMain: true }, ...stays];
+      return [
+        {
+          label: running.length > 1 ? "End them and continue" : "End it and continue",
+          action: { type: "goOnNow" },
+          isMain: true,
+        },
+        ...stays,
+      ];
     case "temporaryError":
       return [{ label: "Try now", action: { type: "goOnNow" }, isMain: true }, ...stays];
     case "planApproval":

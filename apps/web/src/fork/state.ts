@@ -43,6 +43,18 @@ export function useWriteToMachines() {
   };
 }
 
+/** The same for a thread, which is on one machine. */
+export function useWriteToMachine(environmentId: EnvironmentId) {
+  const writeTo = useWriteToMachines();
+  return (write: () => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>) =>
+    writeTo(
+      appAtomRegistry
+        .get(forkMachines.machinesAtom)
+        .filter((machine) => machine.environmentId === environmentId),
+      write,
+    );
+}
+
 /** Changes the waits or the account lists on every machine that shares them. */
 export function useChangeForkSettings() {
   const update = useAtomCommand(forkMachines.updateSettings, { reportFailure: false });

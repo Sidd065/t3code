@@ -310,7 +310,7 @@ function MoveThreadsForm({
                         <SelectValue>
                           {(kind: Rule | null) =>
                             kind === "goOn"
-                              ? "Go on with"
+                              ? "Continue with"
                               : kind === "waitForReset"
                                 ? "Wait for the reset"
                                 : "As set for all threads"
@@ -321,7 +321,7 @@ function MoveThreadsForm({
                         <SelectItem value="asSet">As set for all threads</SelectItem>
                         <SelectItem value="waitForReset">Wait for the reset</SelectItem>
                         <SelectItem value="goOn" disabled={standInRows.length === 0}>
-                          Go on with another model
+                          Continue with another model
                         </SelectItem>
                       </SelectPopup>
                     </Select>
