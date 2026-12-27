@@ -1,11 +1,11 @@
 /**
- * Takes the answers that phones post from a notification. Anybody can reach the route, so a post
- * counts only when the key of a registered phone encrypted it.
+ * Takes what phones post, such as an answer from a notification. Anybody can reach the route, so a
+ * post counts only when the key of a registered phone encrypted it.
  */
 import {
-  FORK_PUSH_ANSWER_PATH,
-  ForkPushAnswer,
-  ForkPushAnswerResult,
+  FORK_PUSH_POST_PATH,
+  ForkPushPost,
+  ForkPushPostResult,
 } from "@t3tools/contracts/fork/push";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
@@ -24,16 +24,17 @@ import { ForkRuntime } from "./ForkRuntime.ts";
 const BODY_MAX_BYTES = 128 * 1024;
 const NO_STORE = { "cache-control": "no-store" };
 
-const decodePost = Schema.decodeUnknownOption(ForkPushAnswer);
-const respond = HttpServerResponse.schemaJson(ForkPushAnswerResult);
-const nobody = (status: 400 | 404) => HttpServerResponse.empty({ status, headers: NO_STORE });
+const decodePost = Schema.decodeUnknownOption(ForkPushPost);
+const respond = HttpServerResponse.schemaJson(ForkPushPostResult);
+/** 410 and not 404, which a tunnel also answers while the server is down. */
+const nobody = (status: 400 | 410) => HttpServerResponse.empty({ status, headers: NO_STORE });
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const runtime = yield* Effect.serviceOption(ForkRuntime);
     return HttpRouter.add(
       "POST",
-      FORK_PUSH_ANSWER_PATH,
+      FORK_PUSH_POST_PATH,
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         if (Number(request.headers["content-length"] ?? "0") > BODY_MAX_BYTES) return nobody(400);
@@ -43,12 +44,12 @@ export const layer = Layer.unwrap(
         );
         const post = Option.flatMap(body, decodePost);
         if (Option.isNone(post)) return nobody(400);
-        if (Option.isNone(runtime)) return nobody(404);
-        const result = yield* ForkPush.use(({ answer }) => answer(post.value)).pipe(
+        if (Option.isNone(runtime)) return nobody(410);
+        const result = yield* ForkPush.use(({ receive }) => receive(post.value)).pipe(
           Effect.provide(runtime.value),
         );
         return result === null
-          ? nobody(404)
+          ? nobody(410)
           : yield* Effect.orDie(respond(result, { headers: NO_STORE }));
       }),
     );

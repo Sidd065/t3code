@@ -131,15 +131,18 @@ describe("Fork: phones hear of what threads need", () => {
   });
 
   it.effect("neither loses nor repeats a notification", () => {
-    const { story, pass, phone, gets, google, restart, signsOut } = makeForkStory("push-sure");
+    const { story, pass, phone, gets, posts, google, restart, signsOut } =
+      makeForkStory("push-sure");
     const [old, t, next] = [Thread.ref("old"), Thread.ref("sure"), Thread.ref("next")];
     const finishes = (threadId: typeof t) =>
       [works(threadId), Story.emit(Provider.turnCompleted(threadId)), pass("6 seconds")].flat();
     return story(
       finishes(old),
       phone("mine"),
+      phone("other"),
+      posts("mine", { type: "test" }),
       pass("1 minute"),
-      gets("mine"),
+      gets("mine", "test"),
       google("down"),
       finishes(t),
       google("works"),
@@ -148,9 +151,15 @@ describe("Fork: phones hear of what threads need", () => {
       restart(),
       pass("1 minute"),
       gets("mine"),
+      posts("mine", { type: "sendAgain" }),
+      pass("1 minute"),
+      gets("mine", { threadId: t }),
+      gets("other", { threadId: t }),
+      posts("other", { type: "remove" }),
       signsOut("mine"),
       finishes(next),
       gets("mine"),
+      gets("other"),
     );
   });
 });

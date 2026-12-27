@@ -1,6 +1,6 @@
 /** Does what the owner tapped or typed in a notification, by the same commands as the apps. */
 import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ForkPushAnswerContent } from "@t3tools/contracts/fork/push";
+import type { ForkPushPostContent } from "@t3tools/contracts/fork/push";
 import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
 import { AUTO_ANSWER, lateAnswerText } from "@t3tools/shared/fork/autoAnswer";
 import * as Effect from "effect/Effect";
@@ -14,7 +14,7 @@ import { requestOfNews } from "./pushNews.ts";
 import { numberedOption } from "./pushText.ts";
 import * as waitActions from "./waitActions.ts";
 
-type Act = Extract<ForkPushAnswerContent, { readonly type: "act" }>;
+type Act = Extract<ForkPushPostContent, { readonly type: "act" }>;
 type Question = OrchestrationV2UserInputQuestion;
 
 /** Why an answer did not count, in words for the owner. */

@@ -106,16 +106,6 @@ export const layer = (sessionId: AuthSessionId) =>
             FORK_WS_METHODS.pushRegister,
             Effect.flatMap(ForkPush.ForkPush, ({ register }) => register(sessionId, phone)),
           ),
-        [FORK_WS_METHODS.pushUnregister]: ({ deviceId }) =>
-          run(
-            FORK_WS_METHODS.pushUnregister,
-            Effect.flatMap(ForkPush.ForkPush, ({ unregister }) => unregister(deviceId)),
-          ),
-        [FORK_WS_METHODS.pushTest]: ({ deviceId }) =>
-          run(
-            FORK_WS_METHODS.pushTest,
-            Effect.flatMap(ForkPush.ForkPush, ({ test }) => test(deviceId)),
-          ),
       });
     }),
   );

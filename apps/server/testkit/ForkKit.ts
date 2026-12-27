@@ -3,7 +3,7 @@ import { AuthSessionId, EnvironmentId, type ThreadId } from "@t3tools/contracts/
 import type { ForkThreadRulePatch, ForkThreadsMoveInput } from "@t3tools/contracts/fork/accounts";
 import {
   type ForkPushAction,
-  type ForkPushAnswerContent,
+  type ForkPushPostContent,
   ForkPushMessage,
 } from "@t3tools/contracts/fork/push";
 import type { ForkSettingsPatch } from "@t3tools/contracts/fork/settings";
@@ -184,7 +184,8 @@ type ExpectedMessage =
       readonly buttons?: ReadonlyArray<string>;
       readonly reply?: string | null;
     })
-  | "clear";
+  | "clear"
+  | "test";
 
 /** Google and the sign-ins of phones, as far as `ForkPush` sees them. */
 function makePhones() {
@@ -246,7 +247,7 @@ function makePhones() {
       return messages;
     },
     shown: (phone: string, threadId: ThreadId) => last.get(`${phone}:${threadId}`),
-    box: (content: ForkPushAnswerContent, key = PHONE_KEY) =>
+    box: (content: ForkPushPostContent, key = PHONE_KEY) =>
       pushBox.seal(key, "to-server", JSON.stringify(content)),
     nextId: () => `post-${(posted += 1)}`,
   };
@@ -381,6 +382,11 @@ export function makeForkStory(name: string) {
     }).pipe(Effect.orDie, Effect.provideContext(context));
     yield* start;
   });
+
+  const post = (deviceId: string, content: ForkPushPostContent, key?: string) =>
+    use(
+      ForkPush.ForkPush.use(({ receive }) => receive({ deviceId, box: phones.box(content, key) })),
+    );
 
   const present = use(
     ForkWaits.ForkWaits.use(({ changes }) => Stream.runHead(changes)).pipe(
@@ -583,6 +589,17 @@ export function makeForkStory(name: string) {
           });
         }),
       ),
+    /** The phone's app does something by itself. */
+    posts: (name: string, content: ForkPushPostContent): Steps =>
+      Story.run(
+        `${name} posts ${content.type}`,
+        Effect.gen(function* () {
+          const result = yield* post(name, content);
+          if (result?.refusal !== null) {
+            return yield* failed(`The server says ${Formatter.format(result)}`);
+          }
+        }),
+      ),
     /** The owner taps a button of the thread's last notification, or types a text into it. */
     answers: (
       name: string,
@@ -607,14 +624,9 @@ export function makeForkStory(name: string) {
           if (action === undefined) return yield* failed(`There is no such button`);
           const { alertId } = shown;
           const content = { type: "act", id: phones.nextId(), threadId, alertId, action } as const;
-          const post = use(
-            ForkPush.ForkPush.use(({ answer }) =>
-              answer({ deviceId: name, box: phones.box(content, expected.key) }),
-            ),
-          );
           const { refusal = null, key, twice = false } = expected;
           for (const _ of twice ? [1, 2] : [1]) {
-            const result = yield* post;
+            const result = yield* post(name, content, key);
             const isExpected = key === undefined ? partial({ refusal }, result) : result === null;
             if (!isExpected) return yield* failed(`The server says ${Formatter.format(result)}`);
           }

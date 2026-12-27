@@ -20,12 +20,7 @@ import {
   ForkThreadsMoveInput,
   ForkThreadsMoveResult,
 } from "./accounts.ts";
-import {
-  ForkPushPhone,
-  ForkPushPhoneInput,
-  ForkPushRegisterResult,
-  ForkPushTestResult,
-} from "./push.ts";
+import { ForkPushPhone, ForkPushRegisterResult } from "./push.ts";
 import { ForkSettings, ForkSettingsPatch } from "./settings.ts";
 import { ForkText, ForkTextsSubscribeInput, ForkTextWriteInput } from "./texts.ts";
 import { ForkWait, ForkWaitActInput } from "./waits.ts";
@@ -49,8 +44,6 @@ export const FORK_WS_METHODS = {
   textsSubscribe: "fork.texts.subscribe",
   textsWrite: "fork.texts.write",
   pushRegister: "fork.push.register",
-  pushUnregister: "fork.push.unregister",
-  pushTest: "fork.push.test",
 } as const;
 
 /** The calls that stream, which a client subscribes to. */
@@ -145,17 +138,6 @@ const WsForkPushRegisterRpc = Rpc.make(FORK_WS_METHODS.pushRegister, {
   error: forkError,
 });
 
-const WsForkPushUnregisterRpc = Rpc.make(FORK_WS_METHODS.pushUnregister, {
-  payload: ForkPushPhoneInput,
-  error: forkError,
-});
-
-const WsForkPushTestRpc = Rpc.make(FORK_WS_METHODS.pushTest, {
-  payload: ForkPushPhoneInput,
-  success: ForkPushTestResult,
-  error: forkError,
-});
-
 export const ForkWsRpcGroup = RpcGroup.make(
   WsForkSettingsSubscribeRpc,
   WsForkSettingsUpdateRpc,
@@ -169,8 +151,6 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsForkTextsSubscribeRpc,
   WsForkTextsWriteRpc,
   WsForkPushRegisterRpc,
-  WsForkPushUnregisterRpc,
-  WsForkPushTestRpc,
 );
 
 /** The fork's part of `CLIENT_GUARDED_RPC_SCOPES`: calls that a client offers only with the scope. */
@@ -182,8 +162,6 @@ export const FORK_CLIENT_GUARDED_RPC_SCOPES = {
   [FORK_WS_METHODS.waitsAct]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.textsWrite]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.pushRegister]: AuthOrchestrationOperateScope,
-  [FORK_WS_METHODS.pushUnregister]: AuthOrchestrationOperateScope,
-  [FORK_WS_METHODS.pushTest]: AuthOrchestrationOperateScope,
 } as const;
 
 /** The fork's reading calls, which `RPC_REQUIRED_SCOPES` on the server adds. */

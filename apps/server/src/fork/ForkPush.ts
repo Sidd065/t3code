@@ -7,11 +7,11 @@
 import * as NodeCrypto from "node:crypto";
 import type { AuthSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ForkPushAnswerContent,
-  type ForkPushAnswerResult,
   ForkPushMessage,
   type ForkPushPhone,
-  type ForkPushTestResult,
+  type ForkPushPost,
+  ForkPushPostContent,
+  type ForkPushPostResult,
 } from "@t3tools/contracts/fork/push";
 import type { ForkWait } from "@t3tools/contracts/fork/waits";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
@@ -80,15 +80,8 @@ export class ForkPush extends Context.Service<
       { readonly ready: boolean },
       ForkFirebase.ForkFirebaseError | ForkPushStoreError
     >;
-    readonly unregister: (deviceId: string) => Effect.Effect<void, ForkPushStoreError>;
-    readonly test: (
-      deviceId: string,
-    ) => Effect.Effect<ForkPushTestResult, ForkFirebase.ForkFirebaseError | ForkPushStoreError>;
     /** Null: no phone with this id and key gets notifications from here. */
-    readonly answer: (input: {
-      readonly deviceId: string;
-      readonly box: string;
-    }) => Effect.Effect<ForkPushAnswerResult | null>;
+    readonly receive: (post: ForkPushPost) => Effect.Effect<ForkPushPostResult | null>;
   }
 >()("t3/fork/ForkPush") {}
 
@@ -102,7 +95,7 @@ interface Told {
 }
 
 const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(ForkPushMessage));
-const decodeAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(ForkPushAnswerContent));
+const decodePost = Schema.decodeUnknownOption(Schema.fromJsonString(ForkPushPostContent));
 
 const digestOf = (text: PushText) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(text)).digest("base64").slice(0, 16);
@@ -407,25 +400,22 @@ const make = Effect.gen(function* () {
     return { ready: true };
   });
 
-  const test = Effect.fn("ForkPush.test")(function* (deviceId: string) {
-    if (!(yield* firebase.ready)) return { result: "notSetUp" } satisfies ForkPushTestResult;
-    const phone = (yield* phones.get).find((entry) => entry.deviceId === deviceId);
-    if (phone === undefined) return { result: "unknownPhone" } satisfies ForkPushTestResult;
-    const result = yield* deliver(phone, { type: "test" }, { urgent: true, keepSeconds: 60 }).pipe(
-      Effect.mapError((cause) =>
-        cause._tag === "ForkFirebaseError" ? cause : new ForkPushStoreError({ cause }),
+  /** Null when the test is on its way, otherwise the reason why not. */
+  const test = (phone: pushPhones.Phone) =>
+    deliver(phone, { type: "test" }, { urgent: true, keepSeconds: 60 }).pipe(
+      Effect.map((result) =>
+        result === "sent" ? null : "Google does not take notifications for this phone.",
       ),
+      Effect.catchTags({ ForkFirebaseError: ({ message }) => Effect.succeed(message) }),
     );
-    return { result: result === "gone" ? "unknownPhone" : "sent" } satisfies ForkPushTestResult;
-  });
 
-  const answers = new Map<string, ForkPushAnswerResult>();
+  const answers = new Map<string, ForkPushPostResult>();
   /** A phone that got no reply posts its answer again, and must not act twice. */
   const oneAtATime = yield* Semaphore.make(1);
 
-  const answerOf = Effect.fnUntraced(function* (
+  const replyTo = Effect.fnUntraced(function* (
     phone: pushPhones.Phone,
-    content: ForkPushAnswerContent,
+    content: ForkPushPostContent,
   ) {
     switch (content.type) {
       case "token":
@@ -436,6 +426,11 @@ const make = Effect.gen(function* () {
           UPDATE push_told SET news_id = '' WHERE device_id = ${phone.deviceId} AND digest <> ''
         `;
         yield* touchAll;
+        return { refusal: null };
+      case "test":
+        return { refusal: yield* test(phone) };
+      case "remove":
+        yield* turn.withPermits(1)(forget(phone.deviceId));
         return { refusal: null };
       case "act": {
         const before = answers.get(content.id);
@@ -450,41 +445,28 @@ const make = Effect.gen(function* () {
     }
   }, oneAtATime.withPermits(1));
 
-  const answer = Effect.fn("ForkPush.answer")(
-    function* ({ deviceId, box }: { readonly deviceId: string; readonly box: string }) {
+  const receive = Effect.fn("ForkPush.receive")(
+    function* ({ deviceId, box }: ForkPushPost) {
       const phone = (yield* phones.get).find((entry) => entry.deviceId === deviceId);
       if (phone === undefined) return null;
       const text = pushBox.open(phone.key, "to-server", box);
       if (text === null) return null;
       const active = yield* sessions.listActive();
       if (!active.some(({ sessionId }) => sessionId === phone.sessionId)) return null;
-      const content = decodeAnswer(text);
+      const content = decodePost(text);
       if (Option.isNone(content)) {
         return { refusal: "This machine is too old or too new for the app." };
       }
-      return yield* answerOf(phone, content.value);
+      return yield* replyTo(phone, content.value);
     },
     Effect.catchCause((cause) =>
-      Effect.logWarning("fork.notification-answer-failed", { cause }).pipe(
+      Effect.logWarning("fork.phone-post-failed", { cause }).pipe(
         Effect.as({ refusal: "It did not work. The server's log says why." }),
       ),
     ),
   );
 
-  const unregister = Effect.fn("ForkPush.unregister")(
-    function* (deviceId: string) {
-      yield* forget(deviceId);
-    },
-    turn.withPermits(1),
-    storeError,
-  );
-
-  return ForkPush.of({
-    register,
-    unregister,
-    test,
-    answer,
-  });
+  return ForkPush.of({ register, receive });
 });
 
 export const layer = Layer.effect(ForkPush, make);

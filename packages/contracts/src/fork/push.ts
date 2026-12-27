@@ -1,14 +1,14 @@
 /**
  * Notifications on the owner's phones. Google delivers them, so a server encrypts each one with a
- * key that the phone made for it. What the owner taps or types there comes back the same way.
+ * key that the phone made for it. What the owner taps or types there comes back under the same key.
  */
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "../baseSchemas.ts";
 import { ForkWaitActInput } from "./waits.ts";
 
-/** Takes a `ForkPushAnswer` as JSON. The phone posts it, also while the app is closed. */
-export const FORK_PUSH_ANSWER_PATH = "/api/fork/notification-answer";
+/** Takes a `ForkPushPost` as JSON, because the app has no connection while it is closed. */
+export const FORK_PUSH_POST_PATH = "/api/fork/phone";
 
 const ForkPushDeviceId = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
 
@@ -32,13 +32,6 @@ export const ForkPushRegisterResult = Schema.Struct({
   /** False: this machine has no Firebase key, so it cannot send anything. */
   ready: Schema.Boolean,
 });
-
-export const ForkPushPhoneInput = Schema.Struct({ deviceId: ForkPushDeviceId });
-
-export const ForkPushTestResult = Schema.Struct({
-  result: Schema.Literals(["sent", "notSetUp", "unknownPhone"]),
-});
-export type ForkPushTestResult = typeof ForkPushTestResult.Type;
 
 /** What one tap does. The phone sends it back as it got it. */
 export const ForkPushAction = Schema.Union([
@@ -83,14 +76,16 @@ export const ForkPushMessage = Schema.Union([
 ]);
 export type ForkPushMessage = typeof ForkPushMessage.Type;
 
-/** The body of a post to `FORK_PUSH_ANSWER_PATH`. */
-export const ForkPushAnswer = Schema.Struct({
+/** What a phone posts to `FORK_PUSH_POST_PATH`. */
+export const ForkPushPost = Schema.Struct({
   deviceId: ForkPushDeviceId,
-  /** A `ForkPushAnswerContent`, encrypted. */
+  /** A `ForkPushPostContent`, encrypted. */
   box: Schema.String,
 });
+export type ForkPushPost = typeof ForkPushPost.Type;
 
-export const ForkPushAnswerContent = Schema.Union([
+export const ForkPushPostContent = Schema.Union([
+  /** An answer from a notification. */
   Schema.Struct({
     type: Schema.Literal("act"),
     /** Stays the same when the phone posts it again, so that nothing happens twice. */
@@ -103,12 +98,16 @@ export const ForkPushAnswerContent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("token"), token: ForkPushToken }),
   /** Google dropped messages because the phone was away for too long. */
   Schema.Struct({ type: Schema.Literal("sendAgain") }),
+  /** Asks for a `test` message, which proves both ways. */
+  Schema.Struct({ type: Schema.Literal("test") }),
+  /** The owner does not want notifications from here any more, or took the machine off the phone. */
+  Schema.Struct({ type: Schema.Literal("remove") }),
 ]);
-export type ForkPushAnswerContent = typeof ForkPushAnswerContent.Type;
+export type ForkPushPostContent = typeof ForkPushPostContent.Type;
 
-/** What the phone shows after a tap. 404 means that the server does not know the phone. */
-export const ForkPushAnswerResult = Schema.Struct({
+/** The answer to a post. The status 410 instead means that the server does not know the phone. */
+export const ForkPushPostResult = Schema.Struct({
   /** Null: it is done. Otherwise the reason why not, for the owner. */
   refusal: Schema.NullOr(Schema.String),
 });
-export type ForkPushAnswerResult = typeof ForkPushAnswerResult.Type;
+export type ForkPushPostResult = typeof ForkPushPostResult.Type;
