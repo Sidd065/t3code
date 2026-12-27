@@ -19,7 +19,6 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   runAtomCommand,
 } from "../state/runtime.ts";
-import { sameData } from "../state/sameData.ts";
 import { createTextSync, type TextSyncInput, type UnsentMessages } from "./textSync.ts";
 
 const ATTACHED = "\uFFFC";
@@ -82,12 +81,16 @@ export function createForkTexts<R, E>(
     onNotes: (notes) => registry.set(notesAtom, notes),
   });
 
+  /** A new one comes first. The others keep their places while something is typed in them. */
   const orderUnsent = () => {
-    const threads = [...messages.threads()]
+    const before = registry.get(unsentThreadsAtom);
+    const threads = new Map(messages.threads().map((thread) => [scopedThreadKey(thread), thread]));
+    const stay = before.filter((key) => threads.delete(key));
+    const added = [...threads.values()]
       .sort((left, right) => sync.unsentAt(right) - sync.unsentAt(left))
       .map(scopedThreadKey);
-    if (!sameData(threads, registry.get(unsentThreadsAtom))) {
-      registry.set(unsentThreadsAtom, threads);
+    if (added.length > 0 || stay.length < before.length) {
+      registry.set(unsentThreadsAtom, [...added, ...stay]);
     }
   };
 
@@ -112,7 +115,7 @@ export function createForkTexts<R, E>(
   return {
     /** Of each thread that has one, by its scoped key. */
     notesAtom,
-    /** The scoped keys of the threads in which something waits to be sent, the newest first. */
+    /** The scoped keys of the threads in which something waits to be sent. */
     unsentThreadsAtom,
     setNote: sync.setNote,
     /** For the moment before the app can be gone. */

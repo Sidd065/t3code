@@ -105,6 +105,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../env";
+import { UnsentDivider, useUnsentFirst } from "../fork/unsentFirst";
 import { groupIconColor } from "../projectIconColors";
 import {
   resolveShortcutCommand,
@@ -603,7 +604,7 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
-  const partition = partitionSidebarThreads({
+  const sections = partitionSidebarThreads({
     threads,
     scopedProjectKeys,
     delegatedUnderParent,
@@ -614,6 +615,7 @@ function useSidebarThreads(input: {
     sortActiveBySend: folderGroups !== null,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
+  const { unsentThreads, ...partition } = useUnsentFirst(routeRowThreadKey, sections);
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
@@ -678,6 +680,7 @@ function useSidebarThreads(input: {
           };
         });
   const orderedThreads = [
+    ...unsentThreads.map(({ thread }) => thread),
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
@@ -696,8 +699,12 @@ function useSidebarThreads(input: {
   ] as const) {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
   }
+  for (const { thread, section } of unsentThreads) {
+    sectionByThreadKey.set(threadShellKey(thread), section);
+  }
   return {
     ...partition,
+    unsentThreads,
     workingShelfEnabled,
     threads,
     searchableThreads:
@@ -742,8 +749,8 @@ function useSidebarThreads(input: {
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
-    settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
-    snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
+    settledThreadKeys: new Set(sections.settledThreads.map(threadShellKey)),
+    snoozedThreadKeys: new Set(sections.snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
@@ -1478,6 +1485,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
 
   const {
+    unsentThreads,
     pinnedThreads,
     draggableThreadKeys,
     activeThreads,
@@ -2502,6 +2510,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     showThreadList &&
     draftIds.length === 0 &&
     !hasProjectFolders &&
+    unsentThreads.length === 0 &&
     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0 &&
     (settledCount === 0 || scopedProjectGroups.length > 0);
@@ -2626,6 +2635,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
       .join("\n") ?? "",
     draftIds.join("\n"),
+    unsentThreads.map(({ thread }) => threadShellKey(thread)).join("\n"),
   ].join("\0");
   const listMotionAnimate = dragState === null && sidebarListItems.length + draftIds.length > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
@@ -4215,6 +4225,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                         onFileDropDraft={handleFileDrop}
                       />,
+                      ...unsentThreads.map(({ thread, section }) =>
+                        renderThreadRow(thread, section),
+                      ),
+                      unsentThreads.length > 0 && <UnsentDivider key="unsent-divider" />,
                     ];
                     for (const item of sidebarListItems) {
                       if (item.kind === "group") {
