@@ -19,6 +19,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -229,6 +230,7 @@ const layerIdentityAndStores = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerSecrets));
 
 const layerVcs = Layer.mergeAll(
+  SessionStore.layer,
   ServerBrowser.layer,
   GitVcsDriver.layer,
   VcsDriverRegistry.layer,

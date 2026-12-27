@@ -1,7 +1,7 @@
 /** A question that the agent answered by itself, as long as the owner can still say something. */
 import type { MessageId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
-import { AUTO_ANSWER } from "@t3tools/shared/fork/autoAnswer";
+import { AUTO_ANSWER, lateAnswerText } from "@t3tools/shared/fork/autoAnswer";
 import * as DateTime from "effect/DateTime";
 
 import type { EnvironmentThreadShell, ThreadStructure } from "../state/models.ts";
@@ -54,7 +54,7 @@ export const lateAnswerTurn = (
   message: {
     messageId,
     role: "user" as const,
-    text: `My answer to your question “${questions.map(({ question }) => question).join(" ")}”: ${answer}`,
+    text: lateAnswerText(questions, answer),
     attachments: [],
   },
   runtimeMode: thread.runtimeMode,

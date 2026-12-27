@@ -8,7 +8,9 @@ import * as Layer from "effect/Layer";
 
 import * as ForkAccounts from "./ForkAccounts.ts";
 import * as ForkDatabase from "./ForkDatabase.ts";
+import * as ForkFirebase from "./ForkFirebase.ts";
 import * as ForkHistory from "./ForkHistory.ts";
+import * as ForkPush from "./ForkPush.ts";
 import * as ForkSettings from "./ForkSettings.ts";
 import * as ForkTexts from "./ForkTexts.ts";
 import * as ForkThreadRules from "./ForkThreadRules.ts";
@@ -16,6 +18,7 @@ import * as ForkWaits from "./ForkWaits.ts";
 
 export type ForkServices =
   | ForkAccounts.ForkAccounts
+  | ForkPush.ForkPush
   | ForkSettings.ForkSettings
   | ForkTexts.ForkTexts
   | ForkThreadRules.ForkThreadRules
@@ -29,6 +32,7 @@ export class ForkRuntime extends Context.Service<ForkRuntime, Context.Context<Fo
   "t3/fork/ForkRuntime",
 ) {}
 
+/** The services that need nothing beyond T3 Code's threads and accounts. */
 export const layerServices = Layer.merge(ForkWaits.layer, ForkTexts.layer).pipe(
   Layer.provideMerge(Layer.mergeAll(ForkAccounts.layer, ForkSettings.layer, ForkThreadRules.layer)),
 );
@@ -36,4 +40,7 @@ export const layerServices = Layer.merge(ForkWaits.layer, ForkTexts.layer).pipe(
 export const layer = Layer.merge(
   Layer.effect(ForkRuntime, Effect.context<ForkServices>()),
   ForkHistory.layer,
-).pipe(Layer.provide(layerServices), Layer.provide(ForkDatabase.layer));
+).pipe(
+  Layer.provide(ForkPush.layer.pipe(Layer.provideMerge(layerServices))),
+  Layer.provide(Layer.merge(ForkDatabase.layer, ForkFirebase.layer)),
+);

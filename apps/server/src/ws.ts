@@ -3430,7 +3430,7 @@ const layerWsRpc = (
     }),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
-    ForkWs.layer,
+    ForkWs.layer(currentSession.sessionId),
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;

@@ -21,6 +21,7 @@ import { offersModel } from "@t3tools/shared/fork/accounts";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -78,7 +79,7 @@ export class ForkMoveError extends Schema.TaggedError<ForkMoveError>()("ForkMove
 export class ForkWaits extends Context.Service<
   ForkWaits,
   {
-    /** The present waits of all threads, then again after each change. */
+    /** The present waits of all threads, as soon as they are known, then again after each change. */
     readonly changes: Stream.Stream<ReadonlyArray<ForkWait>>;
     readonly act: (
       input: ForkWaitActInput,
@@ -167,6 +168,9 @@ const make = Effect.gen(function* () {
   const busyUntil = new Map<RunId, number>();
   const answeringAt = new Map<string, number>();
   const shown = yield* SubscriptionRef.make<ReadonlyArray<ForkWait>>([]);
+  /** After a start, no list is right before every thread had its look. */
+  const known = yield* Deferred.make<void>();
+  let touchedAll = false;
   const wake = yield* Queue.sliding<void>(1);
   /** The engine and the owner take turns, one step at a time. */
   const turn = yield* Semaphore.make(1);
@@ -246,9 +250,10 @@ const make = Effect.gen(function* () {
 
   const goOn = Effect.fnUntraced(function* (
     wait: waitPlans.PlannedWait,
-    selection?: ModelSelection,
+    selection: ModelSelection | undefined,
+    by: "owner" | "server",
   ) {
-    const refusal = yield* take(wait.threadId, wait.id, wait.goOn(selection));
+    const refusal = yield* take(wait.threadId, wait.id, wait.goOn(selection, by));
     const isBusy = dispatchErrorCode(refusal) !== undefined;
     if (isBusy && wait.runId !== undefined) {
       busyUntil.set(wait.runId, (yield* nowMillis) + BUSY_MS);
@@ -278,7 +283,7 @@ const make = Effect.gen(function* () {
     for (const wait of waits) {
       const due = dueAt(wait.goesOnAt, tried(wait.id));
       if (due === null || due > now) continue;
-      const { refusal } = yield* goOn(wait);
+      const { refusal } = yield* goOn(wait, undefined, "server");
       const leaves =
         wait.step?.type === "goOn" && wait.step.selection.instanceId !== wait.instanceId;
       if (refusal === undefined && leaves && wait.othersFollow === true) yield* follow(wait);
@@ -305,9 +310,11 @@ const make = Effect.gen(function* () {
 
   const round = Effect.gen(function* () {
     const threadIds = [...touched];
+    const isEveryThread = touchedAll;
     touched.clear();
     for (const threadId of threadIds) yield* guarded(threadId, look(threadId));
     yield* show;
+    if (isEveryThread) yield* Deferred.succeed(known, undefined);
     const now = yield* nowMillis;
     const due = [...watched].flatMap(([id, thread]) => (nextDue(thread) <= now ? [id] : []));
     if (due.length === 0) return;
@@ -326,7 +333,11 @@ const make = Effect.gen(function* () {
 
   const lookAtAll = Effect.gen(function* () {
     const threads = yield* projections.listActiveShellIndex();
-    yield* touch(threads.map(({ id }) => id));
+    yield* Effect.suspend(() => {
+      touchedAll = true;
+      for (const { id } of threads) touched.add(id);
+      return Queue.offer(wake, undefined);
+    });
   }).pipe(Effect.catchCause((cause) => Effect.logWarning("fork.threads-not-read", { cause })));
 
   const heed = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
@@ -400,9 +411,9 @@ const make = Effect.gen(function* () {
       if (wait === undefined) return yield* over;
       if (action.everyThread === true) yield* follow(wait);
       const selection = action.selection ?? wait.takeOver;
-      const first = yield* goOn(wait, selection);
+      const first = yield* goOn(wait, selection, "owner");
       // The owner said now, so work in the background gets no wait of its own.
-      const { refusal } = first.isBusy ? yield* goOn(wait, selection) : first;
+      const { refusal } = first.isBusy ? yield* goOn(wait, selection, "owner") : first;
       if (refusal !== undefined) return yield* new ForkWaitError({ waitId, message: refusal });
     }).pipe(turn.withPermits(1), Effect.ensuring(touch([threadId])));
   });
@@ -450,7 +461,8 @@ const make = Effect.gen(function* () {
     return { withoutModel } satisfies ForkThreadsMoveResult;
   });
 
-  return ForkWaits.of({ changes: SubscriptionRef.changes(shown), act, move });
+  const changes = Stream.unwrap(Effect.as(Deferred.await(known), SubscriptionRef.changes(shown)));
+  return ForkWaits.of({ changes, act, move });
 });
 
 export const layer = Layer.effect(ForkWaits, make);

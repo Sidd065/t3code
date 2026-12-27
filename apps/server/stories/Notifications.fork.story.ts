@@ -1,0 +1,156 @@
+import { describe, it } from "@effect/vitest";
+import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { lateAnswerText } from "@t3tools/shared/fork/autoAnswer";
+
+import { asks, HOUR_MS, makeForkStory, resumesOn, usedUp, works } from "../testkit/ForkKit.ts";
+import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+
+describe("Fork: phones hear of what threads need", () => {
+  it.effect("asks on the phone, and takes the answer from there", () => {
+    const { story, pass, phone, gets, answers } = makeForkStory("push-question");
+    const { first } = story.providers;
+    const [t, typed] = [Thread.ref("asks"), Thread.ref("types")];
+    return story(
+      phone("mine"),
+      works(t),
+      asks(t, "ask", "Yes", "No"),
+      pass("2 seconds"),
+      gets("mine", {
+        threadId: t,
+        channel: "needsYou",
+        silent: false,
+        title: /^Question · /,
+        text: /^Delete these\?\n1\. Yes: This means Yes\n2\. No: [^]*continues at \d\d:\d\d/,
+        buttons: ["Yes", "No"],
+        reply: "Reply",
+      }),
+      answers("mine", t, { tap: "No" }, { key: Buffer.alloc(32, 8).toString("base64") }),
+      answers("mine", t, { tap: "No" }, { twice: true }),
+      Story.call(first.respondToRuntimeRequest, {
+        requestId: RuntimeRequestId.make("ask"),
+        answers: { q: "No" },
+      }),
+      Story.succeed(first.respondToRuntimeRequest),
+      pass("1 second"),
+      gets("mine", "clear"),
+      answers("mine", t, { tap: "Yes" }, { refusal: /already has an answer/ }),
+
+      works(typed),
+      asks(typed, "many", "Keep", "Remove", "Move them somewhere else", "Rename"),
+      pass("2 seconds"),
+      gets("mine", { buttons: ["1. Keep", "2. Remove"], reply: "Other…" }),
+      answers("mine", typed, { text: "3" }),
+      Story.call(first.respondToRuntimeRequest, { answers: { q: "Move them somewhere else" } }),
+      Story.succeed(first.respondToRuntimeRequest),
+    );
+  });
+
+  it.effect("still takes an answer after the agent went on without one", () => {
+    const { story, pass, phone, gets, answers } = makeForkStory("push-late");
+    const { first } = story.providers;
+    const t = Thread.ref("late");
+    const question = { question: "Delete these?" };
+    return story(
+      phone("mine"),
+      works(t),
+      asks(t, "ask", "Yes", "No"),
+      pass("2 seconds"),
+      gets("mine", { title: /^Question/ }),
+      pass("10 minutes"),
+      Story.call(first.respondToRuntimeRequest, { requestId: RuntimeRequestId.make("ask") }),
+      Story.succeed(first.respondToRuntimeRequest),
+      pass("1 second"),
+      gets("mine", { title: /^Continued without you/, silent: true, buttons: ["Yes", "No"] }),
+      answers("mine", t, { tap: "No" }),
+      Story.call(first.steerTurn, { threadId: t, text: lateAnswerText([question], "No") }),
+      Story.succeed(first.steerTurn),
+      pass("1 second"),
+      gets("mine", "clear"),
+    );
+  });
+
+  it.effect(
+    "tells once why threads of one account stopped, and moves them all with one tap",
+    () => {
+      const { story, pass, phone, gets, answers } = makeForkStory("push-stops");
+      const { second } = story.providers;
+      const [one, two] = [Thread.ref("one"), Thread.ref("two")];
+      return story(
+        phone("mine"),
+        works(one),
+        works(two),
+        usedUp(one, 3 * HOUR_MS),
+        pass("4 seconds"),
+        gets("mine", {
+          threadId: one,
+          channel: "stopped",
+          silent: false,
+          text: /^first is used up\. Continues with second at \d\d:\d\d\./,
+          buttons: ["Continue with second", "For all threads", "Wait for first"],
+        }),
+        usedUp(two, 3 * HOUR_MS),
+        pass("4 seconds"),
+        gets("mine", { threadId: two, silent: true }),
+        answers("mine", one, { tap: "For all threads" }),
+        resumesOn(one, second),
+        pass("1 second"),
+        resumesOn(two, second),
+        pass("1 second"),
+        gets("mine", "clear", "clear"),
+      );
+    },
+  );
+
+  it.effect("tells of a result that nobody has seen, and sends a reply", () => {
+    const { story, pass, phone, gets, answers } = makeForkStory("push-finished");
+    const t = Thread.ref("finishes");
+    return story(
+      phone("mine"),
+      phone("quiet", { finished: false }),
+      works(t),
+      Story.emit(Provider.assistantMessage(t, "## Done\n\nThe **tests** pass.")),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("3 seconds"),
+      gets("mine"),
+      pass("3 seconds"),
+      gets("mine", { channel: "finished", text: "Done\nThe tests pass.", reply: "Reply" }),
+      gets("quiet"),
+      answers("mine", t, { text: "And now the docs" }, { twice: true }),
+      Story.turnStarts(t, /And now the docs/),
+      Story.emit(Provider.assistantMessage(t, "The docs are done.")),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("6 seconds"),
+      gets("mine", "clear", { text: "The docs are done." }),
+      Story.when(Thread.visit(t)),
+      pass("1 second"),
+      gets("mine", "clear"),
+      Story.when(Thread.markUnread(t)),
+      pass("10 seconds"),
+      gets("mine"),
+    );
+  });
+
+  it.effect("neither loses nor repeats a notification", () => {
+    const { story, pass, phone, gets, google, restart, signsOut } = makeForkStory("push-sure");
+    const [old, t, next] = [Thread.ref("old"), Thread.ref("sure"), Thread.ref("next")];
+    const finishes = (threadId: typeof t) =>
+      [works(threadId), Story.emit(Provider.turnCompleted(threadId)), pass("6 seconds")].flat();
+    return story(
+      finishes(old),
+      phone("mine"),
+      pass("1 minute"),
+      gets("mine"),
+      google("down"),
+      finishes(t),
+      google("works"),
+      pass("1 minute"),
+      gets("mine", { threadId: t }),
+      restart(),
+      pass("1 minute"),
+      gets("mine"),
+      signsOut("mine"),
+      finishes(next),
+      gets("mine"),
+    );
+  });
+});

@@ -1,0 +1,114 @@
+/**
+ * Notifications on the owner's phones. Google delivers them, so a server encrypts each one with a
+ * key that the phone made for it. What the owner taps or types there comes back the same way.
+ */
+import * as Schema from "effect/Schema";
+
+import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "../baseSchemas.ts";
+import { ForkWaitActInput } from "./waits.ts";
+
+/** Takes a `ForkPushAnswer` as JSON. The phone posts it, also while the app is closed. */
+export const FORK_PUSH_ANSWER_PATH = "/api/fork/notification-answer";
+
+const ForkPushDeviceId = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
+
+/** Where Firebase delivers to one installation of the app. */
+const ForkPushToken = TrimmedNonEmptyString.check(Schema.isMaxLength(4096));
+
+export const ForkPushPhone = Schema.Struct({
+  deviceId: ForkPushDeviceId,
+  token: ForkPushToken,
+  /** 32 random bytes in Base64. Whoever has it can read the notifications and answer them. */
+  key: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9+/]{43}=$/)),
+  /** Also when a thread finished, not only when it stopped or needs the owner. */
+  finished: Schema.Boolean,
+  /** How the owner reads a time, because the server writes the texts. */
+  timeZone: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  hour12: Schema.Boolean,
+});
+export type ForkPushPhone = typeof ForkPushPhone.Type;
+
+export const ForkPushRegisterResult = Schema.Struct({
+  /** False: this machine has no Firebase key, so it cannot send anything. */
+  ready: Schema.Boolean,
+});
+
+export const ForkPushPhoneInput = Schema.Struct({ deviceId: ForkPushDeviceId });
+
+export const ForkPushTestResult = Schema.Struct({
+  result: Schema.Literals(["sent", "notSetUp", "unknownPhone"]),
+});
+export type ForkPushTestResult = typeof ForkPushTestResult.Type;
+
+/** What one tap does. The phone sends it back as it got it. */
+export const ForkPushAction = Schema.Union([
+  /** An option of the agent's only question, by its place in the list. */
+  Schema.Struct({ type: Schema.Literal("choose"), option: NonNegativeInt }),
+  Schema.Struct({
+    type: Schema.Literal("decide"),
+    decision: Schema.Literals(["accept", "decline"]),
+  }),
+  Schema.Struct({ type: Schema.Literal("implementPlan") }),
+  Schema.Struct({ type: Schema.Literal("wait"), wait: ForkWaitActInput }),
+  /** What the owner typed. */
+  Schema.Struct({ type: Schema.Literal("write"), text: TrimmedNonEmptyString }),
+]);
+export type ForkPushAction = typeof ForkPushAction.Type;
+
+/** Android lets the owner switch each of them off, or give it a sound of its own. */
+export const ForkPushChannel = Schema.Literals(["needsYou", "stopped", "finished"]);
+
+/** What a server sends to a phone, encrypted. */
+export const ForkPushMessage = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("show"),
+    threadId: ThreadId,
+    /** Google can change the order. The phone ignores what is older than its last message. */
+    at: NonNegativeInt,
+    alertId: TrimmedNonEmptyString,
+    channel: ForkPushChannel,
+    title: Schema.String,
+    text: Schema.String,
+    /** A changed text, or one more thread that stopped for the same reason. */
+    silent: Schema.Boolean,
+    buttons: Schema.Array(Schema.Struct({ label: Schema.String, action: ForkPushAction })),
+    /** The phone offers a text field, with these answers to pick from. */
+    reply: Schema.NullOr(
+      Schema.Struct({ label: Schema.String, choices: Schema.Array(Schema.String) }),
+    ),
+  }),
+  /** Nothing about the thread is news any more. */
+  Schema.Struct({ type: Schema.Literal("clear"), threadId: ThreadId, at: NonNegativeInt }),
+  Schema.Struct({ type: Schema.Literal("test") }),
+]);
+export type ForkPushMessage = typeof ForkPushMessage.Type;
+
+/** The body of a post to `FORK_PUSH_ANSWER_PATH`. */
+export const ForkPushAnswer = Schema.Struct({
+  deviceId: ForkPushDeviceId,
+  /** A `ForkPushAnswerContent`, encrypted. */
+  box: Schema.String,
+});
+
+export const ForkPushAnswerContent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("act"),
+    /** Stays the same when the phone posts it again, so that nothing happens twice. */
+    id: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+    threadId: ThreadId,
+    alertId: TrimmedNonEmptyString,
+    action: ForkPushAction,
+  }),
+  /** Firebase gave the phone another token while the app was closed. */
+  Schema.Struct({ type: Schema.Literal("token"), token: ForkPushToken }),
+  /** Google dropped messages because the phone was away for too long. */
+  Schema.Struct({ type: Schema.Literal("sendAgain") }),
+]);
+export type ForkPushAnswerContent = typeof ForkPushAnswerContent.Type;
+
+/** What the phone shows after a tap. 404 means that the server does not know the phone. */
+export const ForkPushAnswerResult = Schema.Struct({
+  /** Null: it is done. Otherwise the reason why not, for the owner. */
+  refusal: Schema.NullOr(Schema.String),
+});
+export type ForkPushAnswerResult = typeof ForkPushAnswerResult.Type;

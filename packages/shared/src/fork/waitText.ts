@@ -3,6 +3,7 @@ import type { ForkWaitCategory, ForkWaitMinutes } from "@t3tools/contracts/fork/
 import type { ForkWait, ForkWaitActInput, ForkWaitReason } from "@t3tools/contracts/fork/waits";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 /** The settings for how long a thread waits: what stopped it, and what happens then. */
 export const WAIT_SETTINGS = {
@@ -57,6 +58,28 @@ export interface WaitWords {
   readonly at: (iso: string) => string;
 }
 
+/** Names the accounts of one machine. The model is left out while the thread keeps its own. */
+export function waitNames(
+  accounts: ReadonlyArray<ServerProvider>,
+  model: string | null,
+  nameOf: (account: ServerProvider) => string,
+): Pick<WaitWords, "accountName" | "selectionName"> {
+  const find = (id: ProviderInstanceId) => accounts.find(({ instanceId }) => instanceId === id);
+  const accountName: WaitWords["accountName"] = (id) => {
+    const account = find(id);
+    return account === undefined ? id : nameOf(account);
+  };
+  return {
+    accountName,
+    selectionName: (selection) => {
+      const name = accountName(selection.instanceId);
+      if (selection.model === model) return name;
+      const entry = find(selection.instanceId)?.models.find(({ slug }) => slug === selection.model);
+      return `${name} (${entry?.name ?? selection.model})`;
+    },
+  };
+}
+
 export interface WaitText {
   readonly title: string;
   readonly detail: string;
@@ -65,8 +88,18 @@ export interface WaitText {
 const list = (names: ReadonlyArray<string>) =>
   names.length < 2 ? names.join() : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
+const sentences = (...parts: ReadonlyArray<string>) => parts.filter(Boolean).join(" ");
+
+/** What still runs in the background, and that it does not survive a change of the account. */
+const endingText = (running: ReadonlyArray<string>) =>
+  running.length === 0
+    ? ""
+    : running.length === 1
+      ? `${list(running)} still runs in the background and ends then.`
+      : `${list(running)} still run in the background and end then.`;
+
 function leavingText(wait: ForkWait, words: WaitWords): string {
-  const { goesOnAt, step, instanceId, instanceFreeAt, held } = wait;
+  const { goesOnAt, step, instanceId, instanceFreeAt, held, running = [] } = wait;
   const account = instanceId === undefined ? "The account" : words.accountName(instanceId);
   const free =
     instanceFreeAt === undefined ? "" : `${account} has room again ${words.at(instanceFreeAt)}.`;
@@ -79,7 +112,8 @@ function leavingText(wait: ForkWait, words: WaitWords): string {
       : staysHere
         ? `Continues ${words.at(goesOnAt)}, when it has room again.`
         : `Continues with ${words.selectionName(step.selection)} ${words.at(goesOnAt)}.`;
-  return [next, staysHere ? "" : free].filter(Boolean).join(" ");
+  const ends = staysHere || goesOnAt === null ? "" : endingText(running);
+  return sentences(next, ends, staysHere ? "" : free);
 }
 
 function plainText(wait: ForkWait, words: WaitWords): WaitText {
@@ -96,7 +130,11 @@ function plainText(wait: ForkWait, words: WaitWords): WaitText {
         detail:
           at === null
             ? "Waits for a new sign-in."
-            : `Continues with ${next} ${at}. A new sign-in on the accounts page ends the wait as well.`,
+            : sentences(
+                `Continues with ${next} ${at}.`,
+                endingText(running),
+                "A new sign-in on the accounts page ends the wait as well.",
+              ),
       };
     case "backgroundCommand":
       return {
@@ -136,14 +174,12 @@ function plainText(wait: ForkWait, words: WaitWords): WaitText {
     case "temporaryError":
       return {
         title: "An error stopped the agent",
-        detail: [
+        detail: sentences(
           at === null ? "Waits for you." : `Tries again ${at}.`,
           wait.attempt !== undefined && wait.attempt > 1 && wait.failingSince !== undefined
             ? `${wait.attempt} errors since ${words.time(wait.failingSince)}.`
             : "",
-        ]
-          .filter(Boolean)
-          .join(" "),
+        ),
       };
     case "move":
       return { title: `Moves to ${next}`, detail: "As soon as this turn ends." };

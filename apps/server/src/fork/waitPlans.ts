@@ -54,7 +54,10 @@ export interface PlannedWait extends ForkWait {
   /** The account ran out of room or of its sign-in, which also stops its other threads. */
   readonly othersFollow?: true;
   /** Does `step` now, or goes on with `selection` instead. */
-  readonly goOn: (selection?: ModelSelection) => Effect.Effect<void, PlanError>;
+  readonly goOn: (
+    selection: ModelSelection | undefined,
+    by: "owner" | "server",
+  ) => Effect.Effect<void, PlanError>;
 }
 
 /** Something to do at once, which nobody has to decide. */
@@ -464,7 +467,7 @@ export const make = Effect.gen(function* () {
           goesOnAt: input.held(id) ? null : iso(due),
           step: { type: "implementPlan" },
           ...heldMark(input.held(id)),
-          goOn: () => actions.implementPlan(thread, plan),
+          goOn: (_selection, by) => actions.implementPlan(thread, plan, by),
         },
       ],
       chores: [],

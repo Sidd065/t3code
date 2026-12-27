@@ -1,6 +1,11 @@
 /** Runs the fork's services beside a story's server, with accounts that the story controls. */
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { AuthSessionId, EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ForkThreadRulePatch, ForkThreadsMoveInput } from "@t3tools/contracts/fork/accounts";
+import {
+  type ForkPushAction,
+  type ForkPushAnswerContent,
+  ForkPushMessage,
+} from "@t3tools/contracts/fork/push";
 import type { ForkSettingsPatch } from "@t3tools/contracts/fork/settings";
 import type { ForkWait, ForkWaitActInput } from "@t3tools/contracts/fork/waits";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -16,15 +21,22 @@ import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
+import * as SessionStore from "../src/auth/SessionStore.ts";
+import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as ForkDatabase from "../src/fork/ForkDatabase.ts";
+import * as ForkFirebase from "../src/fork/ForkFirebase.ts";
 import * as ForkFollowUp from "../src/fork/ForkFollowUp.ts";
+import * as ForkPush from "../src/fork/ForkPush.ts";
 import * as ForkRuntime from "../src/fork/ForkRuntime.ts";
 import * as ForkSettings from "../src/fork/ForkSettings.ts";
 import * as ForkThreadRules from "../src/fork/ForkThreadRules.ts";
 import * as ForkWaits from "../src/fork/ForkWaits.ts";
+import * as pushBox from "../src/fork/pushBox.ts";
 import { ClaudeProviderCapabilities } from "../src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import * as ThreadManagement from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
@@ -136,8 +148,9 @@ export const resumesOn = (threadId: ThreadId, account: ProviderOps): Steps => [
 ];
 
 /** The agent asks one question, and its turn waits for the answer. */
-export function asks(threadId: ThreadId, id: string): Steps {
-  const question = { id: "q", header: "Clean up", question: "Delete these?", options: [] };
+export function asks(threadId: ThreadId, id: string, ...labels: ReadonlyArray<string>): Steps {
+  const options = labels.map((label) => ({ label, description: `This means ${label}` }));
+  const question = { id: "q", header: "Clean up", question: "Delete these?", options };
   const request = Provider.userInputRequest(threadId, { id, responseMode: "message" });
   return Story.emit({
     ...request,
@@ -156,6 +169,87 @@ export function asks(threadId: ThreadId, id: string): Steps {
         }),
       })),
   });
+}
+
+const PHONE_KEY = Buffer.alloc(32, 7).toString("base64");
+const decodeForPhone = Schema.decodeUnknownSync(Schema.fromJsonString(ForkPushMessage));
+
+type PhoneMessage = ForkPushMessage;
+type ShownMessage = Extract<PhoneMessage, { readonly type: "show" }>;
+/** What a phone shows, with the labels of what can be tapped. */
+type ExpectedMessage =
+  | (Partial<Omit<ShownMessage, "type" | "at" | "buttons" | "reply" | "title" | "text">> & {
+      readonly title?: string | RegExp;
+      readonly text?: string | RegExp;
+      readonly buttons?: ReadonlyArray<string>;
+      readonly reply?: string | null;
+    })
+  | "clear";
+
+/** Google and the sign-ins of phones, as far as `ForkPush` sees them. */
+function makePhones() {
+  const inbox = new Map<string, Array<PhoneMessage>>();
+  const last = new Map<string, ShownMessage>();
+  const signedOut = new Set<string>();
+  const secrets = new Map<string, Uint8Array>();
+  let google: "works" | "down" | "gone" = "works";
+  let posted = 0;
+  const session = (phone: string) => AuthSessionId.make(`session-${phone}`);
+  const layer = Layer.mergeAll(
+    Layer.succeed(ForkFirebase.ForkFirebase, {
+      ready: Effect.succeed(true),
+      send: Effect.fnUntraced(function* ({ token, data }) {
+        if (google === "down") {
+          return yield* new ForkFirebase.ForkFirebaseError({ problem: "Google is down." });
+        }
+        if (google === "gone") return "gone";
+        const text = pushBox.open(PHONE_KEY, "to-phone", data.box ?? "");
+        const message = decodeForPhone(text ?? "");
+        inbox.set(token, [...(inbox.get(token) ?? []), message]);
+        if (message.type === "show") last.set(`${token}:${message.threadId}`, message);
+        return "sent";
+      }),
+    }),
+    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("machine")),
+    }),
+    Layer.succeed(ServerSecretStore.ServerSecretStore, {
+      get: (name) => Effect.sync(() => Option.fromUndefinedOr(secrets.get(name))),
+      set: (name, value) => Effect.sync(() => void secrets.set(name, value)),
+      create: (name, value) => Effect.sync(() => void secrets.set(name, value)),
+      getOrCreateRandom: () => Effect.succeed(new Uint8Array()),
+      remove: (name) => Effect.sync(() => void secrets.delete(name)),
+    }),
+    Layer.succeed(
+      SessionStore.SessionStore,
+      // The fork asks for no more than this.
+      {
+        listActive: () =>
+          Effect.sync(() =>
+            [...inbox.keys()]
+              .filter((phone) => !signedOut.has(phone))
+              .map((phone) => ({ sessionId: session(phone) })),
+          ),
+      } as unknown as SessionStore.SessionStore["Service"],
+    ),
+  );
+  return {
+    layer,
+    session,
+    signOut: (phone: string) => void signedOut.add(phone),
+    setGoogle: (state: typeof google) => void (google = state),
+    add: (phone: string) => void inbox.set(phone, inbox.get(phone) ?? []),
+    /** What came since the last call. */
+    read: (phone: string) => {
+      const messages = inbox.get(phone) ?? [];
+      inbox.set(phone, []);
+      return messages;
+    },
+    shown: (phone: string, threadId: ThreadId) => last.get(`${phone}:${threadId}`),
+    box: (content: ForkPushAnswerContent, key = PHONE_KEY) =>
+      pushBox.seal(key, "to-server", JSON.stringify(content)),
+    nextId: () => `post-${(posted += 1)}`,
+  };
 }
 
 /** The parts of a wait that a story checks. `inMinutes` counts from the present. */
@@ -226,6 +320,7 @@ export function makeForkStory(name: string) {
   });
 
   const followUp = Effect.runSync(ForkFollowUp.make);
+  const phones = makePhones();
 
   let services: Context.Context<ForkRuntime.ForkServices> | undefined;
   let stop: Effect.Effect<void> = Effect.void;
@@ -265,9 +360,11 @@ export function makeForkStory(name: string) {
     );
     const context = yield* Effect.context<never>();
     const database = yield* Layer.build(ForkDatabase.layerMemory).pipe(Effect.orDie);
-    const layer = ForkRuntime.layerServices.pipe(
+    const layer = ForkPush.layer.pipe(
+      Layer.provideMerge(ForkRuntime.layerServices),
       Layer.provide(
         Layer.mergeAll(
+          phones.layer,
           layerRegistry,
           layerInstances,
           layerSettings,
@@ -437,6 +534,91 @@ export function makeForkStory(name: string) {
             ),
           ),
         ),
+      ),
+    /** A phone asks for notifications. */
+    phone: (name: string, options: { readonly finished?: boolean } = {}): Steps =>
+      Story.run(
+        `${name} registers`,
+        Effect.gen(function* () {
+          phones.add(name);
+          const phone = { deviceId: name, token: name, key: PHONE_KEY, timeZone: "UTC" };
+          const settings = { finished: options.finished ?? true, hour12: false };
+          const { ready } = yield* use(
+            ForkPush.ForkPush.use(({ register }) =>
+              register(phones.session(name), { ...phone, ...settings }),
+            ),
+          );
+          if (!ready) return yield* failed("The server cannot send");
+        }),
+      ),
+    signsOut: (name: string): Steps =>
+      Story.run(
+        `${name} is signed out`,
+        Effect.sync(() => phones.signOut(name)),
+      ),
+    google: (state: "works" | "down" | "gone"): Steps =>
+      Story.run(
+        `Google: ${state}`,
+        Effect.sync(() => phones.setGoogle(state)),
+      ),
+    /** Everything that the phone got since the last look. */
+    gets: (name: string, ...expected: ReadonlyArray<ExpectedMessage>): Steps =>
+      Story.run(
+        `${name} gets ${expected.length} messages`,
+        Effect.gen(function* () {
+          const actual = phones.read(name).map((message) =>
+            message.type === "show"
+              ? {
+                  ...message,
+                  buttons: message.buttons.map(({ label }) => label),
+                  reply: message.reply?.label ?? null,
+                }
+              : message.type,
+          );
+          if (partial(expected, actual)) return;
+          return yield* new StepFailed({
+            message: `${name} got something else`,
+            expected: Formatter.format(expected),
+            actual: Formatter.format(actual),
+          });
+        }),
+      ),
+    /** The owner taps a button of the thread's last notification, or types a text into it. */
+    answers: (
+      name: string,
+      threadId: ThreadId,
+      what: { readonly tap: string } | { readonly text: string },
+      expected: {
+        readonly refusal?: string | RegExp | null;
+        readonly key?: string;
+        /** The phone got no reply, and posts the same again. */
+        readonly twice?: boolean;
+      } = {},
+    ): Steps =>
+      Story.run(
+        `${name} answers ${summarize(what)}`,
+        Effect.gen(function* () {
+          const shown = phones.shown(name, threadId);
+          if (shown === undefined) return yield* failed(`${name} shows nothing of ${threadId}`);
+          const action: ForkPushAction | undefined =
+            "text" in what
+              ? { type: "write", text: what.text }
+              : shown.buttons.find(({ label }) => label === what.tap)?.action;
+          if (action === undefined) return yield* failed(`There is no such button`);
+          const { alertId } = shown;
+          const content = { type: "act", id: phones.nextId(), threadId, alertId, action } as const;
+          const post = use(
+            ForkPush.ForkPush.use(({ answer }) =>
+              answer({ deviceId: name, box: phones.box(content, expected.key) }),
+            ),
+          );
+          const { refusal = null, key, twice = false } = expected;
+          for (const _ of twice ? [1, 2] : [1]) {
+            const result = yield* post;
+            const isExpected = key === undefined ? partial({ refusal }, result) : result === null;
+            if (!isExpected) return yield* failed(`The server says ${Formatter.format(result)}`);
+          }
+        }),
       ),
     /** The provider list has news about an account. */
     reports: (account: AccountName, news: Partial<ServerProvider>): Steps =>

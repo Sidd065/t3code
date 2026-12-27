@@ -13,7 +13,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
-import { AUTO_PLAN_APPROVAL } from "@t3tools/shared/fork/autoAnswer";
+import { AUTO_PLAN_APPROVAL, PLAN_APPROVAL } from "@t3tools/shared/fork/autoAnswer";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -183,6 +183,7 @@ export const make = Effect.gen(function* () {
   const implementPlan = Effect.fn("waitActions.implementPlan")(function* (
     thread: OrchestrationV2AppThread,
     plan: OrchestrationV2PlanArtifact,
+    by: "owner" | "server",
   ) {
     if (thread.interactionMode === "plan") {
       yield* threads.dispatch({
@@ -198,11 +199,11 @@ export const make = Effect.gen(function* () {
       commandId: CommandId.make(`command:${id}`),
       messageId: MessageId.make(`message:${id}`),
       threadId: thread.id,
-      text: AUTO_PLAN_APPROVAL,
+      text: by === "owner" ? PLAN_APPROVAL : AUTO_PLAN_APPROVAL,
       attachments: [],
       sourcePlanRef: { threadId: thread.id, planId: plan.id },
       dispatchMode: { type: "start_immediately" },
-      ...BY_SERVER,
+      ...(by === "owner" ? { createdBy: "user", creationSource: "server" } : BY_SERVER),
     });
   });
 

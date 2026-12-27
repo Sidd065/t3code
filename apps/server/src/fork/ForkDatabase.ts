@@ -25,6 +25,14 @@ const MIGRATIONS: ReadonlyArray<string> = [
     at TEXT NOT NULL UNIQUE,
     PRIMARY KEY (thread_id, kind)
   ) STRICT, WITHOUT ROWID`,
+  `CREATE TABLE push_told (
+    device_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    news_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (device_id, thread_id)
+  ) STRICT, WITHOUT ROWID`,
 ];
 
 export class ForkDatabaseNewerError extends Schema.TaggedError<ForkDatabaseNewerError>()(

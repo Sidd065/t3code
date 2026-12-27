@@ -1,12 +1,14 @@
-import { atUpcomingTime, upcomingTime } from "@t3tools/client-runtime/fork/upcomingTime";
-import { waitNames } from "@t3tools/client-runtime/fork/waitNames";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import type { WaitWords } from "@t3tools/shared/fork/waitText";
+import { atUpcomingTime, upcomingTime } from "@t3tools/shared/fork/upcomingTime";
+import { waitNames, type WaitWords } from "@t3tools/shared/fork/waitText";
 
 import { useNowMinuteMs } from "../lib/clock";
 
-const clock = (iso: string) =>
-  new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const clock = {
+  time: (iso: string) =>
+    new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }),
+};
 
 /** Names a time that comes, alone and inside a sentence. */
 export function useTimeWords(): Pick<WaitWords, "time" | "at"> {
@@ -24,5 +26,8 @@ export function useWaitWords(
   providers: ReadonlyArray<ServerProvider>,
   model: string | null,
 ): WaitWords {
-  return { ...useTimeWords(), ...waitNames(providers, model) };
+  return {
+    ...useTimeWords(),
+    ...waitNames(providers, model, resolveProviderInstanceDisplayName),
+  };
 }
