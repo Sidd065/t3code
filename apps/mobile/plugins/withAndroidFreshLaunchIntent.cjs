@@ -17,6 +17,14 @@ const LAUNCH_INTENT_METHOD = `
     outState.putBoolean("com.t3tools.t3code.STATE_LAUNCH_INTENT_CONSUMED", consumed)
   }
 
+  // Expo ignores an intent that comes while it still loads the app, such as a tap on a
+  // notification after Android ended the process. Linking.getInitialURL() reads this one.
+  override fun onNewIntent(intent: Intent) {
+    launchIntentConsumed = true
+    setIntent(intent)
+    super.onNewIntent(intent)
+  }
+
   private fun dropReplayedLaunchIntent(savedInstanceState: Bundle?) {
     val currentIntent = intent ?: return
     val launchedFromHistory =
