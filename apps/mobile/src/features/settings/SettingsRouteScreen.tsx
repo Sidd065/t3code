@@ -155,6 +155,12 @@ function LocalSettingsRouteScreen() {
       connections={[
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
         accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
+        {
+          id: "SettingsNotifications",
+          icon: "bell.badge",
+          label: gt`Notifications`,
+          target: "SettingsNotifications",
+        },
       ]}
     />
   );

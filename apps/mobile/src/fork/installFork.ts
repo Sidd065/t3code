@@ -8,6 +8,7 @@ import { appAtomRegistry } from "../state/atom-registry";
 import { waitForComposerDraftsLoaded } from "../state/use-composer-drafts";
 import { userInputDraftsByRequestKeyAtom } from "../state/use-selected-thread-requests";
 import { forkMachines } from "./machines";
+import { startNotifications } from "./notifications";
 import { forkTexts } from "./texts";
 
 const textsFile = () => new File(Paths.document, "agent-companion-texts.json");
@@ -46,7 +47,7 @@ function watchAnswers() {
 
 /** What the fork does for as long as the app runs. */
 export function installFork() {
-  const stops = [forkMachines.keepInStep(appAtomRegistry), watchAnswers()];
+  const stops = [forkMachines.keepInStep(appAtomRegistry), watchAnswers(), startNotifications()];
   let isOver = false;
   // Before that, every unsent message on this phone would look like a deleted one.
   void waitForComposerDraftsLoaded().then(

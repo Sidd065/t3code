@@ -151,7 +151,10 @@ function write(news: ThreadNews, words: WaitWords): PushText {
       return {
         channel: "needsYou",
         title: titled("Continued without you"),
-        text: questionText(news.questions, "The agent went on. You can still answer."),
+        text: questionText(
+          news.questions,
+          "The agent continued without an answer. You can still give one.",
+        ),
         ...questionButtons(news.questions),
       };
     case "finished":
