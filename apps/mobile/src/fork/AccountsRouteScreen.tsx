@@ -1,4 +1,3 @@
-import { useNavigation } from "@react-navigation/native";
 import {
   accountGroups,
   type ForkAccountGroup,
@@ -39,7 +38,6 @@ import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { Sheet } from "../components/ui/Sheet";
 import { SettingsScreen } from "../features/settings/components/SettingsScreen";
 import { SettingsSelectRow } from "../features/settings/components/SettingsSelectRow";
-import { pushSettingsPage } from "../features/settings/settings-navigation";
 import { useNowMinuteMs } from "../lib/clock";
 import { AccountBars, AccountNotes, AccountState } from "./AccountStatus";
 import { AccountSheet } from "./AccountSheet";
@@ -47,6 +45,7 @@ import { ClaudeTokenSheet } from "./ClaudeTokenSheet";
 import { ModelAndEffort, useModelLabel } from "./ModelAndEffort";
 import { useChangeForkSettings, useForkMachines } from "./state";
 import { useAccountThreads } from "./useAccounts";
+import { WaitSettingsSheet } from "./WaitSettings";
 import { useUpcomingTime } from "./words";
 
 function AccountListRow({
@@ -335,8 +334,8 @@ const Hint = ({ children }: { readonly children: ReactNode }) => (
 function Accounts() {
   const machines = useForkMachines();
   const now = useNowMinuteMs();
-  const navigation = useNavigation();
   const [isAdding, setIsAdding] = useState(false);
+  const [showsWaits, setShowsWaits] = useState(false);
   const own = ownSettings(machines);
   if (own === null) {
     const isConnecting = machines.some(({ online, config }) => online && config === null);
@@ -374,7 +373,7 @@ function Accounts() {
           icon="timer"
           label="When you don't answer"
           description="How long a thread waits for you before it continues"
-          onPress={() => pushSettingsPage(navigation, "SettingsThreads")}
+          onPress={() => setShowsWaits(true)}
         />
       </ListSection>
       {offline.length === 0 ? null : <Hint>{`Not connected: ${machineNames(offline)}`}</Hint>}
@@ -387,6 +386,7 @@ function Accounts() {
           onClose={() => setIsAdding(false)}
         />
       ) : null}
+      {showsWaits ? <WaitSettingsSheet onClose={() => setShowsWaits(false)} /> : null}
     </>
   );
 }

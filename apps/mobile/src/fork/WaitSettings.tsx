@@ -1,6 +1,10 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { ownSettings } from "@t3tools/client-runtime/fork/settings";
-import type { ForkWaitCategory, ForkWaitMinutes } from "@t3tools/contracts/fork/settings";
+import type {
+  ForkSettings,
+  ForkWaitCategory,
+  ForkWaitMinutes,
+} from "@t3tools/contracts/fork/settings";
 import { WAIT_SETTINGS, waitTimeText } from "@t3tools/shared/fork/waitText";
 import { type ReactNode, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -12,6 +16,8 @@ import * as Dialog from "../components/ui/Dialog";
 import { ListRowLayout } from "../components/ui/ListRowLayout";
 import { ListSection } from "../components/ui/ListSection";
 import { Menu } from "../components/ui/Menu";
+import { Sheet } from "../components/ui/Sheet";
+import { SheetFormScrollView } from "../components/ui/SheetFormScrollView";
 import { useChangeForkSettings, useForkMachines } from "./state";
 
 const CHOICES: ReadonlyArray<ForkWaitMinutes> = [0, 5, 10, 30, 60, 240, 1440, null];
@@ -101,18 +107,20 @@ function WaitRow({
   );
 }
 
-/** How long a stopped thread waits for the owner. T3 Code's own servers keep its settings about limits. */
-export function WaitSettings({ children }: { readonly children: ReactNode }) {
-  const own = ownSettings(useForkMachines());
+function Waits({
+  waits,
+  title,
+}: {
+  readonly waits: ForkSettings["waits"];
+  readonly title?: string;
+}) {
   const changeSettings = useChangeForkSettings();
-  if (own === null) return children;
-  const { waits } = own.settings;
   const categories = Object.keys(WAIT_SETTINGS) as Array<
     ForkWaitCategory & keyof typeof WAIT_SETTINGS
   >;
   return (
     <ListSection
-      title="When you don't answer"
+      {...(title === undefined ? {} : { title })}
       footer="How long a thread waits for you before it continues by itself. The same on all your machines."
       separated
     >
@@ -126,5 +134,24 @@ export function WaitSettings({ children }: { readonly children: ReactNode }) {
         />
       ))}
     </ListSection>
+  );
+}
+
+const TITLE = "When you don't answer";
+
+/** How long a stopped thread waits for the owner. T3 Code's own servers keep its settings about limits. */
+export function WaitSettings({ children }: { readonly children: ReactNode }) {
+  const own = ownSettings(useForkMachines());
+  return own === null ? children : <Waits title={TITLE} waits={own.settings.waits} />;
+}
+
+export function WaitSettingsSheet({ onClose }: { readonly onClose: () => void }) {
+  const own = ownSettings(useForkMachines());
+  return (
+    <Sheet title={TITLE} onClose={onClose} fullHeight>
+      <SheetFormScrollView>
+        {own === null ? null : <Waits waits={own.settings.waits} />}
+      </SheetFormScrollView>
+    </Sheet>
   );
 }

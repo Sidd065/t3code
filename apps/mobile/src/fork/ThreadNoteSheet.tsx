@@ -10,6 +10,7 @@ import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput, PLAIN_INPUT_CLASS_NAME } from "../components/ui/AppText";
 import * as Dialog from "../components/ui/Dialog";
 import { ListActionRow } from "../components/ui/ListActionRow";
+import { ListInputRow } from "../components/ui/ListInputRow";
 import { ListSection } from "../components/ui/ListSection";
 import { Sheet } from "../components/ui/Sheet";
 import { SheetFormScrollView } from "../components/ui/SheetFormScrollView";
@@ -146,17 +147,12 @@ export function ThreadNoteSheet({
           title="Text"
           footer="The note is on all your devices. The agent sees only what you insert into a message."
         >
-          <AppTextInput
+          <ListInputRow
             accessibilityLabel="Note"
             multiline
-            // The field grows with its text and the sheet scrolls.
-            scrollEnabled={false}
-            maxLength={FORK_TEXT_MAX_LENGTH}
             placeholder="What you want to do next"
             value={note}
-            onChangeText={change}
-            textAlignVertical="top"
-            className={cn(PLAIN_INPUT_CLASS_NAME, "min-h-32 px-4 py-3")}
+            onChangeText={(text) => change(text.slice(0, FORK_TEXT_MAX_LENGTH))}
           />
         </ListSection>
         {isEmpty ? null : (

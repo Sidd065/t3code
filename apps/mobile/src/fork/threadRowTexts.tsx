@@ -3,7 +3,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { nextStep } from "@t3tools/client-runtime/fork/notes";
 import { unsentLine } from "@t3tools/client-runtime/fork/texts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { textDirectionIsolate } from "@t3tools/shared/textDirection";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 
 import { AppText as Text } from "../components/ui/AppText";
 import { cn } from "../lib/cn";
@@ -48,7 +48,7 @@ function RowText({
       numberOfLines={1}
     >
       <Text className={cn("text-xs font-t3-medium", labelClassName)}>{label}</Text>{" "}
-      {textDirectionIsolate(text)}
+      {textDirectionIsolate(text) + text + POP_DIRECTIONAL_ISOLATE}
     </Text>
   );
 }

@@ -156,13 +156,15 @@ function WaitCard({
   return (
     <NoticeCard icon={ICONS[wait.reason]} title={title} detail={detail}>
       {main === undefined ? null : (
-        <Button
-          label={main.label}
-          tone="primary"
-          size="compact"
-          disabled={isBusy}
-          onPress={() => void press(main)}
-        />
+        <View className="pl-[26px]">
+          <Button
+            label={main.label}
+            tone="primary"
+            size="compact"
+            disabled={isBusy}
+            onPress={() => void press(main)}
+          />
+        </View>
       )}
       {/* The margins cancel the touch height of the links, so that they sit right under the text. */}
       <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-5 pl-[26px]">

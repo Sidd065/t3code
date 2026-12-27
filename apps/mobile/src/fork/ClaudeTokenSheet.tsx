@@ -97,7 +97,7 @@ export function ClaudeTokenSheet({
         <ListSection
           separated
           problem={hasTried ? (nameProblem ?? tokenProblem ?? undefined) : undefined}
-          footer="Run `claude setup-token` on any computer, sign in with the account, and paste the token it prints."
+          footer="Run claude setup-token on any computer, sign in with the account, and paste the token it prints."
         >
           {row === undefined ? (
             <ListInputRow
