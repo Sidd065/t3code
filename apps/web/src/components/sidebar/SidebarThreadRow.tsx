@@ -76,6 +76,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
+import { useNoteLine } from "../../fork/noteLine";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
@@ -1872,12 +1873,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A growing title is hinted at one line: a card that has not painted yet can be one line short.
   // Summed in px at the 16px default, then set in rem so the card grows with the interface font
   // size like its contents do.
-  const cardHeight = `${sidebarCardHeightRem({
-    middleFolds,
-    bottomFolds,
-    titleLine,
-    reservesWrappedTitle: titleWraps && !titleGrows,
-  })}rem`;
+  const noteLine = useNoteLine(threadKey);
+  const cardHeight = `${
+    sidebarCardHeightRem({
+      middleFolds,
+      bottomFolds,
+      titleLine,
+      reservesWrappedTitle: titleWraps && !titleGrows,
+    }) + noteLine.heightRem
+  }rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
   if (variant !== "card") {
@@ -2166,6 +2170,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {props.sweepAction !== null ? dragDestination : null}
           </div>
           {multiline ? metaLine : null}
+          {multiline ? noteLine.element : null}
         </ThreadHoverCardTrigger>
       </li>
     );
@@ -2355,6 +2360,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             </div>
           )}
           {metaLine}
+          {noteLine.element}
         </div>
       </ThreadHoverCardTrigger>
     </li>

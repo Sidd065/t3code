@@ -182,6 +182,7 @@ import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
+import { ThreadNote } from "../../fork/ThreadNote";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
@@ -5133,6 +5134,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
+          {routeKind === "server" ? (
+            <ThreadNote thread={routeThreadRef} onInsert={insertComposerTextAtEndStable} />
+          ) : null}
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
           {showComposerTopDrawer ? (

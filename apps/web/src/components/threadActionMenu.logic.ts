@@ -4,7 +4,7 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
-import { MOVE_ACCOUNT_ITEM } from "../fork/moveAccountMenu";
+import { FORK_ROW_ITEMS, FORK_THREAD_ITEMS, type ForkThreadAction } from "../fork/threadMenu";
 import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
@@ -26,7 +26,7 @@ export type ThreadActionMenuId =
   | GroupMenuId
   | "rename"
   | "regenerate-title"
-  | typeof MOVE_ACCOUNT_ITEM.id
+  | ForkThreadAction
   | "mark-unread"
   | "organize"
   | "hand-off"
@@ -485,7 +485,7 @@ export function buildSidebarThreadMenuItems(
             },
           ]
         : []),
-      MOVE_ACCOUNT_ITEM,
+      ...FORK_ROW_ITEMS,
       ...submenuOrSingle(
         {
           id: "organize",
@@ -627,7 +627,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    { ...MOVE_ACCOUNT_ITEM, icon: "user-plus" },
+    ...FORK_THREAD_ITEMS,
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),

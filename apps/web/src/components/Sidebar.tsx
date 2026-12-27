@@ -276,8 +276,9 @@ import {
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
-import { MOVE_ACCOUNT_ITEM, moveAccountsItem } from "../fork/moveAccountMenu";
 import { openMoveThreadsDialog } from "../fork/moveThreadsRequest";
+import { openNote } from "../fork/openNotes";
+import { moveAccountsItem } from "../fork/threadMenu";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
@@ -3221,7 +3222,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         else void setThreadGroups(ungrouped(selectedThreads));
         return;
       }
-      if (clicked.value === MOVE_ACCOUNT_ITEM.id) {
+      if (clicked.value === "move-account") {
         clearSelection();
         openMoveThreadsDialog({ type: "threads", threads: selectedThreads });
         return;
@@ -3561,6 +3562,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
           case "rename":
             startThreadRename(threadRef, thread.title);
+            return;
+          case "notes":
+            openNote(threadRef);
+            void navigateToThread(threadRef);
             return;
           case "move-account":
             openMoveThreadsDialog({ type: "threads", threads: [thread] });

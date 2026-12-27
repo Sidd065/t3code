@@ -112,7 +112,7 @@ export function newestMark(a: ForkAccountMark, b: ForkAccountMark): ForkAccountM
 }
 
 /** When the account's week ends. A reading from an earlier week counts on in weeks. */
-export function weekEnd(account: ServerProvider, now: number): number | null {
+function weekEnd(account: ServerProvider, now: number): number | null {
   const week = account.usageLimits?.windows.find(
     (window) =>
       window.kind === "weekly" && window.modelIds === undefined && windowLimitsModel(window, null),

@@ -1,6 +1,5 @@
 /** Connects an app's unsent messages and notes to the machines that keep them. */
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { FORK_WS_METHODS } from "@t3tools/contracts/fork/rpc";
 import {
   collectComposerContextReferences,
@@ -24,7 +23,7 @@ import { createTextSync, type TextSyncInput, type UnsentMessages } from "./textS
 const ATTACHED = "\uFFFC";
 
 /** Pictures and other attached things stay on the device where they were added. */
-export function travellingText(prompt: string): string {
+function travellingText(prompt: string): string {
   const text = replaceComposerContextReferences(prompt, () => ATTACHED)
     .replace(/^(?:\uFFFC ?)+\n/gm, "")
     .replace(/\uFFFC ?/g, "");
@@ -32,7 +31,7 @@ export function travellingText(prompt: string): string {
 }
 
 /** The text of another device with what is attached here, so that `travellingText` gives it back. */
-export function withAttached(prompt: string, text: string): string {
+function withAttached(prompt: string, text: string): string {
   const attached = collectComposerContextReferences(prompt)
     .map(({ source }) => source)
     .join(" ");
@@ -52,6 +51,11 @@ export function createForkTexts<R, E>(
   const notesAtom = Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(
     Atom.keepAlive,
     Atom.withLabel("fork:notes"),
+  );
+  const noteAtom = Atom.family((threadKey: string) =>
+    Atom.make((get) => get(notesAtom).get(threadKey) ?? "").pipe(
+      Atom.withLabel(`fork:note:${threadKey}`),
+    ),
   );
   const unsentThreadsAtom = Atom.make<ReadonlyArray<string>>([]).pipe(
     Atom.keepAlive,
@@ -113,8 +117,8 @@ export function createForkTexts<R, E>(
   }).pipe(Atom.withLabel("fork:texts"));
 
   return {
-    /** Of each thread that has one, by its scoped key. */
-    notesAtom,
+    /** The note of a thread by its scoped key, or an empty text. */
+    noteAtom,
     /** The scoped keys of the threads in which something waits to be sent. */
     unsentThreadsAtom,
     setNote: sync.setNote,
@@ -141,7 +145,3 @@ export function createForkTexts<R, E>(
     },
   };
 }
-
-/** The thread's note, or an empty text. */
-export const noteOf = (notes: ReadonlyMap<string, string>, thread: ScopedThreadRef) =>
-  notes.get(scopedThreadKey(thread)) ?? "";

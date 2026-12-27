@@ -22,12 +22,13 @@ import {
   RefreshCwIcon,
   SquareArrowDownLeftIcon,
   SquareArrowOutUpRightIcon,
+  StickyNoteIcon,
   TimerIcon,
   Trash2Icon,
   UserPlusIcon,
 } from "lucide-react";
 
-import { MOVE_ACCOUNT_SEARCH_TERMS } from "../fork/moveAccountMenu";
+import { FORK_SEARCH_TERMS } from "../fork/threadMenu";
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
   ADDON_ICON_CLASS,
@@ -57,6 +58,7 @@ const ICONS: Record<string, LucideIcon> = {
   "refresh-cw": RefreshCwIcon,
   "square-arrow-down-left": SquareArrowDownLeftIcon,
   "square-arrow-out-up-right": SquareArrowOutUpRightIcon,
+  "sticky-note": StickyNoteIcon,
   timer: TimerIcon,
   trash: Trash2Icon,
   "user-plus": UserPlusIcon,
@@ -71,7 +73,7 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
 
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
-  "move-account": MOVE_ACCOUNT_SEARCH_TERMS,
+  ...FORK_SEARCH_TERMS,
 };
 
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
