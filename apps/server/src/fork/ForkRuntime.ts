@@ -6,10 +6,17 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as ForkAccounts from "./ForkAccounts.ts";
 import * as ForkDatabase from "./ForkDatabase.ts";
 import * as ForkSettings from "./ForkSettings.ts";
+import * as ForkThreadRules from "./ForkThreadRules.ts";
+import * as ForkWaits from "./ForkWaits.ts";
 
-export type ForkServices = ForkSettings.ForkSettings;
+export type ForkServices =
+  | ForkAccounts.ForkAccounts
+  | ForkSettings.ForkSettings
+  | ForkThreadRules.ForkThreadRules
+  | ForkWaits.ForkWaits;
 
 /**
  * The fork's services for the call handlers. They ask for it as an optional service, so T3 Code's
@@ -19,8 +26,11 @@ export class ForkRuntime extends Context.Service<ForkRuntime, Context.Context<Fo
   "t3/fork/ForkRuntime",
 ) {}
 
-const layerServices = ForkSettings.layer.pipe(Layer.provide(ForkDatabase.layer));
+export const layerServices = ForkWaits.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(ForkAccounts.layer, ForkSettings.layer, ForkThreadRules.layer)),
+);
 
 export const layer = Layer.effect(ForkRuntime, Effect.context<ForkServices>()).pipe(
   Layer.provide(layerServices),
+  Layer.provide(ForkDatabase.layer),
 );

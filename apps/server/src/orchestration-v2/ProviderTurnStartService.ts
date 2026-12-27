@@ -2129,6 +2129,7 @@ export const layer: Layer.Layer<
         stoppedPullRequestWatches.length === 0
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
+        manualResume ? (message.notification?.detail ?? "") : "",
         scheduledContext,
       ]
         .filter((part) => part !== "")

@@ -7,11 +7,20 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   EnvironmentAuthorizationError,
 } from "../auth.ts";
+import {
+  ForkAccountMarks,
+  ForkThreadRulePatch,
+  ForkThreadRules,
+  ForkThreadsMoveInput,
+  ForkThreadsMoveResult,
+} from "./accounts.ts";
 import { ForkSettings, ForkSettingsPatch } from "./settings.ts";
+import { ForkWait, ForkWaitActInput } from "./waits.ts";
 
 /**
  * What a client can call on a server, as `capabilities.fork`. It goes up when a call is added that
@@ -22,10 +31,20 @@ export const FORK_FEATURE_LEVEL = 1;
 export const FORK_WS_METHODS = {
   settingsSubscribe: "fork.settings.subscribe",
   settingsUpdate: "fork.settings.update",
+  accountsSubscribe: "fork.accounts.subscribe",
+  threadsSubscribe: "fork.threads.subscribe",
+  threadsUpdate: "fork.threads.update",
+  threadsMove: "fork.threads.move",
+  waitsSubscribe: "fork.waits.subscribe",
+  waitsAct: "fork.waits.act",
 } as const;
 
 /** The calls that stream, which a client subscribes to. */
-export type ForkSubscriptionRpcTag = typeof FORK_WS_METHODS.settingsSubscribe;
+export type ForkSubscriptionRpcTag =
+  | typeof FORK_WS_METHODS.settingsSubscribe
+  | typeof FORK_WS_METHODS.accountsSubscribe
+  | typeof FORK_WS_METHODS.threadsSubscribe
+  | typeof FORK_WS_METHODS.waitsSubscribe;
 
 /** The server could not read or write what a call of the fork needs. Its log has the cause. */
 export class ForkRequestError extends Schema.TaggedError<ForkRequestError>()("ForkRequestError", {
@@ -48,16 +67,68 @@ const WsForkSettingsUpdateRpc = Rpc.make(FORK_WS_METHODS.settingsUpdate, {
   error: forkError,
 });
 
-export const ForkWsRpcGroup = RpcGroup.make(WsForkSettingsSubscribeRpc, WsForkSettingsUpdateRpc);
+const WsForkAccountsSubscribeRpc = Rpc.make(FORK_WS_METHODS.accountsSubscribe, {
+  payload: Schema.Struct({}),
+  success: ForkAccountMarks,
+  error: forkError,
+  stream: true,
+});
+
+const WsForkThreadsSubscribeRpc = Rpc.make(FORK_WS_METHODS.threadsSubscribe, {
+  payload: Schema.Struct({}),
+  success: ForkThreadRules,
+  error: forkError,
+  stream: true,
+});
+
+const WsForkThreadsUpdateRpc = Rpc.make(FORK_WS_METHODS.threadsUpdate, {
+  payload: ForkThreadRulePatch,
+  error: forkError,
+});
+
+const WsForkThreadsMoveRpc = Rpc.make(FORK_WS_METHODS.threadsMove, {
+  payload: ForkThreadsMoveInput,
+  success: ForkThreadsMoveResult,
+  error: forkError,
+});
+
+const WsForkWaitsSubscribeRpc = Rpc.make(FORK_WS_METHODS.waitsSubscribe, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(ForkWait),
+  error: forkError,
+  stream: true,
+});
+
+const WsForkWaitsActRpc = Rpc.make(FORK_WS_METHODS.waitsAct, {
+  payload: ForkWaitActInput,
+  error: forkError,
+});
+
+export const ForkWsRpcGroup = RpcGroup.make(
+  WsForkSettingsSubscribeRpc,
+  WsForkSettingsUpdateRpc,
+  WsForkAccountsSubscribeRpc,
+  WsForkThreadsSubscribeRpc,
+  WsForkThreadsUpdateRpc,
+  WsForkThreadsMoveRpc,
+  WsForkWaitsSubscribeRpc,
+  WsForkWaitsActRpc,
+);
 
 /** The fork's part of `CLIENT_GUARDED_RPC_SCOPES`: calls that a client offers only with the scope. */
 export const FORK_CLIENT_GUARDED_RPC_SCOPES = {
   [FORK_WS_METHODS.settingsUpdate]: AuthSettingsWriteScope,
+  [FORK_WS_METHODS.threadsUpdate]: AuthOrchestrationOperateScope,
+  [FORK_WS_METHODS.threadsMove]: AuthOrchestrationOperateScope,
+  [FORK_WS_METHODS.waitsAct]: AuthOrchestrationOperateScope,
 } as const;
 
 /** The fork's reading calls, which `RPC_REQUIRED_SCOPES` on the server adds. */
 export const FORK_RPC_READ_SCOPES = {
   [FORK_WS_METHODS.settingsSubscribe]: AuthOrchestrationReadScope,
+  [FORK_WS_METHODS.accountsSubscribe]: AuthOrchestrationReadScope,
+  [FORK_WS_METHODS.threadsSubscribe]: AuthOrchestrationReadScope,
+  [FORK_WS_METHODS.waitsSubscribe]: AuthOrchestrationReadScope,
 } as const;
 
 /** The label of the fork's calls in traces and metrics. */

@@ -1,6 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { ProviderDriverKind } from "../providerInstance.ts";
+import { ForkAccountList, ForkAccountListPatch } from "./accounts.ts";
+
 /** Long enough for "a year"; it only keeps a typo from becoming a date that no clock reaches. */
 const MAX_WAIT_MINUTES = 525_600;
 
@@ -47,6 +50,10 @@ export type ForkWaits = typeof ForkWaits.Type;
 
 export const ForkSettings = Schema.Struct({
   waits: ForkWaits.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** By provider. One that is missing has the start values of `ForkAccountList`. */
+  accounts: Schema.Record(ProviderDriverKind, ForkAccountList).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
 });
 export type ForkSettings = typeof ForkSettings.Type;
 
@@ -62,5 +69,6 @@ export const ForkSettingsPatch = Schema.Struct({
       guestMessage: Schema.optionalKey(ForkWaitMinutes),
     } satisfies Record<ForkWaitCategory, unknown>),
   ),
+  accounts: Schema.optionalKey(Schema.Record(ProviderDriverKind, ForkAccountListPatch)),
 });
 export type ForkSettingsPatch = typeof ForkSettingsPatch.Type;

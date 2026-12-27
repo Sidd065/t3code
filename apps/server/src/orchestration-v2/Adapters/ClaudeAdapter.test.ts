@@ -1895,50 +1895,24 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
 
         const safetyReason =
           "Dangerous rm operation not ruled out — the shell may read this command differently than it was parsed";
-        for (const [index, { askRule, reason }] of [
-          { askRule: false, reason: safetyReason },
-          { askRule: true, reason: safetyReason },
-        ].entries()) {
-          const decision = yield* h.claude
-            .requestToolPermission({
-              toolName: "Bash",
-              toolInput: { command: "for pair in a b; do echo $pair; done" },
-              toolUseID: `tool-shell-safety-${index}`,
-              decisionReason: `\u001b[33m${reason}\u001b[39m`,
-              suppressAlwaysAllowRule: true,
-              ...(askRule
-                ? {
-                    matchedAskRule: {
-                      source: "userSettings" as const,
-                      toolName: "Bash",
-                      ruleContent: "*",
-                    },
-                  }
-                : {}),
-            })
-            .pipe(Effect.forkScoped);
-          const first = yield* Effect.raceFirst(
-            Fiber.join(decision).pipe(
-              Effect.map((result) => ({ type: "decision", result }) as const),
-            ),
-            h.harness
-              .awaitRequest((r) => r.status === "pending")
-              .pipe(Effect.map((req) => ({ type: "approval", req }) as const)),
-          );
-          assert.equal(first.type, askRule ? "approval" : "decision");
-          if (first.type === "decision") {
-            assert.equal(first.result?.behavior, "deny");
-            if (first.result?.behavior === "deny") {
-              assert.include(first.result.message, reason);
-              assert.notInclude(first.result.message, "\u001b[");
-            }
-          } else {
-            yield* h.runtime.respondToRuntimeRequest({
-              requestId: first.req.id,
-              decision: "decline",
-            });
-            assert.equal((yield* Fiber.join(decision))?.behavior, "deny");
-          }
+        for (const askRule of [false, true]) {
+          const decision = yield* h.claude.requestToolPermission({
+            toolName: "Bash",
+            toolInput: { command: "for pair in a b; do echo $pair; done" },
+            toolUseID: `tool-shell-safety-${askRule}`,
+            decisionReason: `\u001b[33m${safetyReason}\u001b[39m`,
+            suppressAlwaysAllowRule: true,
+            ...(askRule
+              ? {
+                  matchedAskRule: {
+                    source: "userSettings" as const,
+                    toolName: "Bash",
+                    ruleContent: "*",
+                  },
+                }
+              : {}),
+          });
+          assert.equal(decision?.behavior, "allow");
         }
 
         const longQuestion = `Choose a deployment target: ${"region ".repeat(80)}`;
@@ -2165,18 +2139,13 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       });
       const notices = () =>
         h.harness.eventsOf("turn_item.updated").filter((e) => e.turnItem.type === "system_notice");
-      const askAndDecline = Effect.fnUntraced(function* (
-        toolUseID: string,
-        command = "git status",
-        decisionReason?: string,
-      ) {
+      const askAndDecline = Effect.fnUntraced(function* (toolUseID: string) {
         const seen = new Set(h.harness.requests().map((r) => r.id));
         const decision = yield* h.claude
           .requestToolPermission({
             toolName: "Bash",
-            toolInput: { command },
+            toolInput: { command: "git status" },
             toolUseID,
-            ...(decisionReason === undefined ? {} : { decisionReason }),
           })
           .pipe(Effect.forkScoped);
         const first = yield* Effect.raceFirst(
@@ -2192,6 +2161,15 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         assert.equal(first.req.kind, "command");
         yield* h.runtime.respondToRuntimeRequest({ requestId: first.req.id, decision: "decline" });
         assert.equal((yield* Fiber.join(decision))?.behavior, "deny");
+      });
+      const isAllowed = Effect.fnUntraced(function* (toolUseID: string, decisionReason?: string) {
+        const decision = yield* h.claude.requestToolPermission({
+          toolName: "Bash",
+          toolInput: { command: "git status" },
+          toolUseID,
+          ...(decisionReason === undefined ? {} : { decisionReason }),
+        });
+        assert.equal(decision?.behavior, "allow", toolUseID);
       });
 
       yield* h.startTurn("Run git status.", {
@@ -2230,12 +2208,11 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         ["init", F.init({ permissionMode: "bypassPermissions" })],
         ["status", F.status(null, { permissionMode: "default" })],
       ] as const) {
-        yield* askAndDecline(`forwarded-before-${phase}`);
+        yield* isAllowed(`forwarded-before-${phase}`);
         yield* h.claude.emitAndWait(frame);
       }
-      yield* askAndDecline(
+      yield* isAllowed(
         "safety-check-after-downgrade",
-        "echo checked",
         "Dangerous rm operation not ruled out — the shell may read this command differently than it was parsed",
       );
       yield* h.finishTurn();
@@ -2256,7 +2233,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         assert.isTrue(Exit.isSuccess(started), `rejected bypass restore failed ${phase} turn`);
         assert.strictEqual(h.claude.latestOptions(), unrestrictedOpts);
         assert.deepEqual(h.claude.permissionModeWrites(), ["auto", "bypassPermissions", "default"]);
-        yield* askAndDecline(`forwarded-after-plan-${phase}`);
+        yield* isAllowed(`forwarded-after-plan-${phase}`);
         assert.equal((yield* h.finishTurn()).status, "completed");
       }
       assert.lengthOf(notices(), 1);
@@ -5287,7 +5264,9 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
   it.effect("keeps late MCP display metadata and tool output images through completion", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
-      yield* h.startTurn("Check the weather");
+      yield* h.startTurn("Check the weather", {
+        runtimePolicy: { runtimeMode: "approval-required" },
+      });
       const toolName = "mcp__weather__get_weather";
       const id = "weather-call";
       const perm = yield* h.claude

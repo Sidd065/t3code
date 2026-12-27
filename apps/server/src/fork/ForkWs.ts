@@ -5,8 +5,11 @@ import * as Option from "effect/Option";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Stream from "effect/Stream";
 
+import * as ForkAccounts from "./ForkAccounts.ts";
 import * as ForkRuntime from "./ForkRuntime.ts";
 import * as ForkSettings from "./ForkSettings.ts";
+import * as ForkThreadRules from "./ForkThreadRules.ts";
+import * as ForkWaits from "./ForkWaits.ts";
 
 export type ForkWsRpcTag = RpcGroup.Rpcs<typeof ForkWsRpcGroup>["_tag"];
 export const FORK_WS_RPC_TAGS = Object.values(
@@ -48,6 +51,36 @@ export const layer = ForkWsRpcGroup.toLayer(
         run(
           FORK_WS_METHODS.settingsUpdate,
           Effect.flatMap(ForkSettings.ForkSettings, ({ update }) => update(patch)),
+        ),
+      [FORK_WS_METHODS.accountsSubscribe]: () =>
+        stream(
+          FORK_WS_METHODS.accountsSubscribe,
+          Effect.map(ForkAccounts.ForkAccounts, ({ changes }) => changes),
+        ),
+      [FORK_WS_METHODS.threadsSubscribe]: () =>
+        stream(
+          FORK_WS_METHODS.threadsSubscribe,
+          Effect.map(ForkThreadRules.ForkThreadRules, ({ changes }) => changes),
+        ),
+      [FORK_WS_METHODS.threadsUpdate]: (patch) =>
+        run(
+          FORK_WS_METHODS.threadsUpdate,
+          Effect.flatMap(ForkThreadRules.ForkThreadRules, ({ update }) => update(patch)),
+        ),
+      [FORK_WS_METHODS.threadsMove]: (input) =>
+        run(
+          FORK_WS_METHODS.threadsMove,
+          Effect.flatMap(ForkWaits.ForkWaits, ({ move }) => move(input)),
+        ),
+      [FORK_WS_METHODS.waitsSubscribe]: () =>
+        stream(
+          FORK_WS_METHODS.waitsSubscribe,
+          Effect.map(ForkWaits.ForkWaits, ({ changes }) => changes),
+        ),
+      [FORK_WS_METHODS.waitsAct]: (input) =>
+        run(
+          FORK_WS_METHODS.waitsAct,
+          Effect.flatMap(ForkWaits.ForkWaits, ({ act }) => act(input)),
         ),
     });
   }),

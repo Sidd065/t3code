@@ -1,0 +1,696 @@
+/**
+ * Reads what stopped a thread and plans how it goes on: `ForkWaits` waits, and then does it. A plan
+ * comes from the stored state alone, so a restart or a changed setting only means a new look.
+ */
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ForkThreadMove, ForkThreadRule } from "@t3tools/contracts/fork/accounts";
+import type { ForkWaitCategory } from "@t3tools/contracts/fork/settings";
+import type { ForkWait } from "@t3tools/contracts/fork/waits";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  isProviderNativeSubagentThread,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import { accountRoom, offersModel } from "@t3tools/shared/fork/accounts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+
+import { isActiveRun, isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { queuedRunsInDeliveryOrder } from "../orchestration-v2/QueuedRunOrder.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { retryPause } from "./failureKind.ts";
+import * as ForkAccounts from "./ForkAccounts.ts";
+import type { ForkDocumentWriteError } from "./ForkDocument.ts";
+import * as ForkSettings from "./ForkSettings.ts";
+import * as ForkThreadRules from "./ForkThreadRules.ts";
+import { type GoOnPlan, goOnPlan } from "./goOnPlan.ts";
+import { executedRuns, type Stop, stopsInARow, whatHelps, workedBefore } from "./stops.ts";
+import * as waitActions from "./waitActions.ts";
+
+const MINUTE_MS = 60_000;
+/** Enough to count a night of retries, and to find what came before them. */
+const RECENT_RUNS = 40;
+/** Longer than any limit lasts. After that nobody expects a thread to start again by itself. */
+const FORGOTTEN_MS = 14 * 24 * 60 * MINUTE_MS;
+
+export type PlanError = waitActions.WaitActionError | ForkDocumentWriteError;
+
+export interface PlannedWait extends ForkWait {
+  /** The run that stopped, or the last one. */
+  readonly runId?: RunId;
+  /** The account ran out of room or of its sign-in, which also stops its other threads. */
+  readonly othersFollow?: true;
+  /** Does `step` now, or goes on with `selection` instead. */
+  readonly goOn: (selection?: ModelSelection) => Effect.Effect<void, PlanError>;
+}
+
+/** Something to do at once, which nobody has to decide. */
+export interface Chore {
+  readonly id: string;
+  readonly run: Effect.Effect<void, PlanError>;
+}
+
+export interface ThreadPlan {
+  readonly waits: ReadonlyArray<PlannedWait>;
+  readonly chores: ReadonlyArray<Chore>;
+}
+
+export interface PlanInput {
+  readonly threadId: ThreadId;
+  /** The waits that the owner stopped. */
+  readonly held: (waitId: string) => boolean;
+  /** Runs whose session refused to end because something still runs in it. */
+  readonly busy: (runId: RunId) => boolean;
+}
+
+type Records = ProjectionStore.ProjectionRecords<"runs" | "runtimeRequests" | "providerThreads">;
+type EndedRun = OrchestrationV2Run & { readonly completedAt: DateTime.Utc };
+type Accounts = ReadonlyArray<ServerProvider>;
+
+const NOTHING_TO_DO: ThreadPlan = { waits: [], chores: [] };
+
+const millis = DateTime.toEpochMillis;
+const iso = (epochMillis: number) => DateTime.formatIso(DateTime.makeUnsafe(epochMillis));
+const isoOrNull = (epochMillis: number | null) => (epochMillis === null ? null : iso(epochMillis));
+const heldMark = (held: boolean) => (held ? ({ held: true } as const) : {});
+
+const accountOf = (accounts: Accounts, id: ProviderInstanceId | undefined) =>
+  accounts.find(({ instanceId }) => instanceId === id);
+const nameOf = (accounts: Accounts, id: ProviderInstanceId) =>
+  accountOf(accounts, id)?.displayName ?? id;
+
+function describeTask({ kind, description, taskId }: OrchestrationV2PendingBackgroundTask): string {
+  const text = description?.trim();
+  return text ? text : `${kind.replaceAll("_", " ")} ${taskId}`;
+}
+
+/** The session that ends when the thread goes on with `selection`, and what still runs in it. */
+function endingSession(
+  { thread, providerThreads }: Records,
+  accounts: Accounts,
+  selection: ModelSelection,
+): waitActions.EndingSession | null {
+  const from = providerThreads.find(({ id }) => id === thread.activeProviderThreadId);
+  if (from?.providerSessionId == null || from.providerInstanceId === selection.instanceId) {
+    return null;
+  }
+  const history = accountOf(accounts, from.providerInstanceId)?.continuation?.groupKey;
+  const next = accountOf(accounts, selection.instanceId)?.continuation?.groupKey;
+  // Another provider starts a session of its own, and the old one keeps what it runs.
+  if (history === undefined || history !== next) return null;
+  return {
+    id: from.providerSessionId,
+    tasks: (from.pendingBackgroundTasks ?? []).map(describeTask),
+  };
+}
+
+/** The same model on the other account, or what the thread uses there when that has no such model. */
+function alongTo(
+  selection: ModelSelection,
+  to: ModelSelection,
+  accounts: Accounts,
+): ModelSelection {
+  const old = accountOf(accounts, selection.instanceId);
+  const next = accountOf(accounts, to.instanceId);
+  return old !== undefined && old.driver === next?.driver && offersModel(next, selection.model)
+    ? { ...selection, instanceId: to.instanceId }
+    : to;
+}
+
+/** What a queued message runs on once the thread left the account that it was written for. */
+function followThread(
+  queued: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  accounts: Accounts,
+): ModelSelection {
+  let selection = queued.modelSelection;
+  for (const run of runs) {
+    if (!waitActions.isOwnContinuation(run)) continue;
+    const from = runs.find(({ id }) => id === run.manualContinuationOfRunId)?.providerInstanceId;
+    const to = run.modelSelection;
+    if (from !== selection.instanceId || from === to.instanceId) continue;
+    // A message that came after the move names the old account on purpose.
+    if (millis(queued.requestedAt) > millis(run.requestedAt)) continue;
+    selection = alongTo(selection, to, accounts);
+  }
+  return selection;
+}
+
+/** T3 Code picks the account of these when they start, or does not let anybody change them. */
+const isFixed = (message: OrchestrationV2ConversationMessage) =>
+  message.followsThreadSelection === true ||
+  message.notification !== undefined ||
+  message.delegatedCompletion !== undefined ||
+  message.context?.guest !== undefined ||
+  message.text.trim().length === 0;
+
+/** How a thread goes on after a failure. */
+interface Way {
+  readonly reason: "temporaryError" | "accountUsedUp" | "accountSignedOut";
+  /** From when on the thread goes on by itself. Null: only when the owner says so. */
+  readonly leavesAt: number | null;
+  /** The plan with another such time, because something else has to end first. */
+  readonly plan: (leavesAt: number | null) => GoOnPlan;
+}
+
+export const make = Effect.gen(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const settings = yield* ForkSettings.ForkSettings;
+  const marks = yield* ForkAccounts.ForkAccounts;
+  const rules = yield* ForkThreadRules.ForkThreadRules;
+  const actions = yield* waitActions.make;
+
+  /** When a stop of this kind has waited long enough. Null: it waits for the owner. */
+  const dueAt = Effect.fnUntraced(function* (category: ForkWaitCategory, since: number) {
+    const minutes = (yield* settings.get).waits[category];
+    if (minutes === null) return null;
+    return Math.max(since, yield* settings.waitSince(category)) + minutes * MINUTE_MS;
+  });
+
+  /** The accounts that the threads of a project may use. */
+  const accountsOf = Effect.fnUntraced(function* (
+    projectId: OrchestrationV2AppThread["projectId"],
+  ) {
+    const current = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (current === null) return [];
+    return (yield* registry.getProviders).filter(({ instanceId }) =>
+      resolveProjectProviderInstanceEnabled(current, projectId, instanceId),
+    );
+  });
+
+  const isForgotten = (since: DateTime.Utc) =>
+    Effect.map(DateTime.now, (now) => millis(now) - millis(since) > FORGOTTEN_MS);
+
+  const endMove = (threadId: ThreadId) => rules.move(new Map([[threadId, null]]));
+
+  const planRequests = Effect.fnUntraced(function* (
+    thread: OrchestrationV2AppThread,
+    requests: ReadonlyArray<OrchestrationV2RuntimeRequest>,
+    held: PlanInput["held"],
+  ) {
+    const waits: Array<PlannedWait> = [];
+    const chores: Array<Chore> = [];
+    for (const request of requests) {
+      if (yield* isForgotten(request.createdAt)) continue;
+      if (request.responseCapability.type === "not_resumable") continue;
+      if (request.kind === "dynamic_tool_call" || request.kind === "auth_refresh") continue;
+      const isQuestion = request.kind === "user_input";
+      // A form of an MCP server waits for the owner like a question, but nobody else can fill it in.
+      const isForm = request.kind === "mcp-elicitation";
+      if (!isQuestion && !isForm && thread.runtimeMode === "full-access") {
+        chores.push({
+          id: `allow:${request.id}`,
+          run: actions.decide(thread.id, request, "accept"),
+        });
+        continue;
+      }
+      const id = `request:${request.id}`;
+      const reason = isQuestion || isForm ? "agentQuestion" : "permissionRequest";
+      const since = millis(request.createdAt);
+      const due = yield* dueAt(reason, since);
+      if (due === null) continue;
+      waits.push({
+        id,
+        threadId: thread.id,
+        reason,
+        since: iso(since),
+        goesOnAt: held(id) ? null : iso(due),
+        step: { type: isQuestion ? "answer" : "decline" },
+        ...heldMark(held(id)),
+        goOn: () =>
+          isQuestion
+            ? actions.answer(thread.id, request)
+            : actions.decide(thread.id, request, "decline"),
+      });
+    }
+    return { waits, chores } satisfies ThreadPlan;
+  });
+
+  /** The way off an account that is used up or signed out. */
+  const wayOffAccount = Effect.fnUntraced(function* (input: {
+    readonly records: Records;
+    readonly row: ReadonlyArray<Stop>;
+    readonly stop: Stop;
+    readonly first: Stop;
+    readonly usedUp: boolean;
+    readonly accounts: Accounts;
+    readonly rule: ForkThreadRule | undefined;
+    readonly since: number;
+    readonly held: boolean;
+    readonly now: number;
+  }) {
+    const { records, stop, first, accounts, rule, held, now } = input;
+    const { thread, runs, providerThreads } = records;
+    const { run } = stop;
+    const { providerInstanceId: instanceId, modelSelection: failed } = run;
+    const account = accountOf(accounts, instanceId);
+    yield* input.usedUp
+      ? marks.usedUp({ selection: failed, at: stop.at, resetAt: stop.resetAt })
+      : marks.signedOut({
+          instanceId,
+          at: stop.at,
+          credential: account?.usageLimits?.credentialFingerprint,
+        });
+    const present = yield* marks.get;
+    const { accounts: lists } = yield* settings.get;
+    const reason = input.usedUp ? "accountUsedUp" : "accountSignedOut";
+    const due = yield* dueAt(reason, input.since);
+
+    const picked = rule?.move?.to ?? thread.modelSelection;
+    const target = rule?.move === undefined ? undefined : accountOf(accounts, picked.instanceId);
+    const isExpected =
+      target !== undefined &&
+      accountRoom(target, picked.model, present[target.instanceId], now).kind === "ready";
+    const followed = Date.parse(present[instanceId]?.followUntil ?? "") > now;
+    const cameFrom = waitActions.isOwnContinuation(first.run)
+      ? runs.find(({ id }) => id === first.run.manualContinuationOfRunId)?.providerInstanceId
+      : undefined;
+    // The thread left another account a moment ago, so it does not wait a second time.
+    const movesOn =
+      due !== null && cameFrom !== undefined && cameFrom !== instanceId && !workedBefore(first);
+    return {
+      reason,
+      leavesAt: isExpected ? input.since : held ? null : followed || movesOn ? stop.at : due,
+      plan: (leavesAt) =>
+        goOnPlan({
+          now,
+          failed,
+          failedAt: stop.at,
+          driver:
+            providerThreads.find(({ id }) => id === run.providerThreadId)?.driver ??
+            account?.driver,
+          pause: retryPause(input.row.length),
+          picked,
+          accounts,
+          lists,
+          marks: present,
+          rule,
+          leavesAt,
+        }),
+    } satisfies Way;
+  });
+
+  const planFailure = Effect.fnUntraced(function* (
+    input: PlanInput,
+    records: Records,
+    run: EndedRun,
+    rule: ForkThreadRule | undefined,
+  ) {
+    const { thread, runs } = records;
+    const executed = executedRuns(runs);
+    const { turnItems, messages } = yield* projections.getThreadRecords(
+      thread.id,
+      ["turnItems", "messages"],
+      {
+        turnItemTypes: ["error"],
+        turnItemStatuses: ["failed"],
+        turnItemRunIds: executed.flatMap(({ id, status }) => (status === "failed" ? [id] : [])),
+        messageIds: [run.userMessageId],
+      },
+    );
+    // "Continue" would send an agent to work that nobody asked for after `/compact`.
+    if (messages.some(isNativeMaintenanceCommand)) return NOTHING_TO_DO;
+    if (yield* projections.hasRunInterruptRequest(thread.id, run.id)) return NOTHING_TO_DO;
+
+    const now = millis(yield* DateTime.now);
+    const accounts = yield* accountsOf(thread.projectId);
+    const account = accountOf(accounts, run.providerInstanceId);
+    const row = stopsInARow(executed, turnItems, account, now);
+    const stop = row[0];
+    const first = row.at(-1);
+    const kind = whatHelps(row);
+    if (stop === undefined || first === undefined || kind === null) return NOTHING_TO_DO;
+
+    const move = rule?.move;
+    const picked = move?.to ?? thread.modelSelection;
+    const passes = kind !== "usedUp" && kind !== "signedOut";
+    // A message that the account refused as well neither prolongs the wait nor ends its hold.
+    const { at: stoppedAt, run: stoppedRun } = passes ? stop : first;
+    const id = `${passes ? "retry" : "account"}:${stoppedRun.id}`;
+    // A move starts the waits anew.
+    const since = move === undefined ? stoppedAt : Math.max(stoppedAt, Date.parse(move.at));
+    const leaves = move !== undefined && picked.instanceId !== run.providerInstanceId;
+    const way: Way = passes
+      ? {
+          reason: "temporaryError",
+          leavesAt: leaves ? since : input.held(id) ? null : stop.at + retryPause(row.length),
+          plan: (at) => ({ at, selection: picked, freeAt: null, takeOver: null }),
+        }
+      : yield* wayOffAccount({
+          records,
+          row,
+          stop,
+          first,
+          usedUp: kind === "usedUp",
+          accounts,
+          rule,
+          since,
+          held: input.held(id),
+          now,
+        });
+
+    const inTheWay = (selection: ModelSelection | null) => {
+      const session = selection === null ? null : endingSession(records, accounts, selection);
+      return session !== null && (session.tasks.length > 0 || input.busy(run.id)) ? session : null;
+    };
+    let plan = way.plan(way.leavesAt);
+    let running: ReadonlyArray<string> | undefined;
+    let waitId = id;
+    let reason: ForkWait["reason"] = way.reason;
+    const session = inTheWay(plan.selection);
+    if (session !== null) {
+      // Leaving the account would end work that still runs in the background, which waits as well.
+      const workId = `background:${stoppedRun.id}`;
+      const endsAt = input.held(workId) ? null : yield* dueAt("backgroundCommand", since);
+      if (plan.at !== null && plan.at <= now) {
+        waitId = workId;
+        reason = "backgroundCommand";
+      }
+      running = session.tasks.length > 0 ? session.tasks : ["background work"];
+      plan = way.plan(
+        endsAt === null || way.leavesAt === null ? null : Math.max(way.leavesAt, endsAt),
+      );
+    }
+
+    const goOn = Effect.fnUntraced(function* (selection?: ModelSelection) {
+      const chosen = selection ?? plan.selection ?? picked;
+      const name = nameOf(accounts, run.providerInstanceId);
+      const [back, gone] = {
+        usedUp: [`${name} has room again.`, `${name} is used up.`],
+        signedOut: [`${name} is signed in again.`, `The sign-in of ${name} no longer works.`],
+        busy: [`${name} was busy.`, `${name} was busy.`],
+        temporary: ["An error stopped the agent.", "An error stopped the agent."],
+        unclear: ["An error stopped the agent.", "An error stopped the agent."],
+      }[kind];
+      const summary =
+        chosen.instanceId === run.providerInstanceId
+          ? `${back} Continued.`
+          : `${gone} Continued with ${nameOf(accounts, chosen.instanceId)}.`;
+      yield* actions.goOn({ run, selection: chosen, ends: inTheWay(chosen), summary });
+      // Where the thread goes now is where it stays, also when the move named a full account.
+      if (move !== undefined) yield* endMove(thread.id);
+    });
+    return {
+      waits: [
+        {
+          id: waitId,
+          threadId: thread.id,
+          runId: run.id,
+          reason,
+          since: iso(stoppedAt),
+          instanceId: run.providerInstanceId,
+          goesOnAt: isoOrNull(plan.at),
+          step: plan.selection === null ? null : { type: "goOn", selection: plan.selection },
+          ...(plan.takeOver === null ? {} : { takeOver: plan.takeOver }),
+          ...(plan.freeAt === null ? {} : { instanceFreeAt: iso(plan.freeAt) }),
+          ...heldMark(input.held(waitId)),
+          ...(running === undefined ? {} : { running }),
+          ...(passes ? { attempt: row.length, failingSince: iso(first.at) } : {}),
+          ...(passes || move !== undefined ? {} : { othersFollow: true }),
+          goOn,
+        },
+      ],
+      chores: [],
+    } satisfies ThreadPlan;
+  });
+
+  /** A plan that the last turn proposed, and that nobody approved. */
+  const planApproval = Effect.fnUntraced(function* (
+    input: PlanInput,
+    thread: OrchestrationV2AppThread,
+    run: EndedRun,
+  ) {
+    const since = millis(run.completedAt);
+    const due = yield* dueAt("planApproval", since);
+    if (due === null) return NOTHING_TO_DO;
+    const { plans } = yield* projections.getThreadRecords(thread.id, ["plans"]);
+    const plan = plans.find(
+      ({ kind, status, runId }) =>
+        kind === "proposed_plan" && status === "active" && runId === run.id,
+    );
+    if (plan === undefined) return NOTHING_TO_DO;
+    const id = `plan:${plan.id}`;
+    return {
+      waits: [
+        {
+          id,
+          threadId: thread.id,
+          runId: run.id,
+          reason: "planApproval",
+          since: iso(since),
+          goesOnAt: input.held(id) ? null : iso(due),
+          step: { type: "implementPlan" },
+          ...heldMark(input.held(id)),
+          goOn: () => actions.implementPlan(thread, plan),
+        },
+      ],
+      chores: [],
+    } satisfies ThreadPlan;
+  });
+
+  /** An idle thread that changes its account only after work in the background ended. */
+  const planBackgroundWork = Effect.fnUntraced(function* (
+    input: PlanInput,
+    thread: OrchestrationV2AppThread,
+    work: {
+      readonly id: string;
+      readonly since: number;
+      readonly session: waitActions.EndingSession;
+      readonly selection: ModelSelection;
+      readonly summary: string;
+    },
+  ) {
+    const { id, since, session, selection, summary } = work;
+    const due = input.held(id) ? null : yield* dueAt("backgroundCommand", since);
+    return {
+      waits: [
+        {
+          id,
+          threadId: thread.id,
+          reason: "backgroundCommand",
+          since: iso(since),
+          goesOnAt: isoOrNull(due),
+          step: { type: "goOn", selection },
+          ...heldMark(input.held(id)),
+          running: session.tasks.length > 0 ? session.tasks : ["background work"],
+          goOn: () => actions.endWork({ threadId: thread.id, selection, ends: session, summary }),
+        },
+      ],
+      chores: [],
+    } satisfies ThreadPlan;
+  });
+
+  /**
+   * T3 Code holds the queue after a failure or a restart until somebody sends a message. Here the
+   * stop is over, so the messages go on.
+   */
+  const planHeldQueue = Effect.fnUntraced(function* (
+    input: PlanInput,
+    records: Records,
+    messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+    accounts: Accounts,
+    run: EndedRun,
+  ) {
+    const { thread, runs } = records;
+    const next = queuedRunsInDeliveryOrder({ runs, messages })[0];
+    if (next === undefined) return NOTHING_TO_DO;
+    const message = messages.find(({ id }) => id === next.userMessageId);
+    const followsThread =
+      message?.followsThreadSelection === true ||
+      message?.delegatedCompletion !== undefined ||
+      message?.notification?.source.kind === "monitor";
+    const selection = followsThread ? thread.modelSelection : next.modelSelection;
+    // T3 Code would hold the queue again at once while this account is switched off.
+    if (accountOf(accounts, selection.instanceId) === undefined) return NOTHING_TO_DO;
+    const session = endingSession(records, accounts, selection);
+    if (session !== null && session.tasks.length > 0) {
+      return yield* planBackgroundWork(input, thread, {
+        id: `background:${next.id}`,
+        since: millis(run.completedAt),
+        session,
+        selection,
+        summary: `Continued with ${nameOf(accounts, selection.instanceId)}.`,
+      });
+    }
+    return {
+      waits: [],
+      chores: [{ id: `resume:${next.id}`, run: actions.resumeQueue(thread.id) }],
+    } satisfies ThreadPlan;
+  });
+
+  /** The queued messages, and what brings those along that are still set to another account. */
+  const readQueue = Effect.fnUntraced(function* (
+    { thread, runs }: Records,
+    accounts: Accounts,
+    selectionOf: (run: OrchestrationV2Run) => ModelSelection,
+  ) {
+    const queued = runs.filter(({ status }) => status === "queued");
+    if (queued.length === 0) return { queued, messages: [], moves: [] };
+    const { messages } = yield* projections.getThreadRecords(thread.id, ["messages"], {
+      messageIds: queued.map(({ userMessageId }) => userMessageId),
+    });
+    const moves = queued.flatMap((run): ReadonlyArray<Chore> => {
+      const message = messages.find(({ id }) => id === run.userMessageId);
+      const selection = selectionOf(run);
+      if (
+        message === undefined ||
+        isFixed(message) ||
+        accountOf(accounts, selection.instanceId) === undefined ||
+        modelSelectionsEqual(selection, run.modelSelection)
+      ) {
+        return [];
+      }
+      return [
+        {
+          id: `move:${run.id}:${selection.instanceId}`,
+          run: actions.moveQueued(run, message, selection),
+        },
+      ];
+    });
+    return { queued, messages, moves };
+  });
+
+  const planQueue = Effect.fnUntraced(function* (
+    input: PlanInput,
+    records: Records,
+    endedRun: EndedRun | null,
+  ) {
+    const { thread, runs } = records;
+    if (!runs.some(({ status }) => status === "queued")) return NOTHING_TO_DO;
+    const accounts = yield* accountsOf(thread.projectId);
+    const { queued, messages, moves } = yield* readQueue(records, accounts, (run) =>
+      followThread(run, runs, accounts),
+    );
+    if (moves.length > 0) return { waits: [], chores: moves } satisfies ThreadPlan;
+    return endedRun !== null && queued.some(({ queueHeld }) => queueHeld === true)
+      ? yield* planHeldQueue(input, records, messages, accounts, endedRun)
+      : NOTHING_TO_DO;
+  });
+
+  /**
+   * The owner moved the thread. Its turn and its work in the background end first, and a thread
+   * that a failure stopped goes on where it went.
+   */
+  const planMove = Effect.fnUntraced(function* (
+    input: PlanInput,
+    records: Records,
+    endedRun: EndedRun | null,
+    rule: ForkThreadRule & { readonly move: ForkThreadMove },
+  ) {
+    const { thread, runs } = records;
+    const { to, at } = rule.move;
+    const present = thread.modelSelection;
+    const accounts = yield* accountsOf(thread.projectId);
+    const keepsModel = modelSelectionsEqual({ ...present, instanceId: to.instanceId }, to);
+    const { moves } = yield* readQueue(records, accounts, ({ modelSelection }) =>
+      keepsModel ? alongTo(modelSelection, to, accounts) : to,
+    );
+    if (moves.length > 0) return { waits: [], chores: moves } satisfies ThreadPlan;
+    if (modelSelectionsEqual(present, to)) {
+      return {
+        waits: [],
+        chores: [{ id: `moved:${thread.id}`, run: endMove(thread.id) }],
+      } satisfies ThreadPlan;
+    }
+    if (endedRun?.status === "failed") {
+      const goesOn = yield* planFailure(input, records, endedRun, rule);
+      if (goesOn !== NOTHING_TO_DO) return goesOn;
+    }
+    const running = runs.some(isActiveRun);
+    const latest = executedRuns(runs)[0];
+    const isBusy = latest !== undefined && input.busy(latest.id);
+    const session = running ? null : endingSession(records, accounts, to);
+    if (session !== null && (session.tasks.length > 0 || isBusy)) {
+      const endedAt = latest?.completedAt == null ? 0 : millis(latest.completedAt);
+      return yield* planBackgroundWork(input, thread, {
+        id: `background:${thread.id}:${at}`,
+        since: Math.max(Date.parse(at), endedAt),
+        session,
+        selection: to,
+        summary: `Moved to ${nameOf(accounts, to.instanceId)}.`,
+      });
+    }
+    // A running turn can change its model, but not its account.
+    const waitsForTurn = running && present.instanceId !== to.instanceId;
+    return {
+      waits: [
+        {
+          id: `move:${thread.id}:${at}${running ? ":running" : ""}`,
+          threadId: thread.id,
+          ...(latest === undefined ? {} : { runId: latest.id }),
+          reason: "move",
+          since: at,
+          goesOnAt: waitsForTurn ? null : at,
+          step: { type: "goOn", selection: to },
+          goOn: () => actions.select(thread.id, to),
+        },
+      ],
+      chores: [],
+    } satisfies ThreadPlan;
+  });
+
+  /** What the thread waits for, and what it does then. */
+  return Effect.fn("waitPlans.plan")(function* (input: PlanInput) {
+    const records = yield* projections
+      .getThreadRecords(input.threadId, ["runs", "runtimeRequests", "providerThreads"], {
+        latestRunLimit: RECENT_RUNS,
+        runStatuses: ["queued"],
+        runtimeRequestStatuses: ["pending"],
+      })
+      .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
+    if (records === null) return NOTHING_TO_DO;
+    const { thread, runs, runtimeRequests } = records;
+    if (
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      isProviderNativeSubagentThread(thread) ||
+      // A thread that moves to another machine starts nothing more here.
+      (thread.handoff !== undefined && thread.handoff.state !== "failed")
+    ) {
+      return NOTHING_TO_DO;
+    }
+    const requests = yield* planRequests(thread, runtimeRequests, input.held);
+    const latest = executedRuns(runs)[0];
+    const completedAt = latest?.completedAt ?? null;
+    const isIdle = runtimeRequests.length === 0 && !runs.some(isActiveRun);
+    const ended: EndedRun | null =
+      isIdle && latest !== undefined && completedAt !== null ? { ...latest, completedAt } : null;
+    // T3 Code settles a quiet thread as of its last activity. A later time means that a person did.
+    const isDone =
+      ended !== null &&
+      ((thread.settledOverride === "settled" &&
+        (thread.settledAt === null || millis(thread.settledAt) > millis(ended.completedAt))) ||
+        (yield* isForgotten(ended.completedAt)));
+
+    const rule = (yield* rules.get)[thread.id];
+    const step = Effect.fnUntraced(function* () {
+      if (rule?.move !== undefined) {
+        return yield* planMove(input, records, isDone ? null : ended, { ...rule, move: rule.move });
+      }
+      if (isDone) return NOTHING_TO_DO;
+      const queue = yield* planQueue(input, records, ended?.status === "completed" ? ended : null);
+      if (queue !== NOTHING_TO_DO || ended === null) return queue;
+      if (ended.status === "failed") return yield* planFailure(input, records, ended, rule);
+      return ended.status === "completed"
+        ? yield* planApproval(input, thread, ended)
+        : NOTHING_TO_DO;
+    });
+    const next: ThreadPlan = yield* step();
+    return {
+      waits: [...requests.waits, ...next.waits],
+      chores: [...requests.chores, ...next.chores],
+    } satisfies ThreadPlan;
+  });
+});

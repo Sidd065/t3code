@@ -8884,6 +8884,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
+          !(source.status === "failed" && command.creationSource === "server") &&
           failure?.class !== "usage_limit" &&
           failure?.code !== WORKSPACE_MISSING_ERROR_CODE) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
@@ -9392,8 +9393,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (command.creationSource !== "server" && command.creationSource !== "provider") ||
         (dispatchMode.type !== "queue_after_active" &&
           !(
-            command.restartContinuationOfRunId !== undefined &&
-            dispatchMode.type === "start_immediately"
+            (command.restartContinuationOfRunId ?? command.manualContinuationOfRunId) !==
+              undefined && dispatchMode.type === "start_immediately"
           )))
     ) {
       return yield* new OrchestratorDispatchError({
@@ -9557,7 +9558,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     const notification =
-      command.manualContinuationOfRunId === undefined
+      command.manualContinuationOfRunId === undefined || command.notification !== undefined
         ? command.notification
         : {
             source: { kind: "system" as const },
