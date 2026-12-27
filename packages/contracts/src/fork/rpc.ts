@@ -21,6 +21,7 @@ import {
   ForkThreadsMoveResult,
 } from "./accounts.ts";
 import { ForkSettings, ForkSettingsPatch } from "./settings.ts";
+import { ForkText, ForkTextsSubscribeInput, ForkTextWriteInput } from "./texts.ts";
 import { ForkWait, ForkWaitActInput } from "./waits.ts";
 
 /**
@@ -39,6 +40,8 @@ export const FORK_WS_METHODS = {
   threadsMove: "fork.threads.move",
   waitsSubscribe: "fork.waits.subscribe",
   waitsAct: "fork.waits.act",
+  textsSubscribe: "fork.texts.subscribe",
+  textsWrite: "fork.texts.write",
 } as const;
 
 /** The calls that stream, which a client subscribes to. */
@@ -46,7 +49,8 @@ export type ForkSubscriptionRpcTag =
   | typeof FORK_WS_METHODS.settingsSubscribe
   | typeof FORK_WS_METHODS.accountsSubscribe
   | typeof FORK_WS_METHODS.threadsSubscribe
-  | typeof FORK_WS_METHODS.waitsSubscribe;
+  | typeof FORK_WS_METHODS.waitsSubscribe
+  | typeof FORK_WS_METHODS.textsSubscribe;
 
 /** The server could not read or write what a call of the fork needs. Its log has the cause. */
 export class ForkRequestError extends Schema.TaggedError<ForkRequestError>()("ForkRequestError", {
@@ -111,6 +115,20 @@ const WsForkWaitsActRpc = Rpc.make(FORK_WS_METHODS.waitsAct, {
   error: forkError,
 });
 
+/** It answers at once, also when there is nothing new, and then after each change. */
+const WsForkTextsSubscribeRpc = Rpc.make(FORK_WS_METHODS.textsSubscribe, {
+  payload: ForkTextsSubscribeInput,
+  success: Schema.Array(ForkText),
+  error: forkError,
+  stream: true,
+});
+
+const WsForkTextsWriteRpc = Rpc.make(FORK_WS_METHODS.textsWrite, {
+  payload: ForkTextWriteInput,
+  success: ForkText,
+  error: forkError,
+});
+
 export const ForkWsRpcGroup = RpcGroup.make(
   WsForkSettingsSubscribeRpc,
   WsForkSettingsUpdateRpc,
@@ -121,6 +139,8 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsForkThreadsMoveRpc,
   WsForkWaitsSubscribeRpc,
   WsForkWaitsActRpc,
+  WsForkTextsSubscribeRpc,
+  WsForkTextsWriteRpc,
 );
 
 /** The fork's part of `CLIENT_GUARDED_RPC_SCOPES`: calls that a client offers only with the scope. */
@@ -130,6 +150,7 @@ export const FORK_CLIENT_GUARDED_RPC_SCOPES = {
   [FORK_WS_METHODS.threadsUpdate]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.threadsMove]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.waitsAct]: AuthOrchestrationOperateScope,
+  [FORK_WS_METHODS.textsWrite]: AuthOrchestrationOperateScope,
 } as const;
 
 /** The fork's reading calls, which `RPC_REQUIRED_SCOPES` on the server adds. */
@@ -138,6 +159,7 @@ export const FORK_RPC_READ_SCOPES = {
   [FORK_WS_METHODS.accountsSubscribe]: AuthOrchestrationReadScope,
   [FORK_WS_METHODS.threadsSubscribe]: AuthOrchestrationReadScope,
   [FORK_WS_METHODS.waitsSubscribe]: AuthOrchestrationReadScope,
+  [FORK_WS_METHODS.textsSubscribe]: AuthOrchestrationReadScope,
 } as const;
 
 /** The label of the fork's calls in traces and metrics. */

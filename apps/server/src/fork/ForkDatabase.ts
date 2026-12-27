@@ -18,6 +18,13 @@ const MIGRATIONS: ReadonlyArray<string> = [
     key TEXT PRIMARY KEY NOT NULL,
     json TEXT NOT NULL
   ) STRICT, WITHOUT ROWID`,
+  `CREATE TABLE thread_text (
+    thread_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    at TEXT NOT NULL UNIQUE,
+    PRIMARY KEY (thread_id, kind)
+  ) STRICT, WITHOUT ROWID`,
 ];
 
 export class ForkDatabaseNewerError extends Schema.TaggedError<ForkDatabaseNewerError>()(

@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import * as ForkAccounts from "./ForkAccounts.ts";
 import * as ForkRuntime from "./ForkRuntime.ts";
 import * as ForkSettings from "./ForkSettings.ts";
+import * as ForkTexts from "./ForkTexts.ts";
 import * as ForkThreadRules from "./ForkThreadRules.ts";
 import * as ForkWaits from "./ForkWaits.ts";
 
@@ -86,6 +87,16 @@ export const layer = ForkWsRpcGroup.toLayer(
         run(
           FORK_WS_METHODS.waitsAct,
           Effect.flatMap(ForkWaits.ForkWaits, ({ act }) => act(input)),
+        ),
+      [FORK_WS_METHODS.textsSubscribe]: ({ since }) =>
+        stream(
+          FORK_WS_METHODS.textsSubscribe,
+          Effect.map(ForkTexts.ForkTexts, ({ changes }) => changes(since)),
+        ),
+      [FORK_WS_METHODS.textsWrite]: (input) =>
+        run(
+          FORK_WS_METHODS.textsWrite,
+          Effect.flatMap(ForkTexts.ForkTexts, ({ write }) => write(input)),
         ),
     });
   }),
