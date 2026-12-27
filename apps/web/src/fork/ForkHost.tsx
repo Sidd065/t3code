@@ -5,18 +5,25 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { MoveThreadsDialogHost } from "./MoveThreadsDialog";
 import { forkMachines } from "./state";
 
-/** A machine that was away gets the settings that changed meanwhile. */
-function useSettingsInStep() {
+/** The servers do not know each other, so whichever client sees two of them passes the news on. */
+function useMachinesInStep() {
   const copies = useAtomValue(forkMachines.settingsToCopyAtom);
   const update = useAtomCommand(forkMachines.updateSettings, { reportFailure: false });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the servers do not know each other, so whichever client sees both passes the settings on
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings the servers in step, nothing on the page depends on it
   useEffect(() => {
     for (const copy of copies) void update(copy);
   }, [copies, update]);
+
+  const news = useAtomValue(forkMachines.accountNewsAtom);
+  const learn = useAtomCommand(forkMachines.learnAccounts, { reportFailure: false });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings the servers in step, nothing on the page depends on it
+  useEffect(() => {
+    for (const item of news) void learn(item);
+  }, [news, learn]);
 }
 
 /** What the fork keeps open next to every page. */
 export function ForkHost() {
-  useSettingsInStep();
+  useMachinesInStep();
   return <MoveThreadsDialogHost />;
 }

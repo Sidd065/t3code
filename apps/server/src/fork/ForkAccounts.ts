@@ -6,16 +6,21 @@ import {
   type ForkAccountMark,
   type ForkAccountMarks,
   ForkAccountMarks as Marks,
+  type ForkAccountsNews,
 } from "@t3tools/contracts/fork/accounts";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import { newestMark } from "@t3tools/shared/fork/accounts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ForkDocument from "./ForkDocument.ts";
 
 const MINUTE_MS = 60_000;
@@ -50,13 +55,19 @@ export class ForkAccounts extends Context.Service<
     }) => Effect.Effect<void>;
     /** Until then, threads that stop on this account go on without a wait. */
     readonly follow: (instanceId: ProviderInstanceId, until: number) => Effect.Effect<void>;
+    /** Takes over what is newer than what this machine knows. */
+    readonly learn: (news: ForkAccountsNews) => Effect.Effect<void>;
   }
 >()("t3/fork/ForkAccounts") {}
 
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Marks));
 const encode = Schema.encodeEffect(Schema.fromJsonString(Marks));
 
+const readAt = (limits: ServerProviderUsageLimits | undefined) =>
+  limits?.windows.length ? Date.parse(limits.checkedAt) : 0;
+
 const make = Effect.gen(function* () {
+  const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const document = yield* ForkDocument.open<ForkAccountMarks>({
     key: "accounts",
     empty: {},
@@ -141,6 +152,36 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const learnLimits = Effect.fnUntraced(function* (
+    instanceId: ProviderInstanceId,
+    limits: ServerProviderUsageLimits,
+  ) {
+    const instance = yield* instances.getInstance(instanceId);
+    if (instance === undefined) return;
+    const { usageLimits: known } = yield* instance.snapshot.getSnapshot;
+    if (
+      limits.credentialFingerprint === undefined ||
+      limits.credentialFingerprint !== known?.credentialFingerprint ||
+      readAt(limits) <= readAt(known)
+    ) {
+      return;
+    }
+    const { checkedAt, windows } = limits;
+    yield* instance.snapshot.applyUsageLimits({ checkedAt, windows });
+  });
+
+  const learn: ForkAccounts["Service"]["learn"] = Effect.fn("ForkAccounts.learn")(function* (news) {
+    for (const [key, { mark: other, limits }] of Object.entries(news)) {
+      const instanceId = ProviderInstanceId.make(key);
+      if (limits !== undefined) yield* learnLimits(instanceId, limits);
+      if (other === undefined) continue;
+      yield* change(instanceId, (mark) => {
+        const newest = newestMark(mark, other);
+        return Equal.equals(newest, mark) ? mark : newest;
+      });
+    }
+  });
+
   return ForkAccounts.of({
     get: document.get,
     changes: document.changes,
@@ -148,6 +189,7 @@ const make = Effect.gen(function* () {
     signedOut,
     worked,
     follow,
+    learn,
   });
 });
 

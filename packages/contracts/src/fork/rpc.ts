@@ -14,6 +14,7 @@ import {
 } from "../auth.ts";
 import {
   ForkAccountMarks,
+  ForkAccountsNews,
   ForkThreadRulePatch,
   ForkThreadRules,
   ForkThreadsMoveInput,
@@ -32,6 +33,7 @@ export const FORK_WS_METHODS = {
   settingsSubscribe: "fork.settings.subscribe",
   settingsUpdate: "fork.settings.update",
   accountsSubscribe: "fork.accounts.subscribe",
+  accountsLearn: "fork.accounts.learn",
   threadsSubscribe: "fork.threads.subscribe",
   threadsUpdate: "fork.threads.update",
   threadsMove: "fork.threads.move",
@@ -74,6 +76,11 @@ const WsForkAccountsSubscribeRpc = Rpc.make(FORK_WS_METHODS.accountsSubscribe, {
   stream: true,
 });
 
+const WsForkAccountsLearnRpc = Rpc.make(FORK_WS_METHODS.accountsLearn, {
+  payload: Schema.Struct({ accounts: ForkAccountsNews }),
+  error: forkError,
+});
+
 const WsForkThreadsSubscribeRpc = Rpc.make(FORK_WS_METHODS.threadsSubscribe, {
   payload: Schema.Struct({}),
   success: ForkThreadRules,
@@ -108,6 +115,7 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsForkSettingsSubscribeRpc,
   WsForkSettingsUpdateRpc,
   WsForkAccountsSubscribeRpc,
+  WsForkAccountsLearnRpc,
   WsForkThreadsSubscribeRpc,
   WsForkThreadsUpdateRpc,
   WsForkThreadsMoveRpc,
@@ -118,6 +126,7 @@ export const ForkWsRpcGroup = RpcGroup.make(
 /** The fork's part of `CLIENT_GUARDED_RPC_SCOPES`: calls that a client offers only with the scope. */
 export const FORK_CLIENT_GUARDED_RPC_SCOPES = {
   [FORK_WS_METHODS.settingsUpdate]: AuthSettingsWriteScope,
+  [FORK_WS_METHODS.accountsLearn]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.threadsUpdate]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.threadsMove]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.waitsAct]: AuthOrchestrationOperateScope,

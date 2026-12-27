@@ -57,6 +57,11 @@ export const layer = ForkWsRpcGroup.toLayer(
           FORK_WS_METHODS.accountsSubscribe,
           Effect.map(ForkAccounts.ForkAccounts, ({ changes }) => changes),
         ),
+      [FORK_WS_METHODS.accountsLearn]: ({ accounts }) =>
+        run(
+          FORK_WS_METHODS.accountsLearn,
+          Effect.flatMap(ForkAccounts.ForkAccounts, ({ learn }) => learn(accounts)),
+        ),
       [FORK_WS_METHODS.threadsSubscribe]: () =>
         stream(
           FORK_WS_METHODS.threadsSubscribe,

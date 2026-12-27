@@ -24,6 +24,7 @@ import * as ForkSettings from "../src/fork/ForkSettings.ts";
 import * as ForkThreadRules from "../src/fork/ForkThreadRules.ts";
 import * as ForkWaits from "../src/fork/ForkWaits.ts";
 import { ClaudeProviderCapabilities } from "../src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import { partial, summarize } from "./story/Match.ts";
@@ -194,6 +195,7 @@ export function makeForkStory(name: string) {
       Layer.provide(
         Layer.mergeAll(
           layerRegistry,
+          ProviderInstanceRegistry.layerEmpty,
           layerSettings,
           Layer.succeed(ForkFollowUp.ForkFollowUp, followUp),
           Layer.succeedContext(database),

@@ -5,6 +5,7 @@ import { IsoDateTime, PositiveInt, ThreadId, TrimmedNonEmptyString } from "../ba
 import { ProviderOptionSelections } from "../model.ts";
 import { ModelSelection } from "../modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "../providerInstance.ts";
+import { ServerProviderUsageLimits } from "../providerUsageLimits.ts";
 
 /** A model without an account: it runs on the account of its list that is next in turn. */
 export const ForkStandIn = Schema.Struct({
@@ -81,6 +82,17 @@ export type ForkAccountMark = typeof ForkAccountMark.Type;
 
 export const ForkAccountMarks = Schema.Record(ProviderInstanceId, ForkAccountMark);
 export type ForkAccountMarks = typeof ForkAccountMarks.Type;
+
+/** What other machines know about the same accounts. Clients pass it on. */
+export const ForkAccountsNews = Schema.Record(
+  ProviderInstanceId,
+  Schema.Struct({
+    mark: Schema.optionalKey(ForkAccountMark),
+    /** Of a setup token. Its limits only come with its own turns, so no machine can ask for them. */
+    limits: Schema.optionalKey(ServerProviderUsageLimits),
+  }),
+);
+export type ForkAccountsNews = typeof ForkAccountsNews.Type;
 
 /** The owner moved the thread. It goes there once nothing runs in it. */
 export const ForkThreadMove = Schema.Struct({ to: ModelSelection, at: IsoDateTime });

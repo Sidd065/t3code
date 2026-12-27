@@ -19,6 +19,7 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "../state/runtime.ts";
 import { sameData } from "../state/sameData.ts";
+import { accountNews } from "./accountNews.ts";
 import { settingsToCopy } from "./settings.ts";
 
 export interface ForkMachine extends ProvidersEnvironment {
@@ -118,6 +119,12 @@ export function createForkMachineAtoms<R, E>(
     Atom.withLabel("fork:settings-to-copy"),
   );
 
+  /** Empty while each machine knows what the others know about their common accounts. */
+  const accountNewsAtom = Atom.make((get) => accountNews(get(machinesAtom))).pipe(
+    Atom.withEquality(sameData),
+    Atom.withLabel("fork:account-news"),
+  );
+
   const scheduler = createAtomCommandScheduler();
   const inTurn = {
     scheduler,
@@ -136,6 +143,12 @@ export function createForkMachineAtoms<R, E>(
     threadWaitsAtom: (thread: ScopedThreadRef) => threadWaitsAtomFamily(threadKey(thread)),
     machinesAtom,
     settingsToCopyAtom,
+    accountNewsAtom,
+    learnAccounts: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:accounts:learn",
+      tag: FORK_WS_METHODS.accountsLearn,
+      ...inTurn,
+    }),
     updateSettings: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:fork:settings:update",
       tag: FORK_WS_METHODS.settingsUpdate,
