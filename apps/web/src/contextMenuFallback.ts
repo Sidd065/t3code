@@ -133,6 +133,15 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "rect", attrs: { width: "8", height: "6", x: "5", y: "4", rx: "1" } },
     { tag: "rect", attrs: { width: "8", height: "6", x: "11", y: "14", rx: "1" } },
   ],
+  "sticky-note": [
+    {
+      tag: "path",
+      attrs: {
+        d: "M21 9a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2z",
+      },
+    },
+    { tag: "path", attrs: { d: "M15 3v5a1 1 0 0 0 1 1h5" } },
+  ],
   "user-plus": [
     { tag: "path", attrs: { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" } },
     { tag: "circle", attrs: { cx: "9", cy: "7", r: "4" } },

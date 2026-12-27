@@ -1,11 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ForkAccountRow } from "@t3tools/client-runtime/fork/accounts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type EnvironmentThreadShell,
-  threadRuntimeIsActive,
-} from "@t3tools/client-runtime/state/models";
-import type { ForkWait } from "@t3tools/contracts/fork/waits";
+import type { ForkAccountRow } from "@t3tools/client-runtime/fork/accounts";
+import { accountThreadState } from "@t3tools/client-runtime/fork/accountViews";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
@@ -19,19 +16,6 @@ import { useTimeWords } from "./words";
 
 const SHOWN_AT_FIRST = 8;
 
-function stateOf(
-  thread: EnvironmentThreadShell,
-  wait: ForkWait | undefined,
-  at: (iso: string) => string,
-): string {
-  if (wait?.reason === "move") return "Moves when its turn ends";
-  if (wait !== undefined) {
-    return wait.goesOnAt === null ? "Waits for you" : `Continues ${at(wait.goesOnAt)}`;
-  }
-  if (threadRuntimeIsActive(thread.runtime)) return "Working";
-  return thread.settledOverride === "settled" ? "Settled" : "";
-}
-
 function ThreadLine({
   thread,
   isPicked,
@@ -43,7 +27,6 @@ function ThreadLine({
 }) {
   const { at } = useTimeWords();
   const waits = useAtomValue(forkMachines.waitsAtom(thread.environmentId));
-  const wait = waits.find(({ threadId }) => threadId === thread.id);
   return (
     <li className="flex min-h-8 items-center gap-2.5">
       <Checkbox
@@ -59,7 +42,9 @@ function ThreadLine({
       >
         {thread.title}
       </Link>
-      <span className="shrink-0 text-xs text-muted-foreground">{stateOf(thread, wait, at)}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">
+        {accountThreadState(thread, waits, at)}
+      </span>
     </li>
   );
 }

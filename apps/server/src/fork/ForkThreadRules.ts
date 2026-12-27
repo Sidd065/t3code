@@ -42,11 +42,12 @@ type Change = Omit<ForkThreadRulePatch, "threadIds"> & { readonly move?: ForkThr
 /** Leaves out what is not set, and a thread without any rule. */
 function changed(rules: Rules, threadId: ThreadId, change: Change): Rules {
   const { [threadId]: before, ...others } = rules;
-  const { pinned, whenAllUsedUp, move }: Change = { ...before, ...change };
+  const { pinned, whenAllUsedUp, move, leftAnswer }: Change = { ...before, ...change };
   const rule: ForkThreadRule = {
     ...(pinned === true ? { pinned } : {}),
     ...(whenAllUsedUp == null ? {} : { whenAllUsedUp }),
     ...(move == null ? {} : { move }),
+    ...(leftAnswer === undefined ? {} : { leftAnswer }),
   };
   return Object.keys(rule).length === 0 ? others : { ...others, [threadId]: rule };
 }

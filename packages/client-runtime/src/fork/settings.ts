@@ -75,37 +75,37 @@ const ownGroups = (groups: ReadonlyArray<SettingsGroup>) => {
   };
 };
 
+const idsOf = (groups: ReadonlyArray<SettingsGroup>) =>
+  groups.flatMap((group) => group.machines.map(({ environmentId }) => environmentId));
+
 /** The settings that the clients show and change, or null while no machine is read. */
 export function ownSettings(machines: ReadonlyArray<SettingsMachine>): OwnSettings | null {
   const { first, joined, apart } = ownGroups(groupsOf(machines));
   if (first === undefined) return null;
-  const idsOf = (list: ReadonlyArray<SettingsGroup>) =>
-    list.flatMap((group) => group.machines.map(({ environmentId }) => environmentId));
   return { settings: first.newest.settings, apart: idsOf(apart), reached: idsOf(joined) };
 }
 
-/** Writes a change to every machine that shares the settings. */
-export function changeSettings(input: {
-  readonly machines: ReadonlyArray<SettingsMachine>;
+/** What to write to which machine, so that a change reaches all that share the settings. */
+export function changeSettings<Machine extends SettingsMachine>(input: {
+  readonly machines: ReadonlyArray<Machine>;
   readonly change: Pick<ForkSettingsPatch, "waits" | "accounts">;
   readonly now: string;
   /** Names the group when nobody changed a setting before. */
   readonly newGroup: string;
   /** Machines with settings of their own that take these from now on. */
-  readonly join?: ReadonlyArray<EnvironmentId>;
-}): ReadonlyArray<SettingsCopy> {
+  readonly join?: ReadonlyArray<EnvironmentId> | undefined;
+}): ReadonlyArray<Machine & { readonly copy: SettingsCopy }> {
   const { first, joined, apart } = ownGroups(groupsOf(input.machines));
   if (first === undefined) return [];
   const shared = { group: first.id ?? input.newGroup, at: input.now };
-  const settings = patchedSettings(first.newest.settings, input.change);
-  return [
-    ...joined.flatMap((group) => group.machines),
-    ...apart
-      .flatMap((group) => group.machines)
-      .filter(({ environmentId }) => input.join?.includes(environmentId) === true),
-  ]
-    .filter(({ canWriteSettings }) => canWriteSettings)
-    .map(copyTo(settings, shared));
+  const copy = copyTo(patchedSettings(first.newest.settings, input.change), shared);
+  const reached = new Set([
+    ...idsOf(joined),
+    ...idsOf(apart).filter((environmentId) => input.join?.includes(environmentId) === true),
+  ]);
+  return input.machines
+    .filter((machine) => machine.canWriteSettings && reached.has(machine.environmentId))
+    .map((machine) => ({ ...machine, copy: copy(machine) }));
 }
 
 /** What brings the machines of each group back in step, such as a laptop that was switched off. */

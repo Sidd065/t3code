@@ -43,16 +43,22 @@ export function useWriteToMachines() {
   };
 }
 
-/** The same for a thread, which is on one machine. */
+/** The same for something that is done to a thread, which is on one machine. */
 export function useWriteToMachine(environmentId: EnvironmentId) {
-  const writeTo = useWriteToMachines();
-  return (write: () => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>) =>
-    writeTo(
-      appAtomRegistry
-        .get(forkMachines.machinesAtom)
-        .filter((machine) => machine.environmentId === environmentId),
-      write,
-    );
+  const m = useMessages();
+  return async (write: () => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>) => {
+    const machines = appAtomRegistry
+      .get(forkMachines.machinesAtom)
+      .filter((machine) => machine.environmentId === environmentId);
+    const [failure] = (await writeToEnvironments(machines, write)).failed;
+    if (failure === undefined) return true;
+    toastManager.add({
+      type: "error",
+      title: "That did not work",
+      description: failure.reason(m),
+    });
+    return false;
+  };
 }
 
 /** Changes the waits or the account lists on every machine that shares them. */
@@ -63,17 +69,12 @@ export function useChangeForkSettings() {
     change: Pick<ForkSettingsPatch, "waits" | "accounts">,
     join?: ReadonlyArray<EnvironmentId>,
   ) => {
-    const machines = appAtomRegistry.get(forkMachines.machinesAtom);
-    const copies = changeSettings({
-      machines,
+    const targets = changeSettings({
+      machines: appAtomRegistry.get(forkMachines.machinesAtom),
       change,
       now: new Date().toISOString(),
       newGroup: randomUUID(),
-      ...(join === undefined ? {} : { join }),
-    });
-    const targets = copies.flatMap((copy) => {
-      const machine = machines.find(({ environmentId }) => environmentId === copy.environmentId);
-      return machine === undefined ? [] : [{ ...machine, copy }];
+      join,
     });
     return writeTo(targets, ({ copy }) => update(copy));
   };

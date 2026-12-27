@@ -1,23 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { answeringSignal } from "@t3tools/client-runtime/fork/answering";
 import {
   type LateAnswer,
   lateAnswer,
   lateAnswerOptions,
-  lateAnswerText,
+  lateAnswerTurn,
 } from "@t3tools/client-runtime/fork/lateAnswer";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { userInputDraftKey } from "@t3tools/client-runtime/state/thread-requests";
 import type { ForkWait, ForkWaitReason } from "@t3tools/contracts/fork/waits";
 import {
   type WaitButton,
   waitButtons,
   waitText,
+  WAITS_WITH_ACCOUNT_CHOICE,
   type WaitWords,
 } from "@t3tools/shared/fork/waitText";
 import { Link } from "@tanstack/react-router";
-import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import {
   ArrowRightLeftIcon,
@@ -28,14 +26,12 @@ import {
   TerminalIcon,
   TimerIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { ComposerBanner } from "../components/chat/ComposerBanner";
 import type { ComposerBannerStackItem } from "../components/chat/ComposerBannerStack";
 import { Button } from "../components/ui/button";
-import { useLocalStorage } from "../hooks/useLocalStorage";
 import { newMessageId } from "../lib/utils";
-import { usePendingUserInputAnswers } from "../questionAttachments";
 import { EMPTY_SERVER_PROVIDERS, providersIgnoringCheckedAtAtom } from "../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -67,14 +63,6 @@ const ICONS: Readonly<Record<ForkWaitReason, ReactNode>> = {
   move: <ArrowRightLeftIcon />,
 };
 
-/** Stops where another account can help, so the owner can also pick one. */
-const CAN_MOVE: ReadonlySet<ForkWaitReason> = new Set([
-  "accountUsedUp",
-  "accountSignedOut",
-  "backgroundCommand",
-  "temporaryError",
-]);
-
 function WaitActions({
   thread,
   wait,
@@ -99,54 +87,34 @@ function WaitActions({
     setIsBusy(false);
   };
   return (
-    <>
+    <div className="flex flex-wrap gap-1.5 empty:hidden">
       {waitButtons(wait, words).map((button) => (
         <Button
           key={button.label}
           size="xs"
-          variant={button.isMain === true ? "default" : "ghost"}
+          variant={button.isMain === true ? "default" : "outline"}
           disabled={isBusy}
           onClick={() => void press(button)}
         >
           {button.label}
         </Button>
       ))}
-      {CAN_MOVE.has(wait.reason) ? (
+      {WAITS_WITH_ACCOUNT_CHOICE.has(wait.reason) ? (
         <Button
           size="xs"
-          variant="ghost"
+          variant="outline"
           onClick={() => openMoveThreadsDialog({ type: "threads", threads: [thread] })}
         >
           Other account…
         </Button>
       ) : null}
       {wait.reason === "accountSignedOut" ? (
-        <Button size="xs" variant="ghost" render={<Link to="/settings/accounts" />}>
+        <Button size="xs" variant="outline" render={<Link to="/settings/accounts" />}>
           Accounts
         </Button>
       ) : null}
-    </>
+    </div>
   );
-}
-
-/** A question gets its whole time again while the owner writes an answer. */
-function useAnswering(thread: EnvironmentThreadShell | null, waits: ReadonlyArray<ForkWait>) {
-  const act = useAtomCommand(forkMachines.act, { reportFailure: false });
-  const environmentId = thread?.environmentId;
-  const threadId = thread?.id;
-  const waitId = waits.find(({ reason }) => reason === "agentQuestion")?.id;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the answer lives in a store that this screen does not render, and each key goes to the server as a sign of life
-  useEffect(() => {
-    if (environmentId === undefined || threadId === undefined || waitId === undefined) return;
-    const requestId = waitId.slice(waitId.indexOf(":") + 1);
-    const draft = userInputDraftKey(environmentId, threadId, requestId);
-    const signal = answeringSignal(
-      () => void act({ environmentId, input: { waitId, action: { type: "answering" } } }),
-    );
-    return usePendingUserInputAnswers.subscribe((answers, previous) => {
-      if (answers[draft] !== previous[draft]) signal(Date.now());
-    });
-  }, [act, environmentId, threadId, waitId]);
 }
 
 function LateAnswerCard({
@@ -164,20 +132,7 @@ function LateAnswerCard({
   const send = async (option: string) => {
     setIsBusy(true);
     await write(() =>
-      startTurn({
-        environmentId,
-        input: {
-          threadId: thread.id,
-          message: {
-            messageId: newMessageId(),
-            role: "user",
-            text: lateAnswerText(late, option),
-            attachments: [],
-          },
-          runtimeMode: thread.runtimeMode,
-          interactionMode: thread.interactionMode,
-        },
-      }),
+      startTurn({ environmentId, input: lateAnswerTurn(thread, late, option, newMessageId()) }),
     );
     setIsBusy(false);
   };
@@ -209,10 +164,6 @@ function LateAnswerCard({
   );
 }
 
-const DISMISSED_KEY = "fork:late-answers-dismissed";
-const Dismissed = Schema.Array(Schema.String);
-const NONE_DISMISSED: typeof Dismissed.Type = [];
-
 /**
  * What the open thread waits for, and how it goes on by itself. Null on a server without the fork,
  * where T3 Code's own notice about limits stays.
@@ -231,9 +182,9 @@ export function useThreadNotices(
   const late = useAtomValue(
     ref === null ? NO_LATE_ANSWER : environmentThreadDetails.structureValueAtom(ref, lateAnswer),
   );
-  const [dismissed, setDismissed] = useLocalStorage(DISMISSED_KEY, NONE_DISMISSED, Dismissed);
+  const left = useAtomValue(forkMachines.threadRuleAtom(ref))?.leftAnswer;
+  const updateThreads = useAtomCommand(forkMachines.updateThreads, { reportFailure: false });
   const words = useWaitWords(providers, thread?.modelSelection.model ?? null);
-  useAnswering(thread, waits);
   if (thread === null || !hasFork) return null;
   const items = waits.map((wait): ComposerBannerStackItem => {
     const { title, detail } = waitText(wait, words);
@@ -243,15 +194,17 @@ export function useThreadNotices(
       group: "environment",
       icon: ICONS[wait.reason],
       title,
-      actions: <WaitActions thread={thread} wait={wait} words={words} />,
       children: (
         <ComposerBanner.Body>
-          <p className="pe-2 pb-1 text-muted-foreground">{detail}</p>
+          <div className="flex flex-col gap-1.5 pe-2 pb-1.5">
+            <p className="text-muted-foreground">{detail}</p>
+            <WaitActions thread={thread} wait={wait} words={words} />
+          </div>
         </ComposerBanner.Body>
       ),
     };
   });
-  if (late === null || dismissed.includes(late.requestId)) return items;
+  if (late === null || late.requestId === left) return items;
   return [
     ...items,
     {
@@ -262,7 +215,11 @@ export function useThreadNotices(
       description: "You can still answer here or below.",
       children: <LateAnswerCard thread={thread} late={late} />,
       dismissLabel: "Leave it as it is",
-      onDismiss: () => setDismissed((ids) => [...ids.slice(-99), late.requestId]),
+      onDismiss: () =>
+        void updateThreads({
+          environmentId: thread.environmentId,
+          input: { threadIds: [thread.id], leftAnswer: late.requestId },
+        }),
     },
   ];
 }

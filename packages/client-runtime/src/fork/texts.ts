@@ -18,7 +18,7 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   runAtomCommand,
 } from "../state/runtime.ts";
-import { createTextSync, type TextSyncInput, type UnsentMessages } from "./textSync.ts";
+import { createTextSync, type TextStorage, type UnsentMessages } from "./textSync.ts";
 
 const ATTACHED = "\uFFFC";
 
@@ -29,6 +29,13 @@ function travellingText(prompt: string): string {
     .replace(/\uFFFC ?/g, "");
   return text.trim() === "" ? "" : text;
 }
+
+/** How an unsent message starts, for a list of threads. Empty when things are only attached. */
+export const unsentLine = (prompt: string) =>
+  travellingText(prompt)
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line !== "") ?? "";
 
 /** The text of another device with what is attached here, so that `travellingText` gives it back. */
 function withAttached(prompt: string, text: string): string {
@@ -46,7 +53,7 @@ export function createForkTexts<R, E>(
     readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, unknown>>;
     readonly hasForkAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
   },
-  { messages, storage }: { readonly messages: UnsentMessages } & Pick<TextSyncInput, "storage">,
+  messages: UnsentMessages,
 ) {
   const notesAtom = Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(
     Atom.keepAlive,
@@ -73,7 +80,6 @@ export function createForkTexts<R, E>(
       read: (thread) => travellingText(messages.read(thread)),
       show: (thread, text) => messages.show(thread, withAttached(messages.read(thread), text)),
     },
-    storage,
     write: async (environmentId, input) => {
       if (!registry.get(sources.hasForkAtom(environmentId))) return null;
       const target = { environmentId, input };
@@ -124,9 +130,9 @@ export function createForkTexts<R, E>(
     setNote: sync.setNote,
     /** For the moment before the app can be gone. */
     flush: sync.flush,
-    start: () => {
+    start: (storage: TextStorage) => {
       const stops = [
-        sync.start(),
+        sync.start(storage),
         messages.subscribe(orderUnsent),
         registry.mount(feedsAtom),
         registry.subscribe(

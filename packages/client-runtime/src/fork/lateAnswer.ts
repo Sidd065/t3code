@@ -1,10 +1,10 @@
 /** A question that the agent answered by itself, as long as the owner can still say something. */
-import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
 import { AUTO_ANSWER } from "@t3tools/shared/fork/autoAnswer";
 import * as DateTime from "effect/DateTime";
 
-import type { ThreadStructure } from "../state/models.ts";
+import type { EnvironmentThreadShell, ThreadStructure } from "../state/models.ts";
 
 export interface LateAnswer {
   readonly requestId: RuntimeRequestId;
@@ -43,5 +43,20 @@ export function lateAnswerOptions({ questions }: LateAnswer): ReadonlyArray<stri
     : question.options.map(({ label }) => label);
 }
 
-export const lateAnswerText = ({ questions }: LateAnswer, answer: string) =>
-  `My answer to your question “${questions.map(({ question }) => question).join(" ")}”: ${answer}`;
+/** The message that tells the agent which option the owner would have taken. */
+export const lateAnswerTurn = (
+  thread: Pick<EnvironmentThreadShell, "id" | "runtimeMode" | "interactionMode">,
+  { questions }: LateAnswer,
+  answer: string,
+  messageId: MessageId,
+) => ({
+  threadId: thread.id,
+  message: {
+    messageId,
+    role: "user" as const,
+    text: `My answer to your question “${questions.map(({ question }) => question).join(" ")}”: ${answer}`,
+    attachments: [],
+  },
+  runtimeMode: thread.runtimeMode,
+  interactionMode: thread.interactionMode,
+});

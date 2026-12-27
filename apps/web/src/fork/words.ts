@@ -1,5 +1,5 @@
 import { atUpcomingTime, upcomingTime } from "@t3tools/client-runtime/fork/upcomingTime";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { waitNames } from "@t3tools/client-runtime/fork/waitNames";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { WaitWords } from "@t3tools/shared/fork/waitText";
 
@@ -25,21 +25,5 @@ export function useWaitWords(
   providers: ReadonlyArray<ServerProvider>,
   model: string | null,
 ): WaitWords {
-  const timeWords = useTimeWords();
-  const accountName: WaitWords["accountName"] = (instanceId) => {
-    const account = providers.find((provider) => provider.instanceId === instanceId);
-    return account === undefined ? instanceId : resolveProviderInstanceDisplayName(account);
-  };
-  return {
-    ...timeWords,
-    accountName,
-    selectionName: (selection) => {
-      const name = accountName(selection.instanceId);
-      if (selection.model === model) return name;
-      const entry = providers
-        .find((provider) => provider.instanceId === selection.instanceId)
-        ?.models.find(({ slug }) => slug === selection.model);
-      return `${name} (${entry?.name ?? selection.model})`;
-    },
-  };
+  return { ...useTimeWords(), ...waitNames(providers, model) };
 }

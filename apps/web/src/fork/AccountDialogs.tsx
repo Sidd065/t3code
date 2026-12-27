@@ -1,9 +1,7 @@
 import type { ForkAccountRow } from "@t3tools/client-runtime/fork/accounts";
+import { removalText } from "@t3tools/client-runtime/fork/accountViews";
 import { changeAccount } from "@t3tools/client-runtime/fork/claudeToken";
-import {
-  type EnvironmentThreadShell,
-  threadRuntimeIsActive,
-} from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { type FormEvent, useState } from "react";
 
 import {
@@ -106,7 +104,6 @@ export function RemoveAccountDialog({
 }) {
   const change = useAccountMutation();
   const [isRemoving, setIsRemoving] = useState(false);
-  const working = threads.filter(({ runtime }) => threadRuntimeIsActive(runtime)).length;
   const remove = async () => {
     setIsRemoving(true);
     const isRemoved = await change(row, () => ({
@@ -116,19 +113,12 @@ export function RemoveAccountDialog({
     setIsRemoving(false);
     if (isRemoved) onClose();
   };
-  const count = threads.length === 1 ? "1 thread runs" : `${threads.length} threads run`;
   return (
     <AlertDialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <AlertDialogPopup>
         <AlertDialogHeader>
           <AlertDialogTitle>{`Remove ${row.name}?`}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {threads.length > 0
-              ? `${count} on it${working > 0 ? `, and ${working} of them ${working === 1 ? "is" : "are"} working` : ""}. Move them to another account first.`
-              : row.places.length > 1
-                ? "It goes from all your machines, together with its token. Its conversations stay."
-                : "Its token goes from this machine. Its conversations stay."}
-          </AlertDialogDescription>
+          <AlertDialogDescription>{removalText(row, threads)}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <Button variant="ghost" onClick={onClose}>

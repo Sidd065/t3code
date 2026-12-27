@@ -48,6 +48,7 @@ import {
   type ThreadMoveAvailability,
 } from "./threadOrder.ts";
 import type { ThreadListProvider } from "./threadListEnvironments.ts";
+import { unsentFirst } from "../fork/unsentFirst.ts";
 import { filterSearchableThreads, threadSearchMatchKey } from "./threadSearch.ts";
 import {
   canSnooze,
@@ -796,6 +797,8 @@ export interface ThreadListItem {
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
+  /** On top because of an unsent message, so its place is not the user's to change. */
+  readonly unsent?: true;
 }
 
 export interface ThreadListLayout {
@@ -1146,6 +1149,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
         : undefined;
     const reorderSupported =
       !item.snoozed &&
+      !item.unsent &&
       (item.pinned
         ? input.pinReorderEnvironmentIds?.has(item.thread.environmentId) === true
         : input.workingShelfEnabled !== true &&
@@ -1264,6 +1268,8 @@ export function buildThreadListItems(input: {
     readonly projectId: ProjectId;
   }> | null;
   readonly delegatedUnderParent?: ReadonlySet<string>;
+  /** In the order in which they stand on top. */
+  readonly unsentThreadKeys?: ReadonlyArray<string>;
   readonly searchQuery: string;
   readonly messageMatches?: ThreadListMessageMatches;
   /** Titles a search also matches, by `environmentId:projectId`; leave scratch projects out. */
@@ -1306,7 +1312,7 @@ export function buildThreadListItems(input: {
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
-  const partition = partitionThreadList({
+  const divided = partitionThreadList({
     threads: input.threads,
     now,
     environmentId: input.environmentId,
@@ -1320,6 +1326,8 @@ export function buildThreadListItems(input: {
     sortSettled: sortSettledThreadsReusingLast,
     sortSections: sortSectionsReusingLast,
   });
+  const isSearch = foldSearchQuery(input.searchQuery).length > 0;
+  const partition = unsentFirst(divided, isSearch ? [] : (input.unsentThreadKeys ?? []));
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match across shelves, in the order the palette and
@@ -1401,7 +1409,18 @@ export function buildThreadListItems(input: {
     unloadedSettledCount: input.unloadedSettledCount,
   });
 
-  const items: ThreadListItem[] = [];
+  const items = partition.unsentThreads.map(({ thread, section }): ThreadListItem => {
+    const isSlim = section === "snoozed" || section === "settled";
+    return {
+      thread,
+      variant: isSlim ? "slim" : "card",
+      snoozed: section === "snoozed",
+      pinned: section === "pinned",
+      wokeAt: isSlim ? null : resolveThreadListWokeAt(thread, { now }),
+      isLast: false,
+      unsent: true,
+    };
+  });
   const groupHeadings: ThreadListGroupHeadingPlacement[] = [];
   const groupIcons = threadGroupIcons(input.threads);
   const push = (

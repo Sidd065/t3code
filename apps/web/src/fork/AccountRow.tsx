@@ -1,4 +1,13 @@
 import type { ForkAccountRow } from "@t3tools/client-runtime/fork/accounts";
+import {
+  accountBadge,
+  accountNotes,
+  accountSubtitle,
+  isAccountOn,
+  machineNames,
+  placeToCheck,
+  signedOutPlace,
+} from "@t3tools/client-runtime/fork/accountViews";
 import { changeAccount, hasClaudeToken } from "@t3tools/client-runtime/fork/claudeToken";
 import type { ForkMachine } from "@t3tools/client-runtime/fork/machines";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
@@ -26,74 +35,19 @@ import { useWriteToMachines } from "./state";
 import { useAccountThreads } from "./useAccountThreads";
 import { useUpcomingTime } from "./words";
 
-const names = (machines: ReadonlyArray<Pick<ForkMachine, "label">>) =>
-  machines.map(({ label }) => label).join(", ");
-
-/** T3 Code calls an account that it has not looked at yet "not installed", but without an error. */
-const isUnchecked = ({ provider }: ForkAccountRow["places"][number]) =>
-  provider === undefined || (!provider.installed && provider.status === "warning");
-
-function RoomBadge({ row, isFirst }: { readonly row: ForkAccountRow; readonly isFirst: boolean }) {
-  const time = useUpcomingTime();
-  if (!row.places.some(({ enabled }) => enabled)) return <Badge variant="outline">Off</Badge>;
-  switch (row.room.kind) {
-    case "ready":
-      return isFirst ? <Badge variant="success">Used now</Badge> : null;
-    case "usedUp":
-      return (
-        <Badge variant="warning">
-          {row.room.until === null
-            ? "Used up"
-            : `Used up until ${time(new Date(row.room.until).toISOString())}`}
-        </Badge>
-      );
-    case "signedOut":
-      return <Badge variant="error">Signed out</Badge>;
-    case "unavailable":
-      return isUnchecked(row.newest) ? (
-        <Badge variant="outline">Checking</Badge>
-      ) : (
-        <Badge variant="warning">Not ready</Badge>
-      );
-  }
-}
-
-const isSignedOut = ({ enabled, provider }: ForkAccountRow["places"][number]) =>
-  enabled && provider?.auth.status === "unauthenticated";
-
-/** What the bars do not show: single models that are used up, and machines with a problem. */
-function useAccountNotes(row: ForkAccountRow, now: number): ReadonlyArray<string> {
-  const time = useUpcomingTime();
-  const notes: Array<string> = [];
-  if (row.room.kind === "ready") {
-    for (const [model, { until }] of Object.entries(row.mark.usedUp ?? {})) {
-      if (Date.parse(until) <= now) continue;
-      const entry = row.newest.provider?.models.find(({ slug }) => slug === model);
-      notes.push(`${entry?.name ?? model} is used up until ${time(until)}`);
-    }
-  }
-  const signedOut = row.places.filter(isSignedOut);
-  if (signedOut.length > 0 && signedOut.length < row.places.length) {
-    notes.push(`Not signed in on ${names(signedOut.map(({ machine }) => machine))}`);
-  }
-  const notInstalled = row.places.filter(
-    (place) => place.enabled && place.provider?.installed === false && !isUnchecked(place),
-  );
-  if (notInstalled.length > 0) {
-    notes.push(`Not installed on ${names(notInstalled.map(({ machine }) => machine))}`);
-  }
-  return notes;
-}
+const BADGE_VARIANTS = {
+  good: "success",
+  warning: "warning",
+  bad: "error",
+  quiet: "outline",
+} as const;
 
 /** Reads the limits again. Claude names those of a setup token only in the answer to a message. */
 function CheckNow({ row }: { readonly row: ForkAccountRow }) {
   const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
   const writeTo = useWriteToMachines();
   const [isChecking, setIsChecking] = useState(false);
-  const { machine, provider } =
-    row.places.find(isSignedOut) ??
-    (row.newest.enabled ? row.newest : (row.places.find(({ enabled }) => enabled) ?? row.newest));
-  const asksWithMessage = provider?.usageLimits?.credentialFingerprint !== undefined;
+  const { machine, needsMessage } = placeToCheck(row);
   const check = async () => {
     setIsChecking(true);
     await writeTo([machine], ({ environmentId }) =>
@@ -118,7 +72,7 @@ function CheckNow({ row }: { readonly row: ForkAccountRow }) {
           <RefreshIcon refreshing={isChecking} />
         </Button>
       }
-      label={asksWithMessage ? "Check now with a one-word message" : "Check now"}
+      label={needsMessage ? "Check now with a one-word message" : "Check now"}
     />
   );
 }
@@ -150,23 +104,19 @@ export function AccountRow({
   const [showsThreads, setShowsThreads] = useState(false);
   const [dialog, setDialog] = useState<AccountDialog | null>(null);
   const threads = useAccountThreads(row);
-  const notes = useAccountNotes(row, now);
+  const time = useUpcomingTime();
+  const badge = accountBadge(row, isFirst, time);
+  const notes = accountNotes(row, now, time);
   const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, { reportFailure: false });
   const writeTo = useWriteToMachines();
 
   const { provider, instance, machine } = row.newest;
-  const signedOut =
-    row.places.find(isSignedOut) ?? (row.room.kind === "signedOut" ? row.newest : null);
+  const signedOut = signedOutPlace(row);
   const limits = provider?.usageLimits;
   const windows = limits?.windows ?? [];
-  const isOn = row.places.some(({ enabled }) => enabled);
+  const isOn = isAccountOn(row);
   const hasToken = row.places.some(hasClaudeToken);
-  const where =
-    machines.length < 2
-      ? null
-      : row.missingOn.length === 0
-        ? "On all connected machines"
-        : `Not on ${names(row.missingOn)}`;
+  const subtitle = accountSubtitle(row, machines);
   const switchTo = (enabled: boolean) =>
     void writeTo(
       row.places.map((entry) => ({ ...entry.machine, entry })),
@@ -201,12 +151,12 @@ export function AccountRow({
             >
               {row.name}
             </h3>
-            <RoomBadge row={row} isFirst={isFirst} />
+            {badge === null ? null : (
+              <Badge variant={BADGE_VARIANTS[badge.tone]}>{badge.text}</Badge>
+            )}
           </div>
-          {row.email === null && where === null ? null : (
-            <p className="truncate text-xs text-muted-foreground">
-              {[row.email, where].filter((text) => text !== null).join(" · ")}
-            </p>
+          {subtitle === "" ? null : (
+            <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
           )}
         </div>
         <div className="ms-auto flex shrink-0 items-center gap-3">
@@ -270,7 +220,9 @@ export function AccountRow({
               <MenuSeparator />
               {hasToken ? (
                 <MenuItem onClick={() => setDialog("token")}>
-                  {row.missingOn.length === 0 ? "New token…" : `Add on ${names(row.missingOn)}…`}
+                  {row.missingOn.length === 0
+                    ? "New token…"
+                    : `Add on ${machineNames(row.missingOn)}…`}
                 </MenuItem>
               ) : null}
               <MenuItem onClick={() => setDialog("rename")}>Rename…</MenuItem>

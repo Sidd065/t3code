@@ -35,12 +35,13 @@ export interface SavedTexts {
   readonly entries: Readonly<Record<string, Entry>>;
 }
 
+export interface TextStorage {
+  readonly saved: Partial<SavedTexts> | null;
+  readonly save: (texts: SavedTexts) => void;
+}
+
 export interface TextSyncInput {
   readonly unsent: UnsentMessages;
-  readonly storage: {
-    readonly saved: Partial<SavedTexts> | null;
-    readonly save: (texts: SavedTexts) => void;
-  };
   /** Null when the server was not reached or refused. */
   readonly write: (
     environmentId: EnvironmentId,
@@ -77,9 +78,10 @@ function refOf(id: string): TextRef | null {
 
 export type TextSync = ReturnType<typeof createTextSync>;
 
-export function createTextSync({ unsent, storage, write, isRemoved, onNotes }: TextSyncInput) {
-  const since = new Map(Object.entries(storage.saved?.since ?? {}));
-  const entries = new Map(Object.entries(storage.saved?.entries ?? {}));
+export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncInput) {
+  let storage: TextStorage | undefined;
+  const since = new Map<string, string>();
+  const entries = new Map<string, Entry>();
   /** What is being typed here. */
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** What was sent, until its answer or the news of it is here. */
@@ -93,7 +95,7 @@ export function createTextSync({ unsent, storage, write, isRemoved, onNotes }: T
   const save = () => {
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    storage.save({ since: Object.fromEntries(since), entries: Object.fromEntries(entries) });
+    storage?.save({ since: Object.fromEntries(since), entries: Object.fromEntries(entries) });
   };
   const saveSoon = () => {
     saveTimer ??= setTimeout(save, SAVE_AFTER_MS);
@@ -240,7 +242,14 @@ export function createTextSync({ unsent, storage, write, isRemoved, onNotes }: T
   };
 
   return {
-    start: () => {
+    start: (from: TextStorage) => {
+      storage = from;
+      for (const [environmentId, at] of Object.entries(from.saved?.since ?? {})) {
+        if (!since.has(environmentId)) since.set(environmentId, at);
+      }
+      for (const [id, entry] of Object.entries(from.saved?.entries ?? {})) {
+        if (!entries.has(id)) entries.set(id, entry);
+      }
       isRunning = true;
       showNotes();
       const stop = unsent.subscribe((thread) => edited({ kind: "unsent", ...thread }));

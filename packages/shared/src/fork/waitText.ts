@@ -1,6 +1,6 @@
 /** What a stopped thread waits for, in words, and what the owner can do about it. */
-import type { ForkWaitCategory } from "@t3tools/contracts/fork/settings";
-import type { ForkWait, ForkWaitActInput } from "@t3tools/contracts/fork/waits";
+import type { ForkWaitCategory, ForkWaitMinutes } from "@t3tools/contracts/fork/settings";
+import type { ForkWait, ForkWaitActInput, ForkWaitReason } from "@t3tools/contracts/fork/waits";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
@@ -33,6 +33,19 @@ export const WAIT_SETTINGS = {
     outcome: "Only in threads without full access. Then it counts as refused.",
   },
 } as const satisfies Partial<Record<ForkWaitCategory, object>>;
+
+/** "At once", "After 10 min", "After 2 hours", "After 1 day" or "Never". */
+export function waitTimeText(minutes: ForkWaitMinutes): string {
+  if (minutes === null) return "Never";
+  if (minutes === 0) return "At once";
+  const [count, unit] =
+    minutes % 1440 === 0
+      ? [minutes / 1440, "day"]
+      : minutes % 60 === 0
+        ? [minutes / 60, "hour"]
+        : [minutes, "min"];
+  return `After ${count} ${unit}${count === 1 || unit === "min" ? "" : "s"}`;
+}
 
 export interface WaitWords {
   readonly accountName: (instanceId: ProviderInstanceId) => string;
@@ -143,6 +156,14 @@ export function waitText(wait: ForkWait, words: WaitWords): WaitText {
     ? { title, detail }
     : { title, detail: `${detail} The last try did not work: ${wait.refusal}` };
 }
+
+/** Stops where another account can help, so the owner can also pick one. */
+export const WAITS_WITH_ACCOUNT_CHOICE: ReadonlySet<ForkWaitReason> = new Set([
+  "accountUsedUp",
+  "accountSignedOut",
+  "backgroundCommand",
+  "temporaryError",
+]);
 
 export interface WaitButton {
   readonly label: string;

@@ -23,6 +23,11 @@ export function claudeTokenProblem(token: string): string | null {
     : "This is no setup token. Run `claude setup-token` and paste the whole line that starts with sk-ant-oat.";
 }
 
+export function accountNameProblem(name: string, taken: ReadonlyArray<string>): string | null {
+  if (name.trim() === "") return "Give the account a name.";
+  return taken.includes(name.trim()) ? "Another account has this name." : null;
+}
+
 export const hasClaudeToken = ({ instance }: ForkAccountPlace) =>
   instance.explicitInstance?.environment?.some(({ name }) => name === TOKEN.name) === true;
 

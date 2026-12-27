@@ -1,5 +1,6 @@
 import type { ForkAccountRow } from "@t3tools/client-runtime/fork/accounts";
 import {
+  accountNameProblem,
   claudeTokenProblem,
   cleanToken,
   newClaudeAccountId,
@@ -53,12 +54,7 @@ export function ClaudeAccountDialog({
   const targets = machines.filter(
     ({ environmentId, canManage }) => canManage && !left.has(environmentId),
   );
-  const nameProblem =
-    name.trim() === ""
-      ? "Give the account a name."
-      : row === undefined && names.includes(name.trim())
-        ? "Another account has this name."
-        : null;
+  const nameProblem = accountNameProblem(name, names);
   const tokenProblem = claudeTokenProblem(cleanToken(token));
 
   const save = async (event: FormEvent) => {

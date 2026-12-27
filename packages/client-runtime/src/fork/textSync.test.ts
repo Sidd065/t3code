@@ -59,7 +59,6 @@ function makeDevice(server: ReturnType<typeof makeServer>) {
           return () => (changed = undefined);
         },
       },
-      storage: { saved, save: (texts) => (saved = texts) },
       write: async (_environmentId, input) => {
         const answer = hangUp === undefined ? null : server.write(input);
         await answersAreIn;
@@ -68,7 +67,7 @@ function makeDevice(server: ReturnType<typeof makeServer>) {
       isRemoved: () => isRemoved,
       onNotes: (present) => (notes = present),
     });
-    return { sync, stop: sync.start() };
+    return { sync, stop: sync.start({ saved, save: (texts) => (saved = texts) }) };
   };
   let app = start();
   const device = {

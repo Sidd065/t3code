@@ -1,7 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, PositiveInt, ThreadId, TrimmedNonEmptyString } from "../baseSchemas.ts";
+import {
+  IsoDateTime,
+  PositiveInt,
+  RuntimeRequestId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "../baseSchemas.ts";
 import { ProviderOptionSelections } from "../model.ts";
 import { ModelSelection } from "../modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "../providerInstance.ts";
@@ -105,6 +111,8 @@ export const ForkThreadRule = Schema.Struct({
   /** Instead of what the list of its provider says. */
   whenAllUsedUp: Schema.optionalKey(ForkWhenAllUsedUp),
   move: Schema.optionalKey(ForkThreadMove),
+  /** The question that the agent answered by itself, and that the owner leaves like that. */
+  leftAnswer: Schema.optionalKey(RuntimeRequestId),
 });
 export type ForkThreadRule = typeof ForkThreadRule.Type;
 
@@ -116,6 +124,7 @@ export const ForkThreadRulePatch = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
   pinned: Schema.optionalKey(Schema.Boolean),
   whenAllUsedUp: Schema.optionalKey(Schema.NullOr(ForkWhenAllUsedUp)),
+  leftAnswer: Schema.optionalKey(RuntimeRequestId),
 });
 export type ForkThreadRulePatch = typeof ForkThreadRulePatch.Type;
 

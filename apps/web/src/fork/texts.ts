@@ -20,9 +20,6 @@ const STORAGE_KEY = "agent-companion:texts:v1";
 const NO_THREAD = /^queued-edit:|:question-/;
 const threadOf = (key: string) => (NO_THREAD.test(key) ? null : parseScopedThreadKey(key));
 
-const storage = createTabMergedStorage();
-const saved = storage.getItem(STORAGE_KEY) as StorageValue<Partial<SavedTexts>> | null;
-
 export const forkTexts = createForkTexts(
   connectionAtomRuntime,
   appAtomRegistry,
@@ -31,31 +28,32 @@ export const forkTexts = createForkTexts(
     hasForkAtom: forkMachines.hasForkAtom,
   },
   {
-    messages: {
-      threads: () =>
-        Object.entries(useComposerDraftStore.getState().draftsByThreadKey).flatMap(
-          ([key, draft]) => {
-            const thread = composerDraftHasUserContent(draft) ? threadOf(key) : null;
-            return thread === null ? [] : [thread];
-          },
-        ),
-      read: (thread) => readComposerDraftPrompt(thread) ?? "",
-      show: (thread, prompt) => useComposerDraftStore.getState().setPrompt(thread, prompt),
-      subscribe: (listener) =>
-        useComposerDraftStore.subscribe(
-          ({ draftsByThreadKey: now }, { draftsByThreadKey: before }) => {
-            if (now === before) return;
-            for (const key of new Set([...Object.keys(before), ...Object.keys(now)])) {
-              if (now[key]?.prompt === before[key]?.prompt) continue;
-              const thread = threadOf(key);
-              if (thread !== null) listener(thread);
-            }
-          },
-        ),
-    },
-    storage: {
-      saved: saved?.state ?? null,
-      save: (texts) => storage.setItem(STORAGE_KEY, { state: { ...texts }, version: 1 }),
-    },
+    threads: () =>
+      Object.entries(useComposerDraftStore.getState().draftsByThreadKey).flatMap(([key, draft]) => {
+        const thread = composerDraftHasUserContent(draft) ? threadOf(key) : null;
+        return thread === null ? [] : [thread];
+      }),
+    read: (thread) => readComposerDraftPrompt(thread) ?? "",
+    show: (thread, prompt) => useComposerDraftStore.getState().setPrompt(thread, prompt),
+    subscribe: (listener) =>
+      useComposerDraftStore.subscribe(
+        ({ draftsByThreadKey: now }, { draftsByThreadKey: before }) => {
+          if (now === before) return;
+          for (const key of new Set([...Object.keys(before), ...Object.keys(now)])) {
+            if (now[key]?.prompt === before[key]?.prompt) continue;
+            const thread = threadOf(key);
+            if (thread !== null) listener(thread);
+          }
+        },
+      ),
   },
 );
+
+export function startForkTexts() {
+  const storage = createTabMergedStorage();
+  const saved = storage.getItem(STORAGE_KEY) as StorageValue<Partial<SavedTexts>> | null;
+  return forkTexts.start({
+    saved: saved?.state ?? null,
+    save: (texts) => storage.setItem(STORAGE_KEY, { state: { ...texts }, version: 1 }),
+  });
+}

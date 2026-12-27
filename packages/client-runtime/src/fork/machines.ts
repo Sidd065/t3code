@@ -1,13 +1,18 @@
 /** What the servers of the fork know, for web and phone, and the calls that change it. */
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ForkAccountMarks, ForkThreadRules } from "@t3tools/contracts/fork/accounts";
+import type {
+  ForkAccountMarks,
+  ForkThreadRule,
+  ForkThreadRules,
+} from "@t3tools/contracts/fork/accounts";
 import { FORK_WS_METHODS } from "@t3tools/contracts/fork/rpc";
 import type { ForkSettings } from "@t3tools/contracts/fork/settings";
 import type { ForkWait } from "@t3tools/contracts/fork/waits";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { matrixEnvironmentIds } from "../environmentMatrix.ts";
@@ -17,9 +22,11 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
+  runAtomCommand,
 } from "../state/runtime.ts";
 import { sameData } from "../state/sameData.ts";
 import { accountNews } from "./accountNews.ts";
+import { answeringSignal } from "./answering.ts";
 import { settingsToCopy } from "./settings.ts";
 
 export interface ForkMachine extends ProvidersEnvironment {
@@ -31,6 +38,7 @@ export interface ForkMachine extends ProvidersEnvironment {
 const NO_MARKS: ForkAccountMarks = {};
 const NO_RULES: ForkThreadRules = {};
 const NO_WAITS: ReadonlyArray<ForkWait> = [];
+const NO_RULE_ATOM = Atom.make((): ForkThreadRule | undefined => undefined);
 
 export function createForkMachineAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -102,6 +110,13 @@ export function createForkMachineAtoms<R, E>(
     ).pipe(Atom.withEquality(sameData), Atom.withLabel(`fork:thread-waits:${key}`));
   });
 
+  const threadRuleAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make(
+      (get): ForkThreadRule | undefined => get(rulesAtom(environmentId))[threadId],
+    ).pipe(Atom.withEquality(sameData), Atom.withLabel(`fork:thread-rule:${key}`));
+  });
+
   const environmentsAtom = createProvidersEnvironmentsAtom(sources);
   /** Every machine that is switched on in the client, the offline ones included. */
   const machinesAtom = Atom.make((get): ReadonlyArray<ForkMachine> => {
@@ -133,27 +148,62 @@ export function createForkMachineAtoms<R, E>(
       key: ({ environmentId }: { readonly environmentId: EnvironmentId }) => environmentId,
     },
   } as const;
+  const learnAccounts = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:fork:accounts:learn",
+    tag: FORK_WS_METHODS.accountsLearn,
+    ...inTurn,
+  });
+  const updateSettings = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:fork:settings:update",
+    tag: FORK_WS_METHODS.settingsUpdate,
+    ...inTurn,
+  });
+  const act = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:fork:waits:act",
+    tag: FORK_WS_METHODS.waitsAct,
+    ...inTurn,
+  });
   return {
     hasForkAtom,
     settingsAtom,
     marksAtom,
-    rulesAtom,
     waitsAtom,
     /** The waits of one thread. It changes only when they do. */
     threadWaitsAtom: (thread: ScopedThreadRef) => threadWaitsAtomFamily(threadKey(thread)),
+    /** What is set for this thread alone. */
+    threadRuleAtom: (thread: ScopedThreadRef | null) =>
+      thread === null ? NO_RULE_ATOM : threadRuleAtomFamily(threadKey(thread)),
     machinesAtom,
-    settingsToCopyAtom,
-    accountNewsAtom,
-    learnAccounts: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:fork:accounts:learn",
-      tag: FORK_WS_METHODS.accountsLearn,
-      ...inTurn,
-    }),
-    updateSettings: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:fork:settings:update",
-      tag: FORK_WS_METHODS.settingsUpdate,
-      ...inTurn,
-    }),
+    updateSettings,
+    /** The machines do not know each other, so every client that sees two of them passes the news on. */
+    keepInStep: (registry: AtomRegistry.AtomRegistry) => {
+      const options = { reportFailure: false };
+      const stops = [
+        registry.subscribe(
+          settingsToCopyAtom,
+          (copies) => {
+            for (const copy of copies) void runAtomCommand(registry, updateSettings, copy, options);
+          },
+          { immediate: true },
+        ),
+        registry.subscribe(
+          accountNewsAtom,
+          (news) => {
+            for (const item of news) void runAtomCommand(registry, learnAccounts, item, options);
+          },
+          { immediate: true },
+        ),
+      ];
+      return () => stops.forEach((stop) => stop());
+    },
+    answeringSignal: (registry: AtomRegistry.AtomRegistry) =>
+      answeringSignal(
+        (environmentId) => registry.get(waitsAtom(environmentId)),
+        (environmentId, waitId) => {
+          const input = { waitId, action: { type: "answering" } } as const;
+          void runAtomCommand(registry, act, { environmentId, input }, { reportFailure: false });
+        },
+      ),
     updateThreads: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:fork:threads:update",
       tag: FORK_WS_METHODS.threadsUpdate,
@@ -164,10 +214,6 @@ export function createForkMachineAtoms<R, E>(
       tag: FORK_WS_METHODS.threadsMove,
       ...inTurn,
     }),
-    act: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:fork:waits:act",
-      tag: FORK_WS_METHODS.waitsAct,
-      ...inTurn,
-    }),
+    act,
   };
 }

@@ -1,3 +1,8 @@
+import {
+  ACCOUNTS_SEARCH_TERMS,
+  WAITS_SEARCH_TERMS,
+} from "@t3tools/client-runtime/fork/searchTerms";
+
 import type { SettingsSearchItem } from "../components/settings/settingsSearch";
 
 export const FORK_SETTINGS_SEARCH_ITEMS = [
@@ -5,12 +10,12 @@ export const FORK_SETTINGS_SEARCH_ITEMS = [
     id: "accounts",
     title: "Accounts",
     to: "/settings/accounts",
-    searchTerms: ["claude token codex limits week reset switch order used up subscription"],
+    searchTerms: [ACCOUNTS_SEARCH_TERMS],
   },
   {
     id: "waits",
     title: "When you don't answer",
     to: "/settings/threads",
-    searchTerms: ["wait minutes question limit account used up background command timeout never"],
+    searchTerms: [WAITS_SEARCH_TERMS],
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
