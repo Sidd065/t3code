@@ -28,16 +28,27 @@ export interface UnsentMessages {
   readonly subscribe: (listener: (thread: ScopedThreadRef) => void) => () => void;
 }
 
+/** What a device keeps over a restart. */
+export interface SavedTexts {
+  /** The newest time that each machine told, so that it does not tell the same again. */
+  readonly since: Readonly<Record<string, string>>;
+  readonly entries: Readonly<Record<string, Entry>>;
+}
+
 export interface TextSyncInput {
   readonly unsent: UnsentMessages;
-  readonly storage: { readonly saved: string | null; readonly save: (json: string) => void };
+  readonly storage: {
+    readonly saved: Partial<SavedTexts> | null;
+    readonly save: (texts: SavedTexts) => void;
+  };
   /** Null when the server was not reached or refused. */
   readonly write: (
     environmentId: EnvironmentId,
     input: ForkTextWriteInput,
   ) => Promise<ForkText | null>;
-  /** False for a machine that was removed. Its texts go from this device and nowhere else. */
-  readonly isKnown: (environmentId: EnvironmentId) => boolean;
+  /** The texts of a removed machine go from this device and nowhere else. */
+  readonly isRemoved: (environmentId: EnvironmentId) => boolean;
+  /** Of each thread that has one, by its scoped key. */
   readonly onNotes: (notes: ReadonlyMap<string, string>) => void;
 }
 
@@ -54,12 +65,6 @@ interface Entry {
   readonly changedAt?: number;
 }
 
-interface Saved {
-  /** The newest time that each machine told, so that it does not tell the same again. */
-  readonly since: Readonly<Record<string, string>>;
-  readonly entries: Readonly<Record<string, Entry>>;
-}
-
 const NOTHING: Entry = {};
 
 const idOf = ({ kind, environmentId, threadId }: TextRef) =>
@@ -70,24 +75,15 @@ function refOf(id: string): TextRef | null {
   return thread && { kind: id.startsWith("note ") ? "note" : "unsent", ...thread };
 }
 
-function parse(json: string | null): Saved {
-  try {
-    const saved = JSON.parse(json ?? "null") as Partial<Saved> | null;
-    return { since: saved?.since ?? {}, entries: saved?.entries ?? {} };
-  } catch {
-    return { since: {}, entries: {} };
-  }
-}
-
 export type TextSync = ReturnType<typeof createTextSync>;
 
-export function createTextSync({ unsent, storage, write, isKnown, onNotes }: TextSyncInput) {
-  const saved = parse(storage.saved);
-  const since = new Map(Object.entries(saved.since));
-  const entries = new Map(Object.entries(saved.entries));
+export function createTextSync({ unsent, storage, write, isRemoved, onNotes }: TextSyncInput) {
+  const since = new Map(Object.entries(storage.saved?.since ?? {}));
+  const entries = new Map(Object.entries(storage.saved?.entries ?? {}));
   /** What is being typed here. */
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  const sending = new Set<string>();
+  /** What was sent, until its answer or the news of it is here. */
+  const onItsWay = new Map<string, { readonly text: string }>();
   /** What did not reach its server, though it can be the server that refused. */
   const failed = new Set<EnvironmentId>();
   let failedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -97,12 +93,7 @@ export function createTextSync({ unsent, storage, write, isKnown, onNotes }: Tex
   const save = () => {
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    storage.save(
-      JSON.stringify({
-        since: Object.fromEntries(since),
-        entries: Object.fromEntries(entries),
-      } satisfies Saved),
-    );
+    storage.save({ since: Object.fromEntries(since), entries: Object.fromEntries(entries) });
   };
   const saveSoon = () => {
     saveTimer ??= setTimeout(save, SAVE_AFTER_MS);
@@ -130,19 +121,21 @@ export function createTextSync({ unsent, storage, write, isKnown, onNotes }: Tex
   const isOld = (ref: TextRef, { at }: ForkText) =>
     at !== null && at <= (entries.get(idOf(ref))?.common?.at ?? "");
 
-  /** A message that is gone without being emptied here is a loss of the app, not a change. */
   const isChanged = (ref: TextRef) => {
     const { common, changedAt } = entries.get(idOf(ref)) ?? NOTHING;
-    const text = read(ref);
-    return text !== (common?.text ?? "") && (text !== "" || changedAt !== undefined);
+    // Without a change here, another text than the common one is an older one that the app saved.
+    return read(ref) !== (common?.text ?? "") && (!common || changedAt !== undefined);
   };
 
   const agree = (ref: TextRef, { text, at }: ForkText) => {
-    const { changedAt, ...entry } = entries.get(idOf(ref)) ?? NOTHING;
+    const id = idOf(ref);
+    const { changedAt, ...entry } = entries.get(id) ?? NOTHING;
+    // While another text is on its way, this one is a change even if it is the common one.
+    const isSettled = read(ref) === text && !onItsWay.has(id);
     keep(ref, {
       ...entry,
       common: { text, at },
-      ...(changedAt === undefined || read(ref) === text ? {} : { changedAt }),
+      ...(changedAt === undefined || isSettled ? {} : { changedAt }),
     });
   };
 
@@ -165,10 +158,14 @@ export function createTextSync({ unsent, storage, write, isKnown, onNotes }: Tex
   const hear = (ref: TextRef, kept: ForkText) => {
     if (isOld(ref, kept)) return;
     const id = idOf(ref);
-    const { changedAt = 0 } = entries.get(id) ?? NOTHING;
-    const isTyping = timers.has(id) || sending.has(id);
-    const isLater = kept.text === "" || Date.parse(kept.at ?? "") <= changedAt;
-    const staysHere = isChanged(ref) && (isTyping || isLater);
+    if (onItsWay.get(id)?.text === kept.text) {
+      onItsWay.delete(id);
+      return agree(ref, kept);
+    }
+    const { changedAt } = entries.get(id) ?? NOTHING;
+    const isTyping = timers.has(id) || onItsWay.has(id);
+    const isLater = kept.text === "" || Date.parse(kept.at ?? "") <= (changedAt ?? 0);
+    const staysHere = (changedAt !== undefined || isChanged(ref)) && (isTyping || isLater);
     agree(ref, kept);
     if (!staysHere && read(ref) !== kept.text) {
       show(ref, kept.text);
@@ -182,14 +179,15 @@ export function createTextSync({ unsent, storage, write, isKnown, onNotes }: Tex
     clearTimeout(timers.get(id));
     timers.delete(id);
     // One at a time. What was typed meanwhile goes when this one is through.
-    if (sending.has(id) || !isChanged(ref)) return;
+    if (onItsWay.has(id) || !isChanged(ref)) return;
     const { environmentId, threadId, kind } = ref;
-    const text = read(ref);
-    if (text.length > FORK_TEXT_MAX_LENGTH) return;
-    sending.add(id);
+    const sent = { text: read(ref) };
+    if (sent.text.length > FORK_TEXT_MAX_LENGTH) return;
+    onItsWay.set(id, sent);
     const over = entries.get(id)?.common?.at ?? null;
-    const kept = await write(environmentId, { threadId, kind, text, over });
-    sending.delete(id);
+    const kept = await write(environmentId, { threadId, kind, text: sent.text, over });
+    const isFirstNews = onItsWay.get(id) === sent;
+    if (isFirstNews) onItsWay.delete(id);
     if (!isRunning) return;
     if (kept === null) {
       failed.add(environmentId);
@@ -201,23 +199,28 @@ export function createTextSync({ unsent, storage, write, isKnown, onNotes }: Tex
       }, SEND_AGAIN_AFTER_MS);
       return;
     }
-    if (kept.text !== text && read(ref) === text) hear(ref, kept);
-    else if (!isOld(ref, kept)) agree(ref, kept);
+    if (isFirstNews && !isOld(ref, kept)) {
+      if (kept.text === sent.text || read(ref) !== sent.text) agree(ref, kept);
+      else hear(ref, kept);
+    }
     if (!timers.has(id) && isChanged(ref)) wait(ref, SEND_AFTER_MS);
   }
 
   const edited = (ref: TextRef) => {
-    if (!isKnown(ref.environmentId)) return;
+    if (isRemoved(ref.environmentId)) return;
     const id = idOf(ref);
     const text = read(ref);
     const { changedAt: _before, ...entry } = entries.get(id) ?? NOTHING;
-    if (text === (entry.common?.text ?? "")) {
+    if (text === (entry.common?.text ?? "") && !onItsWay.has(id)) {
       clearTimeout(timers.get(id));
       timers.delete(id);
       return keep(ref, entry);
     }
     keep(ref, { ...entry, changedAt: Date.now() });
-    wait(ref, text === "" ? 0 : SEND_AFTER_MS);
+    if (text !== "") return wait(ref, SEND_AFTER_MS);
+    // Most often it was sent, and must not come back when the app ends now.
+    save();
+    wait(ref, 0);
   };
 
   const refsOf = (environmentId: EnvironmentId) => {
@@ -232,7 +235,7 @@ export function createTextSync({ unsent, storage, write, isKnown, onNotes }: Tex
   const sendChanged = (environmentId: EnvironmentId) => {
     for (const ref of refsOf(environmentId)) {
       const id = idOf(ref);
-      if (!timers.has(id) && !sending.has(id) && isChanged(ref)) void send(ref);
+      if (!timers.has(id) && isChanged(ref)) void send(ref);
     }
   };
 
@@ -241,6 +244,11 @@ export function createTextSync({ unsent, storage, write, isKnown, onNotes }: Tex
       isRunning = true;
       showNotes();
       const stop = unsent.subscribe((thread) => edited({ kind: "unsent", ...thread }));
+      for (const [id, { common, changedAt }] of entries) {
+        const ref = refOf(id);
+        if (ref?.kind !== "unsent" || !common || changedAt !== undefined) continue;
+        if (read(ref) !== common.text) show(ref, common.text);
+      }
       return () => {
         isRunning = false;
         stop();
@@ -258,10 +266,6 @@ export function createTextSync({ unsent, storage, write, isKnown, onNotes }: Tex
         if (kept.at !== null) since.set(environmentId, kept.at);
       }
       sendChanged(environmentId);
-      for (const ref of refsOf(environmentId)) {
-        const { common, changedAt } = entries.get(idOf(ref)) ?? NOTHING;
-        if (common?.text && changedAt === undefined && read(ref) === "") show(ref, common.text);
-      }
       saveSoon();
     },
     setNote: (thread: ScopedThreadRef, text: string) => {

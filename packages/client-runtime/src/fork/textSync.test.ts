@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { scopedThreadKey } from "../environment/scoped.ts";
-import { createTextSync } from "./textSync.ts";
+import { createTextSync, type SavedTexts } from "./textSync.ts";
 
 const environmentId = EnvironmentId.make("machine");
 const thread = { environmentId, threadId: ThreadId.make("thread") };
@@ -39,8 +39,8 @@ function makeDevice(server: ReturnType<typeof makeServer>) {
   let notes: ReadonlyMap<string, string> = new Map();
   let answersAreIn = Promise.resolve();
   let changed: ((ref: typeof thread) => void) | undefined;
-  let saved: string | null = null;
-  let known = true;
+  let saved: SavedTexts | null = null;
+  let isRemoved = false;
   let hangUp: (() => unknown) | undefined;
   const put = (text: string) => {
     if ((drafts.get(KEY) ?? "") === text) return;
@@ -59,13 +59,13 @@ function makeDevice(server: ReturnType<typeof makeServer>) {
           return () => (changed = undefined);
         },
       },
-      storage: { saved, save: (json) => (saved = json) },
+      storage: { saved, save: (texts) => (saved = texts) },
       write: async (_environmentId, input) => {
         const answer = hangUp === undefined ? null : server.write(input);
         await answersAreIn;
         return answer;
       },
-      isKnown: () => known,
+      isRemoved: () => isRemoved,
       onNotes: (present) => (notes = present),
     });
     return { sync, stop: sync.start() };
@@ -99,10 +99,10 @@ function makeDevice(server: ReturnType<typeof makeServer>) {
     },
     removeMachine: () => {
       device.offline();
-      known = false;
+      isRemoved = true;
       put("");
       app.sync.forget(environmentId);
-      known = true;
+      isRemoved = false;
     },
   };
   return device;
