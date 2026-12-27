@@ -53,7 +53,7 @@ describe("Fork: threads do not wait for the owner without an end", () => {
   });
 
   it.effect("answers a question that nobody answered", () => {
-    const { story, pass, waits } = makeForkStory("go-on-question");
+    const { story, pass, act, waits } = makeForkStory("go-on-question");
     const { first } = story.providers;
     const [t, answered] = [Thread.ref("question"), Thread.ref("answered")];
     return story(
@@ -61,6 +61,9 @@ describe("Fork: threads do not wait for the owner without an end", () => {
       asks(t, "ask"),
       pass("1 second"),
       waits(t, { reason: "agentQuestion", inMinutes: 10, step: { type: "answer" } }),
+      pass("9 minutes"),
+      act(t, { type: "answering" }),
+      waits(t, { reason: "agentQuestion", inMinutes: 10 }),
       pass("10 minutes"),
       Story.call(first.respondToRuntimeRequest, {
         requestId: RuntimeRequestId.make("ask"),

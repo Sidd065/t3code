@@ -109,6 +109,8 @@ export type ForkThreadRulePatch = typeof ForkThreadRulePatch.Type;
 
 export const ForkThreadsMoveInput = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
+  /** Also all threads of this account, with the older ones that a client does not know about. */
+  from: Schema.optionalKey(ProviderInstanceId),
   /** Null takes back the moves that did not happen yet. */
   to: Schema.NullOr(
     Schema.Struct({

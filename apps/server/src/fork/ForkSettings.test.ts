@@ -38,5 +38,17 @@ it.effect("keeps saved waits over a restart and fills in the ones never set", ()
       permissionRequest: null,
       guestMessage: null,
     });
+
+    // Machines of one owner pass their settings on, and the ones that arrive late are the older ones.
+    const from = (at: string, agentQuestion: number) =>
+      ({ replace: true, shared: { group: "mine", at }, waits: { agentQuestion } }) as const;
+    const copied = yield* restart(
+      Effect.gen(function* () {
+        const { update } = yield* ForkSettings.ForkSettings;
+        yield* update(from("2026-12-27T12:00:00.000Z", 20));
+        return yield* update(from("2026-12-27T11:00:00.000Z", 5));
+      }),
+    );
+    expect(copied.waits).toMatchObject({ agentQuestion: 20, planApproval: 45 });
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

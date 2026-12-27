@@ -69,6 +69,8 @@ export const ForkWaitActInput = Schema.Struct({
     /** Stops the clock. A used-up account still goes on at its own reset. */
     Schema.Struct({ type: Schema.Literal("hold") }),
     Schema.Struct({ type: Schema.Literal("release") }),
+    /** The owner is writing an answer, so the question gets its whole time again. */
+    Schema.Struct({ type: Schema.Literal("answering") }),
   ]),
 });
 export type ForkWaitActInput = typeof ForkWaitActInput.Type;

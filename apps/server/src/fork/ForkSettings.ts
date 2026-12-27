@@ -1,13 +1,11 @@
 /** The settings of the fork on this machine: how long each kind of stop waits, and the accounts. */
-import type { ForkAccountList } from "@t3tools/contracts/fork/accounts";
 import {
   FORK_WAIT_CATEGORIES,
   ForkSettings as Settings,
   type ForkSettingsPatch,
   type ForkWaitCategory,
 } from "@t3tools/contracts/fork/settings";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_ACCOUNT_LIST } from "@t3tools/shared/fork/accounts";
+import { patchedSettings } from "@t3tools/shared/fork/settings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -47,31 +45,31 @@ const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Stored));
 const encode = Schema.encodeEffect(Schema.fromJsonString(Stored));
 const EMPTY = Schema.decodeSync(Stored)({});
 
-const settingsOf = ({ waits, accounts }: Stored): Settings => ({ waits, accounts });
+const settingsOf = ({ waitsSince: _since, ...settings }: Stored): Settings => settings;
 
-function patchedAccounts(before: Settings["accounts"], patch: ForkSettingsPatch["accounts"]) {
-  const next: Record<ProviderDriverKind, ForkAccountList> = { ...before };
-  for (const [key, list] of Object.entries(patch ?? {})) {
-    const driver = key as ProviderDriverKind;
-    next[driver] = { ...(before[driver] ?? DEFAULT_ACCOUNT_LIST), ...list };
-  }
-  return next;
-}
+/** Another client was faster with these or newer settings of the same group. */
+const isOlder = (before: Stored, { replace, shared }: ForkSettingsPatch) =>
+  replace === true &&
+  before.shared !== undefined &&
+  before.shared.group === shared?.group &&
+  Date.parse(before.shared.at) >= Date.parse(shared.at);
 
 const make = Effect.gen(function* () {
   const document = yield* ForkDocument.open({ key: "settings", empty: EMPTY, decode, encode });
   const update = Effect.fn("ForkSettings.update")(function* (patch: ForkSettingsPatch) {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const next = yield* document.modify((before) => {
-      const waits = { ...before.waits, ...patch.waits };
-      const changed = FORK_WAIT_CATEGORIES.filter((name) => waits[name] !== before.waits[name]);
+      if (isOlder(before, patch)) return before;
+      const after = patchedSettings(before, patch);
+      const changed = FORK_WAIT_CATEGORIES.filter(
+        (name) => after.waits[name] !== before.waits[name],
+      );
       return {
-        waits,
+        ...after,
         waitsSince: {
           ...before.waitsSince,
           ...Object.fromEntries(changed.map((name) => [name, now])),
         },
-        accounts: patchedAccounts(before.accounts, patch.accounts),
       };
     });
     return settingsOf(next);

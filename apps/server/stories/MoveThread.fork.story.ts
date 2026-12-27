@@ -25,9 +25,9 @@ const isOn = (thread: ThreadId, selection: ModelSelection): Steps =>
 
 describe("Fork: threads that the owner moves", () => {
   it.effect("moves an idle thread at once, with its conversation", () => {
-    const { story, move, pass, waits } = makeForkStory("move-idle");
+    const { story, move, moveAll, pass, waits } = makeForkStory("move-idle");
     const { second } = story.providers;
-    const t = Thread.ref("idle");
+    const [t, elsewhere] = [Thread.ref("idle"), Thread.ref("elsewhere")];
     const other = { ...selectionOf("first"), model: CLAUDE_MODEL };
     return story(
       Story.runningTurn(t, "work"),
@@ -41,6 +41,15 @@ describe("Fork: threads that the owner moves", () => {
       Story.when(Thread.send(t, "next")),
       opens(t, second),
       Story.turnStarts(t, "next", { provider: second }),
+      Story.emit(Provider.turnCompleted(t)),
+
+      Story.runningTurn(elsewhere, "work on the first account"),
+      Story.emit(Provider.turnCompleted(elsewhere)),
+      moveAll("second", toFirst!),
+      moveAll("first", toCodex!),
+      pass("1 second"),
+      isOn(t, { ...other, ...toFirst! }),
+      isOn(elsewhere, selectionOf("codex")),
     );
   });
 

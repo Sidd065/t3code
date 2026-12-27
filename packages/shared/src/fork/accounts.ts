@@ -82,8 +82,35 @@ export function accountRoom(
   return until === undefined ? { kind: "ready" } : { kind: "usedUp", until };
 }
 
+/**
+ * What two machines know about one account. For each model and for the sign-in, the machine that
+ * heard last from the provider is right.
+ */
+export function newestMark(a: ForkAccountMark, b: ForkAccountMark): ForkAccountMark {
+  const usedUp = { ...a.usedUp };
+  for (const [model, refusal] of Object.entries(b.usedUp ?? {})) {
+    const other = usedUp[model];
+    if (other === undefined || Date.parse(refusal.at) > Date.parse(other.at)) {
+      usedUp[model] = refusal;
+    }
+  }
+  const signIns = [a, b].flatMap(({ signedOut, signedInAt }) => [
+    ...(signedOut === undefined ? [] : [{ at: signedOut.at, news: { signedOut } }]),
+    ...(signedInAt === undefined ? [] : [{ at: signedInAt, news: { signedInAt } }]),
+  ]);
+  const signIn = signIns.sort((x, y) => Date.parse(y.at) - Date.parse(x.at))[0]?.news;
+  const followUntil = [a.followUntil, b.followUntil]
+    .filter((until) => until !== undefined)
+    .sort((x, y) => Date.parse(y) - Date.parse(x))[0];
+  return {
+    ...(Object.keys(usedUp).length === 0 ? {} : { usedUp }),
+    ...signIn,
+    ...(followUntil === undefined ? {} : { followUntil }),
+  };
+}
+
 /** When the account's week ends. A reading from an earlier week counts on in weeks. */
-function weekEnd(account: ServerProvider, now: number): number | null {
+export function weekEnd(account: ServerProvider, now: number): number | null {
   const week = account.usageLimits?.windows.find(
     (window) =>
       window.kind === "weekly" && window.modelIds === undefined && windowLimitsModel(window, null),
@@ -94,7 +121,7 @@ function weekEnd(account: ServerProvider, now: number): number | null {
 }
 
 /** The accounts of one provider in the order in which threads use them. */
-function inOrder(
+export function inOrder(
   accounts: ReadonlyArray<ServerProvider>,
   list: ForkAccountList,
   now: number,

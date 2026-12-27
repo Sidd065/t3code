@@ -11,9 +11,10 @@ import type {
 } from "@t3tools/contracts/fork/accounts";
 import type { ForkWait, ForkWaitActInput } from "@t3tools/contracts/fork/waits";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
+import {
+  isProviderNativeSubagentThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { offersModel } from "@t3tools/shared/fork/accounts";
@@ -164,6 +165,7 @@ const make = Effect.gen(function* () {
   const touched = new Set<ThreadId>();
   /** Runs whose session refused to end, though the thread names nothing that runs in it. */
   const busyUntil = new Map<RunId, number>();
+  const answeringAt = new Map<string, number>();
   const shown = yield* SubscriptionRef.make<ReadonlyArray<ForkWait>>([]);
   const wake = yield* Queue.sliding<void>(1);
   /** The engine and the owner take turns, one step at a time. */
@@ -183,6 +185,7 @@ const make = Effect.gen(function* () {
       threadId,
       held: (waitId) => waitId in stopped,
       busy: (runId) => (busyUntil.get(runId) ?? 0) > now,
+      answeringAt: (waitId) => answeringAt.get(waitId) ?? 0,
     });
   });
 
@@ -381,10 +384,13 @@ const make = Effect.gen(function* () {
       ),
     );
     if (action.type !== "goOnNow") {
-      const now = DateTime.formatIso(yield* DateTime.now);
-      yield* held.modify(({ [waitId]: _before, ...others }) =>
-        action.type === "hold" ? { ...others, [waitId]: now } : others,
-      );
+      const now = yield* DateTime.now;
+      if (action.type === "answering") answeringAt.set(waitId, DateTime.toEpochMillis(now));
+      else {
+        yield* held.modify(({ [waitId]: _before, ...others }) =>
+          action.type === "hold" ? { ...others, [waitId]: DateTime.formatIso(now) } : others,
+        );
+      }
       yield* turn.withPermits(1)(lookNow);
       yield* show;
       return yield* touch([threadId]);
@@ -401,8 +407,23 @@ const make = Effect.gen(function* () {
     }).pipe(turn.withPermits(1), Effect.ensuring(touch([threadId])));
   });
 
-  const move = Effect.fn("ForkWaits.move")(function* ({ threadIds, to }: ForkThreadsMoveInput) {
+  const threadsOn = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
+    const ids: Array<ThreadId> = [];
+    for (const { id } of yield* projections.listActiveShellIndex()) {
+      const thread = yield* projections.findThread(id);
+      if (thread?.modelSelection.instanceId !== instanceId) continue;
+      if (!isProviderNativeSubagentThread(thread)) ids.push(id);
+    }
+    return ids;
+  });
+
+  const move = Effect.fn("ForkWaits.move")(function* ({
+    threadIds: named,
+    from,
+    to,
+  }: ForkThreadsMoveInput) {
     const at = DateTime.formatIso(yield* DateTime.now);
+    const threadIds = new Set([...named, ...(from === undefined ? [] : yield* threadsOn(from))]);
     const moves = new Map<ThreadId, ForkThreadMove | null>();
     const withoutModel: Array<ThreadId> = [];
     if (to === null) {

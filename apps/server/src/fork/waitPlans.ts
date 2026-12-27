@@ -73,6 +73,8 @@ export interface PlanInput {
   readonly held: (waitId: string) => boolean;
   /** Runs whose session refused to end because something still runs in it. */
   readonly busy: (runId: RunId) => boolean;
+  /** When the owner last wrote at the answer to a question, or 0. */
+  readonly answeringAt: (waitId: string) => number;
 }
 
 /** Whether the run goes on by itself, and early enough for a parent that waits for its result. */
@@ -209,7 +211,7 @@ export const make = Effect.gen(function* () {
   const planRequests = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
     requests: ReadonlyArray<OrchestrationV2RuntimeRequest>,
-    held: PlanInput["held"],
+    { held, answeringAt }: PlanInput,
   ) {
     const waits: Array<PlannedWait> = [];
     const chores: Array<Chore> = [];
@@ -230,7 +232,7 @@ export const make = Effect.gen(function* () {
       const id = `request:${request.id}`;
       const reason = isQuestion || isForm ? "agentQuestion" : "permissionRequest";
       const since = millis(request.createdAt);
-      const due = yield* dueAt(reason, since);
+      const due = yield* dueAt(reason, Math.max(since, answeringAt(id)));
       if (due === null) continue;
       waits.push({
         id,
@@ -699,7 +701,7 @@ export const make = Effect.gen(function* () {
     if (thread.archivedAt !== null) {
       return { waits: [], chores: yield* reportOf(NOTHING_TO_DO) } satisfies ThreadPlan;
     }
-    const requests = yield* planRequests(thread, runtimeRequests, input.held);
+    const requests = yield* planRequests(thread, runtimeRequests, input);
     // T3 Code settles a quiet thread as of its last activity. A later time means that a person did.
     const isDone =
       ended !== null &&

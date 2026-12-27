@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { IsoDateTime, TrimmedNonEmptyString } from "../baseSchemas.ts";
 import { ProviderDriverKind } from "../providerInstance.ts";
 import { ForkAccountList, ForkAccountListPatch } from "./accounts.ts";
 
@@ -48,7 +49,13 @@ export const ForkWaits = Schema.Struct({
 } satisfies Record<ForkWaitCategory, unknown>);
 export type ForkWaits = typeof ForkWaits.Type;
 
+/** Machines with the same `group` belong to one owner, and the newest settings of them count. */
+export const ForkSettingsShared = Schema.Struct({ group: TrimmedNonEmptyString, at: IsoDateTime });
+export type ForkSettingsShared = typeof ForkSettingsShared.Type;
+
 export const ForkSettings = Schema.Struct({
+  /** Missing until the first change. */
+  shared: Schema.optionalKey(ForkSettingsShared),
   waits: ForkWaits.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** By provider. One that is missing has the start values of `ForkAccountList`. */
   accounts: Schema.Record(ProviderDriverKind, ForkAccountList).pipe(
@@ -58,6 +65,9 @@ export const ForkSettings = Schema.Struct({
 export type ForkSettings = typeof ForkSettings.Type;
 
 export const ForkSettingsPatch = Schema.Struct({
+  shared: Schema.optionalKey(ForkSettingsShared),
+  /** A copy of another machine's settings, which a machine leaves out when its own are as new. */
+  replace: Schema.optionalKey(Schema.Literal(true)),
   waits: Schema.optionalKey(
     Schema.Struct({
       accountUsedUp: Schema.optionalKey(ForkWaitMinutes),

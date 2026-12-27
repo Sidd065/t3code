@@ -335,6 +335,17 @@ export function makeForkStory(name: string) {
           return yield* failed(`The move says ${Formatter.format(result)}`);
         }),
       ),
+    moveAll: (from: AccountName, to: ForkThreadsMoveInput["to"]): Steps =>
+      Story.run(
+        `move all threads of ${from} to ${summarize(to)}`,
+        Effect.asVoid(
+          use(
+            ForkWaits.ForkWaits.use(({ move }) =>
+              move({ threadIds: [], from: selectionOf(from).instanceId, to }),
+            ),
+          ),
+        ),
+      ),
     /** The provider list has news about an account. */
     reports: (account: AccountName, news: Partial<ServerProvider>): Steps =>
       Story.run(
