@@ -45,11 +45,8 @@ class ForkNotificationsModule : Module() {
           if (task.isSuccessful) {
             promise.resolve(task.result)
           } else {
-            promise.reject(
-              "ERR_TOKEN",
-              task.exception?.message ?: "Google gave no reason.",
-              task.exception
-            )
+            val reason = generateSequence<Throwable>(task.exception) { it.cause }.last().message
+            promise.reject("ERR_TOKEN", "Google Play services said $reason.", task.exception)
           }
         }
       } catch (error: IllegalStateException) {

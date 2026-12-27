@@ -41,6 +41,11 @@ internal object ThreadNotifications {
     }
   }
 
+  fun showAgain(context: Context) {
+    onBoard(context) { showAgain() }
+    Outbox.send(context)
+  }
+
   fun dismiss(context: Context, alert: Alert) = onBoard(context) { dismiss(alert) }
 
   fun answer(context: Context, alert: Alert, action: JSONObject, said: String) {

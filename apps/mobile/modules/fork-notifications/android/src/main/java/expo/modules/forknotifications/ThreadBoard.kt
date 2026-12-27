@@ -72,6 +72,15 @@ internal class ThreadBoard(
     }
   }
 
+  fun showAgain() {
+    for ((thread, news) in state.threads) {
+      val machine = state.machines[thread.machineId]
+      if (news.place == Place.SHOWN && machine != null && news.message != null) {
+        post(machine, thread, news.message, silent = true)
+      }
+    }
+  }
+
   fun dismiss(alert: Alert) {
     val news = state.threads[alert.thread]
     if (news?.place == Place.SHOWN && news.alertId == alert.id) {

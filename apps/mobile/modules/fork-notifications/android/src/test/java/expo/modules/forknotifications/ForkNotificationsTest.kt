@@ -141,7 +141,7 @@ class ForkNotificationsTest {
     assertEquals(THREAD, post.getString("threadId"))
     assertEquals("ask", post.getString("alertId"))
     assertEquals("""{"type":"choose","option":0}""", post.getJSONObject("action").toString())
-    assertEquals("Sent", shown().single().title())
+    assertEquals("Sent: Yes", shown().single().text())
     assertTrue(PhoneStore.change(context) { it.posts.isEmpty() })
 
     // The answer changed the thread, so its next question replaces the confirmation.
@@ -166,7 +166,7 @@ class ForkNotificationsTest {
 
     server.says = 200 to """{"refusal":null}"""
     assertTrue(Outbox.sendAll(context))
-    assertEquals("Yes", server.nextPost().let { shown().single().text() })
+    assertEquals("Sent: Yes", server.nextPost().let { shown().single().text() })
   }
 
   @Test
@@ -231,6 +231,19 @@ class ForkNotificationsTest {
   }
 
   @Test
+  fun comesBackWhenThePhoneStarts() {
+    gets(question("ask"))
+    gets(question("no", "threadId" to "other", "title" to "Elsewhere"))
+    val swipe = shown().single { it.title() == "Elsewhere" }.deleteIntent
+    NotificationReceiver().onReceive(context, shadowOf(swipe).savedIntent)
+    manager.cancelAll()
+
+    StartReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+    assertEquals("Question · Tidy up", shown().single().title())
+    assertTrue(shown().single().isSilent())
+  }
+
+  @Test
   fun manyLateMessagesMakeOneSound() {
     gets(question("a", "threadId" to "a"))
     gets(question("b", "threadId" to "b"))
@@ -247,7 +260,7 @@ class ForkNotificationsTest {
     gets(question("ask", "threadId" to "mine"))
     assertEquals(
       listOf("Machine one", "Machine two"),
-      shown().map { "${it.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)}" }.sorted()
+      shown().map { "${it.extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)}" }.sorted()
     )
 
     use(server)

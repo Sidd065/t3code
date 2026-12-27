@@ -35,13 +35,15 @@ internal class NotificationLook(private val context: Context, private val state:
       "finished" -> Channel.FINISHED
       else -> Channel.NEEDS_YOU
     }
-    val builder = base(channel, message.getString("title"), message.getString("text"))
+    // The collapsed form has no room for it beside the title.
+    val expandedHeader = machine.name.takeIf { state.machines.size > 1 }
+    val title = message.getString("title")
+    val builder = base(channel, title, message.getString("text"), expandedHeader)
       .setWhen(message.getLong("at"))
       .setShowWhen(true)
       .setContentIntent(openThread(thread))
       .setDeleteIntent(tell(alert, NotificationReceiver.DISMISS))
       .setSilent(silent)
-    if (state.machines.size > 1) builder.setSubText(machine.name)
     message.getJSONArray("buttons").objects().forEachIndexed { index, button ->
       val label = button.getString("label")
       val intent = tell(alert, NotificationReceiver.ANSWER, "$index") {
@@ -63,7 +65,7 @@ internal class NotificationLook(private val context: Context, private val state:
   }
 
   fun showSent(answer: Answer) {
-    val builder = base(Channel.NEEDS_YOU, "Sent", answer.said)
+    val builder = base(Channel.NEEDS_YOU, answer.title, "Sent: ${answer.said}")
       .setSilent(true)
       .setTimeoutAfter(SENT_MS)
     notify(tagOf(answer.alert.thread), builder)
@@ -103,7 +105,8 @@ internal class NotificationLook(private val context: Context, private val state:
   private fun base(
     channel: Channel,
     title: String,
-    text: String
+    text: String,
+    expandedHeader: String? = null
   ): NotificationCompat.Builder {
     if (Build.VERSION.SDK_INT >= 26) {
       manager.createNotificationChannels(
@@ -118,7 +121,7 @@ internal class NotificationLook(private val context: Context, private val state:
       .setColor(color ?: NotificationCompat.COLOR_DEFAULT)
       .setContentTitle(title)
       .setContentText(text)
-      .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text).setSummaryText(expandedHeader))
       .setPriority(priority)
       .setDefaults(NotificationCompat.DEFAULT_ALL)
       .setAutoCancel(true)

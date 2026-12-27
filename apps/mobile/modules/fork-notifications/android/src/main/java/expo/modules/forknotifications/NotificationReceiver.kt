@@ -6,6 +6,11 @@ import android.content.Intent
 import androidx.core.app.RemoteInput
 import org.json.JSONObject
 
+/** Android drops the notifications when the phone restarts and when the app gets a new version. */
+class StartReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) = ThreadNotifications.showAgain(context)
+}
+
 /** What the owner does with a notification, whether the app is open or closed. */
 class NotificationReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
