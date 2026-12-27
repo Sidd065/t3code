@@ -52,13 +52,13 @@ const PACE_LABEL = {
 
 type Driver = ServerProvider["driver"];
 
-function useBarColor(driver: Driver): string | null {
+export function useBarColor(driver: Driver): string | null {
   const colors = useProviderColors();
   const kind = usageProviderKind(driver);
   return kind ? colors[kind] : null;
 }
 
-function WindowRow(props: {
+export function WindowRow(props: {
   readonly window: ServerProviderUsageWindow;
   readonly color: string | null;
   readonly now: number;

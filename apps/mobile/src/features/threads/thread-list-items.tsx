@@ -169,6 +169,8 @@ import {
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
+import { FORK_ROW_ITEMS, onForkRowAction } from "../../fork/threadMenu";
+import { useThreadRowTexts } from "../../fork/threadRowTexts";
 import {
   ThreadHostPressureIcon,
   showThreadHostPressureNote,
@@ -1622,6 +1624,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const selected = props.selected === true;
   const grouped = props.outline !== undefined;
   const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected);
+  const waitingTexts = useThreadRowTexts(thread, { selected, sidebar: sidebarPane });
 
   const swipeContainerStyle =
     grouped && rowAppearance.swipeContainerStyle
@@ -1987,6 +1990,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         title: gt({ context: "verb, thread action" })`Rename`,
         image: "square.and.pencil",
       },
+      ...FORK_ROW_ITEMS,
     ];
     // iOS MenuView encodes only three menu levels, so More > Organize > group
     // submenu would lose its children there.
@@ -2144,6 +2148,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         onStartMultiSelect?.(thread);
         return;
       }
+      onForkRowAction(nativeEvent.event, thread);
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "group:new") addThreadToNewGroup(thread, m);
       if (nativeEvent.event === "group:remove") removeThreadFromGroup(thread, m);
@@ -2550,7 +2555,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             query={props.searchQuery ?? ""}
             selected={selected}
           />
-        ) : null
+        ) : (
+          waitingTexts
+        )
       }
     />
   );
@@ -2785,7 +2792,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 query={props.searchQuery ?? ""}
                 selected={selected}
               />
-            ) : null}
+            ) : (
+              waitingTexts
+            )}
           </View>
           {pinnedRow ? (
             <SymbolView

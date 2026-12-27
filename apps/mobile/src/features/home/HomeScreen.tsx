@@ -133,6 +133,7 @@ import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-sw
 import { FabTopContext, useFabScroll } from "./FabScrollContext";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
+import { useUnsentThreadKeys } from "../../fork/texts";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -567,6 +568,7 @@ export function HomeScreen(props: HomeScreenProps) {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     queuedThreadKeys,
+    unsentThreadKeys: useUnsentThreadKeys(selectedThreadKey),
     settledLimit: settledVisibleCount,
     now,
     pendingOrder,

@@ -35,6 +35,7 @@ import { filterSettingsSections, type SettingsSearchRow } from "./settings-searc
 import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
+import { ACCOUNTS_TITLE } from "../../fork/settingsPages";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -280,6 +281,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
     {
       title: gt`Agents`,
       rows: [
+        page("SettingsAccounts", "key", ACCOUNTS_TITLE),
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),

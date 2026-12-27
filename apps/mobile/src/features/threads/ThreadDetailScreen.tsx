@@ -28,6 +28,8 @@ import {
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
+import { ThreadNoteBar } from "../../fork/ThreadNoteBar";
+import { ThreadNotices } from "../../fork/ThreadNotices";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
@@ -2105,11 +2107,13 @@ function ThreadDetailBody(
                     >
                       <ThreadHandoffCard thread={props.selectedThread} />
                     </View>
-                    <UsageLimitRecoveryCard
-                      key={props.selectedThread.latestRun?.runId}
-                      thread={props.selectedThread}
-                      environmentId={props.environmentId}
-                    />
+                    <ThreadNotices thread={props.selectedThread}>
+                      <UsageLimitRecoveryCard
+                        key={props.selectedThread.latestRun?.runId}
+                        thread={props.selectedThread}
+                        environmentId={props.environmentId}
+                      />
+                    </ThreadNotices>
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}
                       maxHeight={pendingUserInputMaxHeight}
@@ -2262,6 +2266,17 @@ function ThreadDetailBody(
                         ) : null}
                       </Animated.View>
                     ) : null}
+                    {props.composerDraftKey === null ||
+                    composerSlotHidden ||
+                    isProviderSubagent ? null : (
+                      <ThreadNoteBar
+                        thread={{
+                          environmentId: props.environmentId,
+                          threadId: props.selectedThread.id,
+                        }}
+                        draftKey={props.composerDraftKey}
+                      />
+                    )}
                   </ComposerPanels>
                 </View>
 

@@ -5,6 +5,11 @@ import { mSource, msg, type Msg } from "gt-react-native";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 
+import {
+  ACCOUNTS_SEARCH_TERMS,
+  WAITS_SEARCH_TERMS,
+} from "@t3tools/client-runtime/fork/searchTerms";
+
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 
 /** What each page holds besides its row's label, so search finds a setting by its own name. */
@@ -197,6 +202,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`usage limits`,
     msg({ context: "settings search keyword" })`auto-resume`,
     msg({ context: "settings search keyword" })`thread behavior`,
+    WAITS_SEARCH_TERMS,
   ],
   SettingsFollowUp: [
     msg({ context: "settings search keyword" })`follow-ups`,
@@ -223,6 +229,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`restore`,
     msg({ context: "settings search keyword" })`unarchive`,
   ],
+  SettingsAccounts: [ACCOUNTS_SEARCH_TERMS],
   SettingsProviderAccounts: [
     msg("Show in Usage"),
     msg("Native sessions"),

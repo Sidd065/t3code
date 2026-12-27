@@ -5,6 +5,7 @@ import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
+import { newThreadAccount, useAccountsInLine } from "../../fork/newThreadAccount";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
@@ -356,6 +357,7 @@ export function NewTaskFlowProvider(
   const linkedEnvironments = useLinkedEnvironments(selectedProject?.environmentId ?? null);
   const storedStickyModelSelection = useStickyComposerModelSelection();
   const modelSelectionNow = useNowMinuteMs();
+  const accountsInLine = useAccountsInLine(selectedProject?.environmentId ?? null);
   const projectDefaults = useNewTaskProjectDefaults(selectedProject);
   const retryFailedProjectFile = useEffectEvent(projectDefaults.retryFailedProjectFile);
   const openFlowProject =
@@ -492,7 +494,7 @@ export function NewTaskFlowProvider(
     stickySelection: stickyModelSelection,
     modelOptions,
   });
-  const selectedModel = resolveNewThreadModelSelection({
+  const newThreadModel = resolveNewThreadModelSelection({
     defaultSelection: selectedDefaultModel,
     explicitSelection:
       draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
@@ -504,6 +506,14 @@ export function NewTaskFlowProvider(
     projectId: selectedProject?.id ?? null,
     now: modelSelectionNow,
   }).selection;
+  const selectedModel = newThreadAccount({
+    selection: newThreadModel,
+    isPickedByHand: draftModelSelection !== null,
+    inLine: accountsInLine,
+    projectId: selectedProject?.id ?? null,
+    config: selectedEnvironmentServerConfig,
+    now: modelSelectionNow,
+  });
   const selectedModelKey = selectedModel
     ? `${selectedModel.instanceId}:${selectedModel.model}`
     : null;

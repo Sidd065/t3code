@@ -53,6 +53,7 @@ import {
   useThreadListOnScreen,
 } from "../../state/threads";
 import { useThreadListShelfPreferences } from "./use-thread-list-shelf-preferences";
+import { useUnsentThreadKeys } from "../../fork/texts";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
@@ -410,6 +411,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     queuedThreadKeys,
+    unsentThreadKeys: useUnsentThreadKeys(selectedThreadKey),
     settledLimit: settledVisibleCount,
     now,
     pendingOrder,

@@ -143,6 +143,8 @@ import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
+import { ForkHost } from "./fork/ForkHost";
+import { installFork } from "./fork/installFork";
 
 import "../global.css";
 
@@ -298,6 +300,7 @@ const appServiceDisposers = [
   installAppUpdateChecks(),
   installStoreUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
+  installFork(),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
@@ -452,6 +455,7 @@ function AppContent() {
                 <Dialog.Host />
                 <ThreadArrangementHost />
                 <AccountSheetHost />
+                <ForkHost />
                 <ProjectChipIconRasterizer />
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>

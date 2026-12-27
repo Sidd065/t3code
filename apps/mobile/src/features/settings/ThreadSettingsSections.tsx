@@ -30,6 +30,7 @@ import {
   resolveMobileSettingsTargets,
   uniformMobileSetting,
 } from "./settings-scoped-server";
+import { WaitSettings } from "../../fork/WaitSettings";
 
 export function SettingsLabsRouteScreen() {
   const m = useMessages();
@@ -186,24 +187,26 @@ export function AutoSettleSettingsRows(props: {
   return (
     <View className="gap-6">
       {!projectSelected ? (
-        <SettingsSection title={gt`Usage limits`}>
-          <SettingsSwitchRow
-            icon="clock"
-            label={gt`Resume after usage limits`}
-            subtitle={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
-            value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
-            disabled={disabledFor("autoResumeLimitedThreads")}
-            onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
-          />
-          <SettingsSwitchRow
-            icon="clock"
-            label={gt`Snooze until limits reset`}
-            subtitle={gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}
-            value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
-            disabled={disabledFor("snoozeLimitedThreads")}
-            onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
-          />
-        </SettingsSection>
+        <WaitSettings>
+          <SettingsSection title={gt`Usage limits`}>
+            <SettingsSwitchRow
+              icon="clock"
+              label={gt`Resume after usage limits`}
+              subtitle={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
+              value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
+              disabled={disabledFor("autoResumeLimitedThreads")}
+              onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
+            />
+            <SettingsSwitchRow
+              icon="clock"
+              label={gt`Snooze until limits reset`}
+              subtitle={gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}
+              value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
+              disabled={disabledFor("snoozeLimitedThreads")}
+              onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
+            />
+          </SettingsSection>
+        </WaitSettings>
       ) : null}
       <SettingsSection title={gt`Auto-settle`}>
         <SettingsSwitchRow

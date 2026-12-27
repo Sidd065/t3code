@@ -1,0 +1,27 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+
+import { appAtomRegistry } from "../state/atom-registry";
+import { MoveThreadsSheet } from "./MoveThreadsSheet";
+import { moveSheetAtom, noteSheetAtom } from "./sheets";
+import { ThreadNoteSheet } from "./ThreadNoteSheet";
+
+/** The fork's sheets, above every screen. */
+export function ForkHost() {
+  const note = useAtomValue(noteSheetAtom);
+  const move = useAtomValue(moveSheetAtom);
+  return (
+    <>
+      {note === null ? null : (
+        <ThreadNoteSheet
+          key={scopedThreadKey(note.thread)}
+          request={note}
+          onClose={() => appAtomRegistry.set(noteSheetAtom, null)}
+        />
+      )}
+      {move === null ? null : (
+        <MoveThreadsSheet request={move} onClose={() => appAtomRegistry.set(moveSheetAtom, null)} />
+      )}
+    </>
+  );
+}

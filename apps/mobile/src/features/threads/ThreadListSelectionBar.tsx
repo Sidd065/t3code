@@ -46,6 +46,7 @@ import {
   type HardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { forkSelectionItems, onForkSelectionAction } from "../../fork/threadMenu";
 
 export interface BulkThreadListHandlers {
   readonly settleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
@@ -262,6 +263,7 @@ export function useThreadListSelection(input: {
   const selectionBar = selectionMode ? (
     <ThreadListSelectionBar
       plan={plan}
+      selectedThreads={selectedThreads}
       selectedCount={selectedThreads.length}
       visibleCount={input.visibleThreads.length}
       allVisibleSelected={allVisibleSelected}
@@ -304,6 +306,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 
 function ThreadListSelectionBar(props: {
   readonly plan: BulkThreadActionsPlan;
+  readonly selectedThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly selectedCount: number;
   readonly visibleCount: number;
   readonly allVisibleSelected: boolean;
@@ -451,6 +454,7 @@ function ThreadListSelectionBar(props: {
     ...(plan.markUnread.length > 0
       ? [{ id: "mark-unread", title: markUnreadLabel, image: "envelope.badge" }]
       : []),
+    ...forkSelectionItems(props.selectedThreads),
     ...(plan.primaryAction !== "archive" && plan.archive.length > 0
       ? [{ id: "archive", title: archiveLabel, image: "archivebox" }]
       : []),
@@ -481,6 +485,7 @@ function ThreadListSelectionBar(props: {
     else if (event === "archive") props.onArchive();
     else if (event === "delete") props.onDelete();
     else if (event.startsWith("snooze:")) handleSnoozeEvent(event);
+    else if (onForkSelectionAction(event, props.selectedThreads)) props.onCancel();
   };
 
   const countLabel =
