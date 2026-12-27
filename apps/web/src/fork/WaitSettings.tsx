@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { commitNumberFieldOnEnter } from "../components/settings/commitNumberFieldOnEnter";
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
+import type { SettingsSearchItem } from "../components/settings/settingsSearch";
 import {
   NumberField,
   NumberFieldDecrement,
@@ -100,6 +101,17 @@ function WaitControl({
 
 /** Whether these settings stand in for T3 Code's own ones about limits. */
 export const useHasWaitSettings = () => ownSettings(useForkMachines()) !== null;
+
+const REPLACED_SETTINGS: ReadonlySet<string> = new Set([
+  "auto-resume-limited-threads",
+  "snooze-limited-threads",
+  "fallback-model",
+]);
+
+export function useSearchItemsInUse(items: ReadonlyArray<SettingsSearchItem>) {
+  const isReplaced = useHasWaitSettings();
+  return isReplaced ? items.filter(({ id }) => !REPLACED_SETTINGS.has(id)) : items;
+}
 
 /** How long a thread that stopped waits for the owner, one time for each kind of stop. */
 export function WaitSettings() {

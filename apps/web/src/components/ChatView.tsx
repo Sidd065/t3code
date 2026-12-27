@@ -50,6 +50,7 @@ import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import { useNewThreadAccount } from "../fork/useNewThreadAccount";
 import { useThreadNotices } from "../fork/useThreadNotices";
 import {
   isThreadEnvironmentLocked,
@@ -1566,6 +1567,15 @@ export default function ChatView(props: ChatViewProps) {
     { modelSelectionExplicit: composerModelSelectionExplicit },
     threadHasStarted(activeThread),
   );
+  useNewThreadAccount({
+    draftId: isLocalDraftThread ? draftId : null,
+    environmentId,
+    projectId: activeThread?.projectId ?? null,
+    selection: composerSelectedModelSelection ?? activeThread?.modelSelection,
+    isPickedByHand: composerModelSelectionExplicit,
+    providers: providerStatuses,
+    settings,
+  });
   const selectedProviderByThreadId = composerModelSelectionApplies ? composerActiveProvider : null;
   // A handoff can start in the detail projection before the shell catches up.
   const composerThreadModelSelection =

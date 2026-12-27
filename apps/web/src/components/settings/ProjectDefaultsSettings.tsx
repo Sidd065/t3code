@@ -7,6 +7,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
+import { useHasWaitSettings } from "../../fork/WaitSettings";
 import { useClientSettings } from "../../hooks/useSettings";
 import {
   defaultModelSelectionsAreMixed,
@@ -56,6 +57,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const gt = useGT();
   const m = useMessages();
   const { scope, target, targets, connectedEnvironments } = useSettingsScope();
+  const hasAccountLists = useHasWaitSettings();
   const settings = useScopedSettings();
   const clientSettings = useClientSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -281,86 +283,87 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   );
 
-  const fallbackRow = !isProjectScope ? (
-    <SettingsRow
-      serverScoped
-      settingKeys={["fallbackModelSelection"]}
-      mixed={mixedFallback}
-      {...searchableSetting("fallback-model")}
-      description={gt`Used for new threads when the default model's provider is out of usage.`}
-      resetAction={
-        mixedFallback || settings.fallbackModelSelection !== null ? (
-          <SettingResetButton
-            ariaLabel={gt`Reset fallback model to default`}
-            onClick={() => updateSettings({ fallbackModelSelection: null })}
-          />
-        ) : null
-      }
-      control={
-        fallbackSelection ? (
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-            <ProviderModelPicker
-              environmentId={representative?.environmentId ?? null}
-              activeInstanceId={fallbackSelection.instanceId}
-              model={fallbackSelection.model}
-              lockedProvider={null}
-              instanceEntries={entries}
-              modelOptionsByInstance={fallbackModelOptions}
-              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              triggerAriaLabel={gt`Fallback model`}
-              {...(mixedFallback
-                ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
-                : settings.fallbackModelSelection === null
-                  ? { triggerLabel: gt({ context: "no fallback model" })`None` }
-                  : {})}
-              getModelDisabledReason={modelDisabledReason}
-              onInstanceModelChange={(instanceId, model) => {
-                const reason = modelDisabledReason(instanceId, model);
-                if (reason) {
-                  toastManager.add({
-                    type: "error",
-                    title: gt`Fallback model not saved`,
-                    description: reason,
-                  });
-                  return;
-                }
-                updateSettings({
-                  fallbackModelSelection: pickModelSelection(
-                    mixedFallback ? null : settings.fallbackModelSelection,
-                    instanceId,
-                    model,
-                  ),
-                });
-              }}
+  const fallbackRow =
+    !isProjectScope && !hasAccountLists ? (
+      <SettingsRow
+        serverScoped
+        settingKeys={["fallbackModelSelection"]}
+        mixed={mixedFallback}
+        {...searchableSetting("fallback-model")}
+        description={gt`Used for new threads when the default model's provider is out of usage.`}
+        resetAction={
+          mixedFallback || settings.fallbackModelSelection !== null ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset fallback model to default`}
+              onClick={() => updateSettings({ fallbackModelSelection: null })}
             />
-            {settings.fallbackModelSelection !== null && fallbackEntry && !mixedFallback ? (
-              <TraitsPicker
-                provider={fallbackEntry.driverKind}
-                models={fallbackEntry.models}
+          ) : null
+        }
+        control={
+          fallbackSelection ? (
+            <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+              <ProviderModelPicker
+                environmentId={representative?.environmentId ?? null}
+                activeInstanceId={fallbackSelection.instanceId}
                 model={fallbackSelection.model}
-                modelOptions={fallbackSelection.options ?? []}
-                allowPromptInjectedEffort={false}
+                lockedProvider={null}
+                instanceEntries={entries}
+                modelOptionsByInstance={fallbackModelOptions}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                onModelOptionsChange={(options) =>
+                triggerAriaLabel={gt`Fallback model`}
+                {...(mixedFallback
+                  ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
+                  : settings.fallbackModelSelection === null
+                    ? { triggerLabel: gt({ context: "no fallback model" })`None` }
+                    : {})}
+                getModelDisabledReason={modelDisabledReason}
+                onInstanceModelChange={(instanceId, model) => {
+                  const reason = modelDisabledReason(instanceId, model);
+                  if (reason) {
+                    toastManager.add({
+                      type: "error",
+                      title: gt`Fallback model not saved`,
+                      description: reason,
+                    });
+                    return;
+                  }
                   updateSettings({
-                    fallbackModelSelection: createModelSelection(
-                      fallbackSelection.instanceId,
-                      fallbackSelection.model,
-                      options,
+                    fallbackModelSelection: pickModelSelection(
+                      mixedFallback ? null : settings.fallbackModelSelection,
+                      instanceId,
+                      model,
                     ),
-                  })
-                }
+                  });
+                }}
               />
-            ) : null}
-          </div>
-        ) : (
-          <span className="text-sm text-muted-foreground">
-            <T>No providers available</T>
-          </span>
-        )
-      }
-    />
-  ) : null;
+              {settings.fallbackModelSelection !== null && fallbackEntry && !mixedFallback ? (
+                <TraitsPicker
+                  provider={fallbackEntry.driverKind}
+                  models={fallbackEntry.models}
+                  model={fallbackSelection.model}
+                  modelOptions={fallbackSelection.options ?? []}
+                  allowPromptInjectedEffort={false}
+                  triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  onModelOptionsChange={(options) =>
+                    updateSettings({
+                      fallbackModelSelection: createModelSelection(
+                        fallbackSelection.instanceId,
+                        fallbackSelection.model,
+                        options,
+                      ),
+                    })
+                  }
+                />
+              ) : null}
+            </div>
+          ) : (
+            <span className="text-sm text-muted-foreground">
+              <T>No providers available</T>
+            </span>
+          )
+        }
+      />
+    ) : null;
 
   return (
     <SettingsSection

@@ -44,7 +44,7 @@ const isRpcCommandError = Schema.is(RpcCommandError);
 const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
 
 const encodeAnswer = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const print = (value: unknown) => Effect.flatMap(encodeAnswer(value), Console.log);
+const print = (value: unknown) => Effect.flatMap(encodeAnswer(value ?? null), Console.log);
 
 type AnyCall = ReturnType<(typeof WsRpcGroup.requests)["get"]>;
 

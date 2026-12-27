@@ -18,7 +18,7 @@ import {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
-import { accountRoom, offersModel } from "@t3tools/shared/fork/accounts";
+import { offersModel, roomFor } from "@t3tools/shared/fork/accounts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -283,10 +283,8 @@ export const make = Effect.gen(function* () {
     const due = yield* dueAt(reason, input.since);
 
     const picked = rule?.move?.to ?? thread.modelSelection;
-    const target = rule?.move === undefined ? undefined : accountOf(accounts, picked.instanceId);
-    const isExpected =
-      target !== undefined &&
-      accountRoom(target, picked.model, present[target.instanceId], now).kind === "ready";
+    const choice = { accounts, lists, marks: present, now };
+    const isExpected = rule?.move !== undefined && roomFor(choice, picked)?.kind === "ready";
     const followed = Date.parse(present[instanceId]?.followUntil ?? "") > now;
     const cameFrom = isOwnContinuation(first.run)
       ? runs.find(({ id }) => id === first.run.manualContinuationOfRunId)?.providerInstanceId
@@ -301,7 +299,7 @@ export const make = Effect.gen(function* () {
       leavesAt: isExpected ? input.since : held ? null : followed || movesOn ? stop.at : due,
       plan: (leavesAt) =>
         goOnPlan({
-          now,
+          ...choice,
           failed,
           failedAt: stop.at,
           driver:
@@ -309,9 +307,6 @@ export const make = Effect.gen(function* () {
             account?.driver,
           pause: retryPause(input.row.length),
           picked,
-          accounts,
-          lists,
-          marks: present,
           rule,
           leavesAt,
         }),

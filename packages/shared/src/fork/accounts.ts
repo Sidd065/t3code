@@ -8,8 +8,11 @@ import {
   ForkAccountList,
   type ForkAccountMark,
   type ForkAccountMarks,
+  type ForkWhenAllUsedUp,
 } from "@t3tools/contracts/fork/accounts";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ForkSettings } from "@t3tools/contracts/fork/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 
@@ -23,7 +26,7 @@ export type AccountRoom =
   /** Without `until`, nobody named a reset. */
   | { readonly kind: "usedUp"; readonly until: number | null }
   | { readonly kind: "signedOut" }
-  /** Switched off, not installed, or without the model. */
+  /** Switched off, not installed, or without the model that another account has. */
   | { readonly kind: "unavailable" };
 
 /** The start values of a provider whose list nobody changed. */
@@ -74,7 +77,6 @@ export function accountRoom(
   if (!account.enabled || !account.installed || !isProviderAvailable(account)) {
     return { kind: "unavailable" };
   }
-  if (model !== null && !offersModel(account, model)) return { kind: "unavailable" };
   if (isSignedOut(account, mark, now)) return { kind: "signedOut" };
   const reported = limitedUntil(account, model, now);
   const refused = Date.parse((model === null ? undefined : mark?.usedUp?.[model]?.until) ?? "");
@@ -136,36 +138,87 @@ export function inOrder(
   return [...accounts].sort((a, b) => end(a) - end(b) || place(a) - place(b));
 }
 
+/** What decides which account a thread uses. */
 export interface AccountChoice {
-  /** The accounts of one provider, in any order. */
+  /** The accounts that the thread may use, of every provider. */
   readonly accounts: ReadonlyArray<ServerProvider>;
-  readonly list: ForkAccountList;
+  readonly lists: ForkSettings["accounts"];
   readonly marks: ForkAccountMarks;
-  readonly model: string;
   readonly now: number;
 }
 
-/** The first account of the list that has room for the model. */
-export const nextAccount = ({
-  accounts,
-  list,
-  marks,
-  model,
-  now,
-}: AccountChoice): ProviderInstanceId | undefined =>
-  inOrder(accounts, list, now).find(
-    (account) => accountRoom(account, model, marks[account.instanceId], now).kind === "ready",
+type Driver = ProviderDriverKind | undefined;
+
+const listOf = ({ lists }: AccountChoice, driver: Driver) =>
+  (driver === undefined ? undefined : lists[driver]) ?? DEFAULT_ACCOUNT_LIST;
+
+/** The provider's accounts for a model, in the order in which threads use them. */
+function accountsFor(choice: AccountChoice, driver: Driver, model: string) {
+  const all = choice.accounts.filter((account) => account.driver === driver);
+  const offering = all.filter((account) => offersModel(account, model));
+  // A thread can stay on a model that no account lists any more, and that can still work.
+  return inOrder(offering.length === 0 ? all : offering, listOf(choice, driver), choice.now);
+}
+
+const roomOf = ({ marks, now }: AccountChoice, account: ServerProvider, model: string) =>
+  accountRoom(account, model, marks[account.instanceId], now);
+
+/** Whether the picked account can take a turn now. Undefined: the thread may not use it. */
+export function roomFor(
+  choice: AccountChoice,
+  { instanceId, model }: ModelSelection,
+): AccountRoom | undefined {
+  const account = choice.accounts.find((candidate) => candidate.instanceId === instanceId);
+  if (account === undefined) return undefined;
+  return accountsFor(choice, account.driver, model).includes(account)
+    ? roomOf(choice, account, model)
+    : { kind: "unavailable" };
+}
+
+const nextAccount = (choice: AccountChoice, driver: Driver, model: string) =>
+  accountsFor(choice, driver, model).find(
+    (account) => roomOf(choice, account, model).kind === "ready",
   )?.instanceId;
 
+/** What has room now: the provider's next account, or what stands in when all are used up. */
+export function whatHasRoom(
+  choice: AccountChoice,
+  driver: Driver,
+  selection: ModelSelection,
+  whenAllUsedUp: ForkWhenAllUsedUp = listOf(choice, driver).whenAllUsedUp,
+): ModelSelection | null {
+  const next = nextAccount(choice, driver, selection.model);
+  if (next !== undefined) return { ...selection, instanceId: next };
+  if (whenAllUsedUp.type !== "goOn") return null;
+  const { driver: other, ...standIn } = whenAllUsedUp.standIn;
+  const instanceId = nextAccount(choice, other, standIn.model);
+  return instanceId === undefined ? null : { ...standIn, instanceId };
+}
+
 /** The account that has room again first, when one of them has a time for that. */
-export function firstReset({ accounts, list, marks, model, now }: AccountChoice) {
+export function firstReset(choice: AccountChoice, driver: Driver, model: string) {
   let first: { readonly instanceId: ProviderInstanceId; readonly at: number } | undefined;
-  for (const account of inOrder(accounts, list, now)) {
-    const room = accountRoom(account, model, marks[account.instanceId], now);
+  for (const account of accountsFor(choice, driver, model)) {
+    const room = roomOf(choice, account, model);
     if (room.kind !== "usedUp" || room.until === null) continue;
     if (first === undefined || room.until < first.at) {
       first = { instanceId: account.instanceId, at: room.until };
     }
   }
   return first;
+}
+
+/** Where a new thread starts when its account was not picked by hand. */
+export function selectionForNewThread(
+  choice: AccountChoice,
+  selection: ModelSelection,
+): ModelSelection {
+  const driver = choice.accounts.find(
+    ({ instanceId }) => instanceId === selection.instanceId,
+  )?.driver;
+  if (driver === undefined) return selection;
+  const first = whatHasRoom(choice, driver, selection);
+  if (first !== null) return first;
+  const instanceId = firstReset(choice, driver, selection.model)?.instanceId;
+  return instanceId === undefined ? selection : { ...selection, instanceId };
 }
