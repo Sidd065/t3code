@@ -290,9 +290,11 @@ export const make = Effect.gen(function* () {
     const cameFrom = waitActions.isOwnContinuation(first.run)
       ? runs.find(({ id }) => id === first.run.manualContinuationOfRunId)?.providerInstanceId
       : undefined;
-    // The thread left another account a moment ago, so it does not wait a second time.
-    const movesOn =
-      due !== null && cameFrom !== undefined && cameFrom !== instanceId && !workedBefore(first);
+    // The thread left another account a moment ago, or its first message was refused. Nothing is
+    // lost by a change then, so it does not wait.
+    const isNew = executedRuns(runs).at(-1)?.id === first.run.id;
+    const cameAlong = cameFrom !== undefined && cameFrom !== instanceId;
+    const movesOn = due !== null && (isNew || cameAlong) && !workedBefore(first);
     return {
       reason,
       leavesAt: isExpected ? input.since : held ? null : followed || movesOn ? stop.at : due,

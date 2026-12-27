@@ -83,6 +83,12 @@ const snapshotOf = (name: AccountName): ServerProvider => ({
   continuation: { groupKey: ACCOUNTS[name].continuationKey ?? name },
 });
 
+/** The agent got some work done, so the thread is no longer new when its account stops it. */
+export const works = (threadId: ThreadId, text = "long work"): Steps => [
+  ...Story.runningTurn(threadId, text),
+  Story.advance("2 minutes"),
+];
+
 /** The account refuses the turn because its limit is used up. */
 export const usedUp = (threadId: ThreadId, resetInMs?: number): Steps =>
   Story.emit(

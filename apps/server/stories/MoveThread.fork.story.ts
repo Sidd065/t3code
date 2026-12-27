@@ -11,6 +11,7 @@ import {
   resumesOn,
   selectionOf,
   usedUp,
+  works,
 } from "../testkit/ForkKit.ts";
 import { Provider, type Steps, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -58,7 +59,7 @@ describe("Fork: threads that the owner moves", () => {
     const { second } = story.providers;
     const t = Thread.ref("running");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       Story.when(Thread.queue(t, "next one", { modelSelection: selectionOf("first") })),
       move(t, toSecond!),
       pass("1 hour"),
@@ -83,7 +84,7 @@ describe("Fork: threads that the owner moves", () => {
     const { first } = story.providers;
     const t = Thread.ref("model");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       move(t, { ...toFirst!, model: CLAUDE_MODEL }),
       Story.advance("1 second"),
       Story.call(first.applyModelSelection, { threadId: t }),
@@ -122,7 +123,7 @@ describe("Fork: threads that the owner moves", () => {
     const { first, second } = story.providers;
     const [t, full] = [Thread.ref("used-up"), Thread.ref("full")];
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       usedUp(t, 3 * HOUR_MS),
       pass("1 minute"),
       move(t, toSecond!),
@@ -156,7 +157,7 @@ describe("Fork: threads that the owner moves", () => {
     const { story, move, pass, waits } = makeForkStory("move-back");
     const t = Thread.ref("back");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       move(t, toSecond!),
       pass("1 second"),
       waits(t, { reason: "move", inMinutes: null }),

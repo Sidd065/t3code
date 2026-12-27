@@ -10,6 +10,7 @@ import {
   opens,
   resumesOn,
   usedUp,
+  works,
 } from "../testkit/ForkKit.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -25,6 +26,7 @@ describe("Fork: threads do not wait for the owner without an end", () => {
       Story.when(Thread.delegate(parent, "review it", { as: child, completionWake: "always" })),
       Story.turnStarts(child),
       Story.emit(Provider.turnCompleted(parent)),
+      pass("2 minutes"),
       usedUp(child, 3 * HOUR_MS),
       pass("9 minutes"),
       hasNoResult(0),
@@ -52,12 +54,28 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     );
   });
 
+  it.effect("starts a delegated thread at once although its account is used up", () => {
+    const { story, pass } = makeForkStory("go-on-delegated-used-up");
+    const { first, second } = story.providers;
+    const [parent, one, two] = [Thread.ref("lead"), Thread.ref("one"), Thread.ref("two")];
+    return story(
+      Story.runningTurn(parent, "delegate two reviews"),
+      ...[one, two].flatMap((child) => [
+        Story.when(Thread.delegate(parent, "review it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /review it/, { provider: first }),
+        usedUp(child, 3 * HOUR_MS),
+        pass("1 second"),
+        resumesOn(child, second),
+      ]),
+    );
+  });
+
   it.effect("answers a question that nobody answered", () => {
     const { story, pass, act, waits } = makeForkStory("go-on-question");
     const { first } = story.providers;
     const [t, answered] = [Thread.ref("question"), Thread.ref("answered")];
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       asks(t, "ask"),
       pass("1 second"),
       waits(t, { reason: "agentQuestion", inMinutes: 10, step: { type: "answer" } }),
@@ -91,7 +109,7 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     const t = Thread.ref("setting");
     return story(
       settings({ waits: { agentQuestion: null } }),
-      Story.runningTurn(t, "long work"),
+      works(t),
       asks(t, "ask"),
       pass("3 days"),
       waits(t),
@@ -110,7 +128,7 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     const { first } = story.providers;
     const [full, careful] = [Thread.ref("full"), Thread.ref("careful")];
     return story(
-      Story.runningTurn(full, "long work"),
+      works(full),
       Story.emit(Provider.approvalRequest(full, { id: "full" })),
       pass("1 second"),
       Story.call(first.respondToRuntimeRequest, { threadId: full, decision: "accept" }),
@@ -158,7 +176,7 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     const { second } = story.providers;
     const t = Thread.ref("background");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       background(t, "python train.py"),
       usedUp(t, 3 * HOUR_MS),
       pass("1 second"),
@@ -174,7 +192,7 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     const { second } = story.providers;
     const t = Thread.ref("hidden-work");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       hiddenWork(),
       usedUp(t, 3 * HOUR_MS),
       pass("10 minutes"),
@@ -189,7 +207,7 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     const t = Thread.ref("background-ends");
     return story(
       settings({ waits: { backgroundCommand: null } }),
-      Story.runningTurn(t, "long work"),
+      works(t),
       background(t, "python train.py"),
       usedUp(t, 3 * HOUR_MS),
       pass("1 hour"),

@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
+import * as ForkFollowUp from "../fork/ForkFollowUp.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
@@ -393,6 +394,8 @@ const make = Effect.gen(function* () {
   const providers = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
   );
+  // The fork moves threads off a used-up account, so none is held here for its reset.
+  const movesThreads = Option.isSome(yield* Effect.serviceOption(ForkFollowUp.ForkFollowUp));
   const accounts = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
   const wake = yield* Queue.sliding<void>(1);
@@ -874,8 +877,8 @@ const make = Effect.gen(function* () {
     }),
     observe: Effect.fn("DelegateLaunches.observe")(function* (instanceId, item, context) {
       const timing = retryAt(item, context?.rateLimited === true, context?.timedRetries);
-      if (!timing) return;
-      const modelCooldown = context?.modelCooldown;
+      if (!timing || (movesThreads && "resetAt" in item)) return;
+      const modelCooldown = movesThreads ? undefined : context?.modelCooldown;
       const { at, until } = timing;
       const reset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
@@ -886,10 +889,11 @@ const make = Effect.gen(function* () {
       // Claude can report a known account limit alongside an undated model limit.
       if (restoring && !item.resetAt && instance?.driverKind !== "claudeAgent") return;
       const checkQuota =
-        restoring ||
-        reset > now ||
-        modelCooldown?.accountResetAt === null ||
-        (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
+        !movesThreads &&
+        (restoring ||
+          reset > now ||
+          modelCooldown?.accountResetAt === null ||
+          (!modelCooldown && "failure" in item && item.failure.class === "usage_limit"));
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));

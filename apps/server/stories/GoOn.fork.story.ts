@@ -11,6 +11,7 @@ import {
   resumesOn,
   selectionOf,
   usedUp,
+  works,
 } from "../testkit/ForkKit.ts";
 import { Provider, type Steps, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -28,7 +29,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
     const { first, second } = story.providers;
     const t = Thread.ref("journey");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       usedUp(t, 3 * HOUR_MS),
       pass("1 second"),
       waits(t, {
@@ -54,7 +55,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
       }),
       pass("108 minutes"),
       Story.runs(t, ["failed", "failed"]),
-      pass("2 minutes"),
+      pass("3 minutes"),
       resumesOn(t, first),
       Story.emit(Provider.turnCompleted(t)),
       pass("6 hours"),
@@ -70,7 +71,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
     const { second } = story.providers;
     const t = Thread.ref("once");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       usedUp(t, 3 * HOUR_MS),
       pass("5 minutes"),
       restart(Story.reconcile("startup")),
@@ -94,7 +95,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
     const { first } = story.providers;
     const t = Thread.ref("no-reset");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       rule(t, { pinned: true }),
       // It reports room, so the refusal can be a busy moment.
       usedUp(t),
@@ -124,7 +125,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
     const queue = (text: string) =>
       Story.when(Thread.queue(t, text, { modelSelection: selectionOf("first") }));
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       queue("next one"),
       queue("last one"),
       usedUp(t, 3 * HOUR_MS),
@@ -151,7 +152,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
     const { story, pass, waits } = makeForkStory(`go-on-not-${state}`);
     const t = Thread.ref(state);
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       usedUp(t, HOUR_MS),
       pass("1 minute"),
       Story.when(command(t)),
@@ -165,7 +166,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
     const { story, pass, waits } = makeForkStory("go-on-not-interrupted");
     const t = Thread.ref("interrupted");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       Story.when(Thread.queue(t, "later")),
       Story.when(Thread.interrupt(t, { holdQueue: true })),
       Story.turnInterrupts(t),
@@ -180,9 +181,9 @@ describe("Fork: threads that stopped go on by themselves", () => {
     const { second } = story.providers;
     const [a, b, c] = [Thread.ref("a"), Thread.ref("b"), Thread.ref("c")];
     return story(
-      Story.runningTurn(a, "work a"),
-      Story.runningTurn(b, "work b"),
-      Story.runningTurn(c, "work c"),
+      works(a, "work a"),
+      works(b, "work b"),
+      works(c, "work c"),
       usedUp(a, 3 * HOUR_MS),
       pass("8 minutes"),
       usedUp(b, 3 * HOUR_MS),
@@ -202,7 +203,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
     const { second } = story.providers;
     const t = Thread.ref("hold");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       usedUp(t, 3 * HOUR_MS),
       pass("1 second"),
       act(t, { type: "hold" }),
@@ -220,7 +221,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
     const { first, second } = story.providers;
     const t = Thread.ref("refused-message");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       usedUp(t, 3 * HOUR_MS),
       pass("6 minutes"),
       Story.when(Thread.send(t, "also this")),
@@ -256,7 +257,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
     );
     return story(
       signedInWith("old"),
-      Story.runningTurn(t, "work"),
+      works(t),
       refused,
       pass("1 second"),
       waits(t, { reason: "accountSignedOut", inMinutes: 10 }),
@@ -284,7 +285,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
           [ProviderDriverKind.make("claudeAgent")]: { whenAllUsedUp: { type: "goOn", standIn } },
         },
       }),
-      Story.runningTurn(t, "long work"),
+      works(t),
       usedUp(t, 3 * HOUR_MS),
       pass("1 second"),
       resumesOn(t, second),
@@ -306,7 +307,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
       Provider.turnFailed(t, { message: "Overloaded", code: "api_error_529" }),
     );
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       overloaded,
       pass("30 seconds"),
       goesOn(t, first),
@@ -329,7 +330,7 @@ describe("Fork: threads that stopped go on by themselves", () => {
     const { first } = story.providers;
     const t = Thread.ref("held-queue");
     return story(
-      Story.runningTurn(t, "long work"),
+      works(t),
       Story.when(Thread.queue(t, "next one", { modelSelection: selectionOf("first") })),
       restart(Story.reconcile("startup", { abortInFlightCalls: true })),
       Story.turnStarts(t, /./, { provider: first }),
