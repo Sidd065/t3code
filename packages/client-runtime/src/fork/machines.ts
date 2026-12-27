@@ -19,6 +19,7 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "../state/runtime.ts";
 import { sameData } from "../state/sameData.ts";
+import { settingsToCopy } from "./settings.ts";
 
 export interface ForkMachine extends ProvidersEnvironment {
   /** Null while the machine is offline or not read yet, and on a server without the fork. */
@@ -111,6 +112,12 @@ export function createForkMachineAtoms<R, E>(
     }));
   }).pipe(Atom.withLabel("fork:machines"));
 
+  /** Empty while all machines that share their settings are in step. */
+  const settingsToCopyAtom = Atom.make((get) => settingsToCopy(get(machinesAtom))).pipe(
+    Atom.withEquality(sameData),
+    Atom.withLabel("fork:settings-to-copy"),
+  );
+
   const scheduler = createAtomCommandScheduler();
   const inTurn = {
     scheduler,
@@ -128,6 +135,7 @@ export function createForkMachineAtoms<R, E>(
     /** The waits of one thread. It changes only when they do. */
     threadWaitsAtom: (thread: ScopedThreadRef) => threadWaitsAtomFamily(threadKey(thread)),
     machinesAtom,
+    settingsToCopyAtom,
     updateSettings: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:fork:settings:update",
       tag: FORK_WS_METHODS.settingsUpdate,

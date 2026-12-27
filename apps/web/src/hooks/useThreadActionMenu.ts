@@ -50,6 +50,7 @@ import {
   readProjects,
   readThreadShell,
 } from "../state/entities";
+import { openMoveThreadsDialog } from "../fork/moveThreadsRequest";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
@@ -329,6 +330,9 @@ export function useThreadActionMenu(input: {
           if (toast) toastManager.add(toast);
           return;
         }
+        case "move-account":
+          openMoveThreadsDialog({ type: "threads", threads: [thread] });
+          return;
         case "mark-unread":
           markThreadUnread(threadRef);
           return;

@@ -275,6 +275,8 @@ import {
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
+import { MOVE_ACCOUNT_ITEM, moveAccountsItem } from "../fork/moveAccountMenu";
+import { openMoveThreadsDialog } from "../fork/moveThreadsRequest";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
@@ -3151,6 +3153,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     },
                   ]
                 : []),
+              { ...moveAccountsItem(count), disabled: !canOperateThreads(selectedThreads) },
               ...(groups
                 ? buildGroupMenuItems(
                     {
@@ -3206,6 +3209,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         else if (clicked.value === "group")
           openThreadGroupDialog({ kind: "add", threads: selectedThreads });
         else void setThreadGroups(ungrouped(selectedThreads));
+        return;
+      }
+      if (clicked.value === MOVE_ACCOUNT_ITEM.id) {
+        clearSelection();
+        openMoveThreadsDialog({ type: "threads", threads: selectedThreads });
         return;
       }
       if (clicked.value?.startsWith("snooze:")) {
@@ -3543,6 +3551,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
           case "rename":
             startThreadRename(threadRef, thread.title);
+            return;
+          case "move-account":
+            openMoveThreadsDialog({ type: "threads", threads: [thread] });
             return;
           case "share-guest":
             openGuestShareDialog(threadRef);

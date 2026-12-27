@@ -24,8 +24,10 @@ import {
   SquareArrowOutUpRightIcon,
   TimerIcon,
   Trash2Icon,
+  UserPlusIcon,
 } from "lucide-react";
 
+import { MOVE_ACCOUNT_SEARCH_TERMS } from "../fork/moveAccountMenu";
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
   ADDON_ICON_CLASS,
@@ -57,6 +59,7 @@ const ICONS: Record<string, LucideIcon> = {
   "square-arrow-out-up-right": SquareArrowOutUpRightIcon,
   timer: TimerIcon,
   trash: Trash2Icon,
+  "user-plus": UserPlusIcon,
 };
 
 // The palette has its own rows for these, and no inline title editor for rename.
@@ -68,6 +71,7 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
 
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
+  "move-account": MOVE_ACCOUNT_SEARCH_TERMS,
 };
 
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
