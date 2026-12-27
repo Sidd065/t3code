@@ -1,0 +1,140 @@
+/** What the servers of the fork know, for web and phone, and the calls that change it. */
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ForkAccountMarks, ForkThreadRules } from "@t3tools/contracts/fork/accounts";
+import { FORK_WS_METHODS } from "@t3tools/contracts/fork/rpc";
+import type { ForkSettings } from "@t3tools/contracts/fork/settings";
+import type { ForkWait } from "@t3tools/contracts/fork/waits";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+
+import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { matrixEnvironmentIds } from "../environmentMatrix.ts";
+import { createProvidersEnvironmentsAtom, type ProvidersEnvironment } from "../providersMatrix.ts";
+import {
+  createAtomCommandScheduler,
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "../state/runtime.ts";
+
+export interface ForkMachine extends ProvidersEnvironment {
+  /** Null while the machine is offline or not read yet, and on a server without the fork. */
+  readonly settings: ForkSettings | null;
+  readonly marks: ForkAccountMarks;
+}
+
+const NO_MARKS: ForkAccountMarks = {};
+const NO_RULES: ForkThreadRules = {};
+const NO_WAITS: ReadonlyArray<ForkWait> = [];
+
+export function createForkMachineAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  sources: Parameters<typeof createProvidersEnvironmentsAtom>[0],
+) {
+  const hasForkAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const config = get(sources.presentationsAtom).get(environmentId)?.serverConfig;
+      return (config?.environment.capabilities.fork ?? 0) >= 1;
+    }).pipe(Atom.withLabel(`fork:runs:${environmentId}`)),
+  );
+  /** An older server or one of T3 Code itself does not know the call, so it is never asked. */
+  const valueAtomFamily = <A, B>(
+    label: string,
+    empty: B,
+    subscription: (target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: {};
+    }) => Atom.Atom<AsyncResult.AsyncResult<A, unknown>>,
+  ) =>
+    Atom.family((environmentId: EnvironmentId) =>
+      Atom.make((get): A | B =>
+        get(hasForkAtom(environmentId))
+          ? Option.getOrElse(
+              AsyncResult.value(get(subscription({ environmentId, input: {} }))),
+              () => empty,
+            )
+          : empty,
+      ).pipe(Atom.withLabel(`fork:${label}:${environmentId}`)),
+    );
+
+  const settingsAtom = valueAtomFamily(
+    "settings",
+    null,
+    createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:fork:settings",
+      tag: FORK_WS_METHODS.settingsSubscribe,
+    }),
+  );
+  const marksAtom = valueAtomFamily(
+    "accounts",
+    NO_MARKS,
+    createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:fork:accounts",
+      tag: FORK_WS_METHODS.accountsSubscribe,
+    }),
+  );
+  const rulesAtom = valueAtomFamily(
+    "threads",
+    NO_RULES,
+    createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:fork:threads",
+      tag: FORK_WS_METHODS.threadsSubscribe,
+    }),
+  );
+  const waitsAtom = valueAtomFamily(
+    "waits",
+    NO_WAITS,
+    createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:fork:waits",
+      tag: FORK_WS_METHODS.waitsSubscribe,
+    }),
+  );
+
+  const environmentsAtom = createProvidersEnvironmentsAtom(sources);
+  /** Every machine that is switched on in the client, the offline ones included. */
+  const machinesAtom = Atom.make((get): ReadonlyArray<ForkMachine> => {
+    const ids = matrixEnvironmentIds(get(sources.presentationsAtom), null);
+    return get(environmentsAtom(JSON.stringify(ids))).map((environment) => ({
+      ...environment,
+      settings: environment.online ? get(settingsAtom(environment.environmentId)) : null,
+      marks: get(marksAtom(environment.environmentId)),
+    }));
+  }).pipe(Atom.withLabel("fork:machines"));
+
+  const scheduler = createAtomCommandScheduler();
+  const inTurn = {
+    scheduler,
+    concurrency: {
+      mode: "serial",
+      key: ({ environmentId }: { readonly environmentId: EnvironmentId }) => environmentId,
+    },
+  } as const;
+  return {
+    hasForkAtom,
+    settingsAtom,
+    marksAtom,
+    rulesAtom,
+    waitsAtom,
+    machinesAtom,
+    updateSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:settings:update",
+      tag: FORK_WS_METHODS.settingsUpdate,
+      ...inTurn,
+    }),
+    updateThreads: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:threads:update",
+      tag: FORK_WS_METHODS.threadsUpdate,
+      ...inTurn,
+    }),
+    moveThreads: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:threads:move",
+      tag: FORK_WS_METHODS.threadsMove,
+      ...inTurn,
+    }),
+    act: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:waits:act",
+      tag: FORK_WS_METHODS.waitsAct,
+      ...inTurn,
+    }),
+  };
+}
