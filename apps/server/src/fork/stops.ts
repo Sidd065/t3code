@@ -1,5 +1,6 @@
 /** Reads from the stored runs of a thread what stopped it, and how often in a row. */
 import type {
+  OrchestrationV2ProviderFailure,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -40,6 +41,24 @@ export const executedRuns = (runs: ReadonlyArray<OrchestrationV2Run>) =>
 /** The account has to change, or its limit or its sign-in. */
 const isRefusal = (kind: StopKind) => kind === "usedUp" || kind === "signedOut";
 
+/** One account of Pi holds several services, and a refused key says nothing about the others. */
+const hasServices = (account: ServerProvider | undefined) =>
+  account?.models.some(({ subProvider }) => subProvider !== undefined) === true;
+
+function kindOf(
+  failure: OrchestrationV2ProviderFailure,
+  run: OrchestrationV2Run,
+  resetAt: number | null,
+  account: ServerProvider | undefined,
+  now: number,
+): StopKind {
+  const kind = failureKind(failure);
+  if (kind === "signedOut" && hasServices(account)) return "unclear";
+  if (kind !== "usedUp" || resetAt !== null || account === undefined) return kind;
+  const room = accountRoom(account, run.modelSelection.model, undefined, now);
+  return room.kind === "ready" ? "busy" : kind;
+}
+
 function stopOf(
   run: OrchestrationV2Run,
   items: ReadonlyArray<OrchestrationV2TurnItem>,
@@ -51,16 +70,7 @@ function stopOf(
   const at = DateTime.toEpochMillis(run.completedAt);
   const reset = Date.parse(failure.resetAt ?? "");
   const resetAt = reset > at ? reset : null;
-  const kind = failureKind(failure);
-  const reportsRoom =
-    account !== undefined &&
-    accountRoom(account, run.modelSelection.model, undefined, now).kind === "ready";
-  return {
-    run,
-    at,
-    resetAt,
-    kind: kind === "usedUp" && resetAt === null && reportsRoom ? "busy" : kind,
-  };
+  return { run, at, resetAt, kind: kindOf(failure, run, resetAt, account, now) };
 }
 
 /** Whether the agent got some work done before it stopped. */
