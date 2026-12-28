@@ -1,10 +1,15 @@
+import { linkOrigins } from "@t3tools/client-runtime/fork/machineUrls";
+import { setLinkOrigins } from "@t3tools/shared/fork/ownLinks";
 import { useEffect } from "react";
 
+import { environmentCatalog } from "../connection/catalog";
 import { usePendingUserInputAnswers } from "../questionAttachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { MoveThreadsDialogHost } from "./MoveThreadsDialog";
 import { forkMachines } from "./state";
 import { forkTexts, startForkTexts } from "./texts";
+
+setLinkOrigins(linkOrigins(() => appAtomRegistry.get(environmentCatalog.catalogValueAtom)));
 
 /** What the fork keeps open next to every page. */
 export function ForkHost() {

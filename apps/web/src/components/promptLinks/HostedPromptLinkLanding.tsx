@@ -15,6 +15,7 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
+import { ownLinkAppPath } from "~/fork/ownLinkPage";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { isHostedStaticApp } from "~/hostedPairing";
 import { useEnvironments } from "~/state/environments";
@@ -132,7 +133,7 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
   const appPath =
     enabled && isHostedStaticApp()
       ? promptLinkAppPath(new URL(href, window.location.origin).href, window.location.origin)
-      : null;
+      : ownLinkAppPath(href);
   // Continue here holds until the link leaves the URL: the /threads/ redirect re-encodes it.
   if (appPath === null && continued) setContinued(false);
   if (appPath === null || continued) return null;

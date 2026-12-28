@@ -1,6 +1,9 @@
+import { linkOrigins } from "@t3tools/client-runtime/fork/machineUrls";
 import type { SavedTexts } from "@t3tools/client-runtime/fork/textSync";
+import { setLinkOrigins } from "@t3tools/shared/fork/ownLinks";
 import { File, Paths } from "expo-file-system";
 
+import { environmentCatalog } from "../connection/catalog";
 import { isAppActive, subscribeAppState } from "../lib/appState";
 import { writeFileAtomically } from "../lib/atomic-file";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
@@ -47,6 +50,7 @@ function watchAnswers() {
 
 /** What the fork does for as long as the app runs. */
 export function installFork() {
+  setLinkOrigins(linkOrigins(() => appAtomRegistry.get(environmentCatalog.catalogValueAtom)));
   const stops = [forkMachines.keepInStep(appAtomRegistry), watchAnswers(), startNotifications()];
   let isOver = false;
   // Before that, every unsent message on this phone would look like a deleted one.

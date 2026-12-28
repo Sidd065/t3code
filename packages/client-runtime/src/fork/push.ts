@@ -8,10 +8,8 @@ import { FORK_WS_METHODS } from "@t3tools/contracts/fork/rpc";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { connectionRoutes, routeHttpBaseUrl, routeKeepsItsHost } from "../connection/routes.ts";
 import type { EnvironmentCatalogState } from "../state/connections.ts";
 import {
   atomCommandFailureMessage,
@@ -20,6 +18,7 @@ import {
   runAtomCommand,
 } from "../state/runtime.ts";
 import { sameData } from "../state/sameData.ts";
+import { machineUrls } from "./machineUrls.ts";
 
 export interface PushMachine {
   readonly id: EnvironmentId;
@@ -111,16 +110,6 @@ export function pushRegistrar(options: {
   };
 }
 
-/** Addresses that reach the machine from everywhere come first. The others help at home. */
-function answerUrls(entry: ConnectionCatalogEntry): ReadonlyArray<string> {
-  const routes = connectionRoutes(entry);
-  const ordered = [
-    ...routes.filter(routeKeepsItsHost),
-    ...routes.filter((route) => !routeKeepsItsHost(route)),
-  ];
-  return [...new Set(ordered.map(routeHttpBaseUrl).filter((url) => url !== null))];
-}
-
 export function createForkPush<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   sources: {
@@ -139,7 +128,7 @@ export function createForkPush<R, E>(
     const { isReady, entries } = get(sources.catalogValueAtom);
     if (!isReady) return null;
     return [...entries].flatMap(([id, entry]) =>
-      entry.enabled ? [{ id, name: entry.target.label, urls: answerUrls(entry) }] : [],
+      entry.enabled ? [{ id, name: entry.target.label, urls: machineUrls([entry]) }] : [],
     );
   }).pipe(Atom.withEquality(sameData), Atom.withLabel("fork:push:machines"));
 
