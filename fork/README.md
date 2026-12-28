@@ -85,6 +85,16 @@ On a Linux machine, as the user who runs the agents:
 
 Then open Settings → Accounts on any device. Accounts that the new machine lacks have a button that adds them; it asks for the token again, because tokens never leave a machine.
 
+## Share links
+
+T3 Code's own guest links are off. Ours use its page, its routes and its service, and each guest gets an instance of that service that reads through `guestWorld`. When T3 Code changes something there, these have to stay true:
+
+- A guest reaches one thread, by a link that still holds, and nothing else on the machine. The address for links lets through what the guest page loads and no other path.
+- "Messages only" is a list of what may pass, so new things of T3 Code stay hidden by themselves. "Everything" is the thread as it is, without what is left out in `guestRecords`: what the owner wrote but did not send, other guests, and what the owner keeps beside the thread.
+- What guests wrote never reaches an account that only its owner may use. A link can only skip the owner on OpenRouter and on own servers. That is asked again when the turn starts, because the thread can have another account by then, and a guest's failed turn does not move to such an account without a tap.
+- Guests' messages wait on the thread in a share of T3 Code that no link leads to, so its apps show them.
+- What guests write is cleaned of invisible signs, its pictures become links, and the agent reads who wrote it. Limits hold for the link and not only for the guest, because anybody can join again under another name.
+
 ## Where things are
 
 | What                                | Server                     | Shared by web and phone                                           | Web                | Phone                        |
