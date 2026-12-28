@@ -2,6 +2,9 @@
  * Installs a newer release by itself once nothing runs on this machine. T3 Code does the update,
  * with a copy of the database and a way back. The phone and the desktop app only offer theirs.
  */
+import type { ServerSelfUpdateProgressStage } from "@t3tools/contracts/server";
+import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -48,25 +51,38 @@ export const layer = Layer.effectDiscard(
     const isInUse = Effect.gen(function* () {
       const open = yield* terminals.listMetadata;
       const agents = yield* registry.getProviders;
+      const since = DateTime.formatIso(DateTime.subtractDuration(yield* DateTime.now, QUIET));
       return (
-        open.some(({ hasRunningSubprocess }) => hasRunningSubprocess) ||
+        open.some(
+          ({ hasRunningSubprocess, updatedAt }) => hasRunningSubprocess || updatedAt > since,
+        ) ||
         // T3 Code installs a new version of an agent's program.
         agents.some(({ updateState }) => updateState?.status === "running")
       );
     });
 
+    /** The download can take minutes, in which someone may have opened a terminal. */
+    const stopIfInUse = Effect.fnUntraced(function* (stage: ServerSelfUpdateProgressStage) {
+      if (stage === "installing" && (yield* isInUse)) return yield* Effect.interrupt;
+    });
+
     const installNewest = Effect.fn("ForkUpdates.installNewest")(function* () {
-      const version = yield* resolveNewestVersion("stable");
-      if (compareExactServiceVersions(version, packageJson.version) <= 0) return;
-      if ((yield* tried.get).version === version || (yield* isInUse)) return;
-      const remember = () => tried.modify(() => ({ version })).pipe(Effect.ignore({ log: true }));
+      const targetVersion = yield* resolveNewestVersion("stable");
+      if (compareExactServiceVersions(targetVersion, packageJson.version) <= 0) return;
+      if ((yield* tried.get).version === targetVersion || (yield* isInUse)) return;
+      const remember = () =>
+        tried.modify(() => ({ version: targetVersion })).pipe(Effect.ignore({ log: true }));
       yield* selfUpdate
-        .update({ targetVersion: version }, undefined, remember)
+        .update({ targetVersion }, stopIfInUse, remember)
         .pipe(Effect.tapError(({ cause }) => (isRefused(cause) ? remember() : Effect.void)));
     });
 
     const keepUpToDate = installNewest().pipe(
-      Effect.catchCause((cause) => Effect.logWarning("fork.update-failed", { cause })),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Effect.logWarning("fork.update-failed", { cause }),
+      ),
       Effect.repeat(Schedule.spaced(CHECK_AGAIN)),
       Effect.delay(QUIET),
     );
