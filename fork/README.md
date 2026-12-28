@@ -35,7 +35,8 @@ Wait two or three days after a stable release. T3 Code often follows up with a f
 5. `fork/check.sh`, about 4 minutes.
 6. `fork/release.sh <version>`. It stops when T3 Code changed a place that `fork/brand.mjs` names, or when its name is left somewhere.
 7. Try the finished server with a copy of a real database, in a home folder without sign-ins, so that no agent can start: `t3 serve --base-dir <copy>`. Open a few long threads.
-8. Report: what is new in T3 Code, what changed for us, what the checks said, what you could not check. Then ask whether to publish, and wait.
+8. Install the finished phone app on a phone, open it and connect it to that server. The build starts everything except this one, so only you can see that it opens.
+9. Report: what is new in T3 Code, what changed for us, what the checks said, what you could not check. Then ask whether to publish, and wait.
 
 ## Versions
 

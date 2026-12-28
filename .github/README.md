@@ -59,7 +59,7 @@ Besides that, the programs contact:
 
 | Address                                                                                                | What for                                                                                        |
 | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `github.com`, `api.github.com`                                                                         | New versions of this app                                                                        |
+| `github.com`, `api.github.com`                                                                         | New versions of this app. `cloudflared` for your tunnel, if the machine has none or an old one  |
 | `raw.githubusercontent.com`                                                                            | The names of new models, and the price list for the usage page                                  |
 | `api.anthropic.com`, `chatgpt.com`                                                                     | What is left of your accounts                                                                   |
 | `registry.npmjs.org`, `releases.openai.com`, `downloads.claude.ai` and those of other installed agents | New versions of the agents. Can be turned off in Settings                                       |

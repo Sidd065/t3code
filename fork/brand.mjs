@@ -341,7 +341,11 @@ const EDITS = [
   [
     "apps/mobile/app.config.ts",
     ['  owner: "pingdotgg",\n', ""],
-    ['      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",\n', ""],
+    // Without any number, its error reporter stops the app at the start, although it sends nothing.
+    [
+      'projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454"',
+      'projectId: "00000000-0000-0000-0000-000000000000"',
+    ],
   ],
 
   // The desktop app beside agentc's and beside T3 Code's.

@@ -146,6 +146,7 @@ import { perfProbe } from "./features/development/perf-probe-hooks";
 import { ForkHost } from "./fork/ForkHost";
 import { installFork } from "./fork/installFork";
 import { setPageOnScreen } from "./fork/notifications";
+import { takePairingLink } from "./fork/pairingLink";
 
 import "../global.css";
 
@@ -161,6 +162,7 @@ const linkingConfig = {
 } as const;
 
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
+  if (takePairingLink(path)) return undefined;
   return Function.pipe(
     getStateFromPath(path, options),
     (state) => restoreDraftLinkState(state, path),
