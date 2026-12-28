@@ -41,12 +41,20 @@ export const projectRemovalQuestion = (question: string, keepsDeleted: boolean) 
     ? `${question}\nIts threads in Recently deleted are deleted for good too.`
     : question;
 
-export const DELETED_THREADS_LIST = {
+/** The page with all that can come back. */
+export const RECENTLY_DELETED = {
   title: "Recently deleted",
-  detail: `You can restore a thread for ${FORK_TRASH_DAYS} days. After that it is deleted for good.`,
   empty: {
-    title: "No deleted threads",
-    detail: `Threads you delete stay here for ${FORK_TRASH_DAYS} days and can be restored.`,
+    title: "Nothing deleted",
+    detail: `Threads and files you delete stay here for ${FORK_TRASH_DAYS} days and can be restored.`,
+  },
+  threads: {
+    title: "Threads",
+    detail: `You can restore a thread for ${FORK_TRASH_DAYS} days. After that it is deleted for good.`,
+  },
+  files: {
+    title: "Files",
+    detail: `What you deleted or replaced in the file list. After ${FORK_TRASH_DAYS} days it is deleted for good.`,
   },
 };
 

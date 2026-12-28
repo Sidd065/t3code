@@ -9,7 +9,7 @@ import {
   sourceControlClients,
   type SourceControlDefinition,
 } from "@t3tools/client-runtime/source-control-clients";
-import { DELETED_THREADS_LIST } from "@t3tools/client-runtime/fork/trash";
+import { RECENTLY_DELETED } from "@t3tools/client-runtime/fork/trash";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { mSource, msg, useMessages, type Msg } from "gt-react";
@@ -135,7 +135,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/archived": msg({
     context: "noun, settings page of archived threads",
   })`Archive`,
-  "/settings/deleted": DELETED_THREADS_LIST.title,
+  "/settings/deleted": RECENTLY_DELETED.title,
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */

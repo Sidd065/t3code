@@ -11,6 +11,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
+import { type FilePanel, FileRowMenu } from "../../fork/FileMenu";
 import { cn } from "../../lib/cn";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
 import {
@@ -51,11 +52,12 @@ const FileTreeRow = memo(function FileTreeRow(props: {
   readonly expanded: boolean;
   readonly loading: boolean;
   readonly handlers: FileTreeRowHandlers;
+  readonly panel: FilePanel | undefined;
 }) {
   const { path, name, kind, handlers } = props;
   const gt = useGT();
 
-  return (
+  const row = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={path}
@@ -107,6 +109,11 @@ const FileTreeRow = memo(function FileTreeRow(props: {
       ) : null}
     </Pressable>
   );
+  return (
+    <FileRowMenu panel={props.panel} path={path} kind={kind}>
+      {row}
+    </FileRowMenu>
+  );
 });
 
 export function FileTreeBrowser(props: {
@@ -129,6 +136,8 @@ export function FileTreeBrowser(props: {
   readonly onRefresh: () => void;
   readonly onSelectFile: (path: string) => void;
   readonly bottomPadding?: number;
+  /** For the menus of the rows. */
+  readonly panel?: FilePanel | undefined;
 }) {
   const { expandedPaths, setExpandedPaths } = props;
   const gt = useGT();
@@ -242,10 +251,11 @@ export function FileTreeBrowser(props: {
       }
       loading={loadingDirectories.has(item.node.path)}
       handlers={rowHandlers}
+      panel={props.panel}
     />
   );
 
-  const extraData = { expandedPaths, loadingDirectories, selectedPath };
+  const extraData = { expandedPaths, loadingDirectories, selectedPath, panel: props.panel };
 
   // Keep the list as direct screen content so UIKit can apply header insets.
   return (

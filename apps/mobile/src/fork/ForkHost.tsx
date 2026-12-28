@@ -4,12 +4,13 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { appAtomRegistry } from "../state/atom-registry";
 import { appUpdateAtom } from "./appUpdate";
 import { AppUpdateSheet } from "./AppUpdateSheet";
+import { FileNotices } from "./FileNotices";
 import { MoveThreadsSheet } from "./MoveThreadsSheet";
 import { ShareSheet } from "./ShareSheet";
 import { moveSheetAtom, noteSheetAtom, shareSheetAtom } from "./sheets";
 import { ThreadNoteSheet } from "./ThreadNoteSheet";
 
-/** The fork's sheets, above every screen. */
+/** The fork's sheets and notices, above every screen. */
 export function ForkHost() {
   const note = useAtomValue(noteSheetAtom);
   const move = useAtomValue(moveSheetAtom);
@@ -35,6 +36,7 @@ export function ForkHost() {
         />
       )}
       {update === null ? null : <AppUpdateSheet update={update} />}
+      <FileNotices />
     </>
   );
 }

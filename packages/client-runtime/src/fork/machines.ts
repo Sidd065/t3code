@@ -6,6 +6,7 @@ import type {
   ForkThreadRule,
   ForkThreadRules,
 } from "@t3tools/contracts/fork/accounts";
+import type { ForkDeletedFile } from "@t3tools/contracts/fork/files";
 import { FORK_WS_METHODS } from "@t3tools/contracts/fork/rpc";
 import type { ForkSettings } from "@t3tools/contracts/fork/settings";
 import type { ForkShare, ForkShares } from "@t3tools/contracts/fork/shares";
@@ -29,6 +30,8 @@ import {
 import { sameData } from "../state/sameData.ts";
 import { accountNews } from "./accountNews.ts";
 import { answeringSignal } from "./answering.ts";
+import type { FileCommands } from "./fileCalls.ts";
+import { FILES_LEVEL } from "./files.ts";
 import { settingsToCopy } from "./settings.ts";
 import { linksOfThread, SHARES_LEVEL } from "./shares.ts";
 import { TRASH_LEVEL } from "./trash.ts";
@@ -47,11 +50,14 @@ export interface SharingMachine extends Pick<ForkMachine, "environmentId" | "lab
 export interface TrashMachine extends MatrixEnvironment {
   /** Null while the machine is not connected or not read yet. */
   readonly deleted: ReadonlyArray<ForkDeletedThread> | null;
+  /** The same for files. An older server has none. */
+  readonly files: ReadonlyArray<ForkDeletedFile> | null;
 }
 
 const NO_MARKS: ForkAccountMarks = {};
 const NO_RULES: ForkThreadRules = {};
 const NO_WAITS: ReadonlyArray<ForkWait> = [];
+const NO_FILES: ReadonlyArray<ForkDeletedFile> = [];
 const NO_LINKS_ATOM = Atom.make((): ReadonlyArray<ForkShare> => []);
 const NO_RULE_ATOM = Atom.make((): ForkThreadRule | undefined => undefined);
 
@@ -237,12 +243,76 @@ export function createForkMachineAtoms<R, E>(
     }),
     keepsDeletedAtom,
   );
+
+  /** Apart from the rest, because a folder can be large and its disk slow. */
+  const filesInTurn = {
+    scheduler: createAtomCommandScheduler(),
+    concurrency: inTurn.concurrency,
+  };
+  const fileCommands: FileCommands = {
+    createFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:files:create",
+      tag: FORK_WS_METHODS.filesCreate,
+      ...filesInTurn,
+    }),
+    moveFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:files:move",
+      tag: FORK_WS_METHODS.filesMove,
+      ...filesInTurn,
+    }),
+    deleteFiles: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:files:delete",
+      tag: FORK_WS_METHODS.filesDelete,
+      ...filesInTurn,
+    }),
+    restoreFiles: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:deleted-files:restore",
+      tag: FORK_WS_METHODS.deletedFilesRestore,
+      ...filesInTurn,
+    }),
+    startUploads: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:uploads:start",
+      tag: FORK_WS_METHODS.uploadsStart,
+      ...filesInTurn,
+    }),
+    cancelUploads: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:uploads:cancel",
+      tag: FORK_WS_METHODS.uploadsCancel,
+      ...filesInTurn,
+    }),
+  };
+  const deleteFilesForGood = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:fork:deleted-files:delete",
+    tag: FORK_WS_METHODS.deletedFilesDelete,
+    ...filesInTurn,
+  });
+  const canChangeFilesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(levelAtom(environmentId)) >= FILES_LEVEL &&
+        get(deleteFilesForGood.permissionAtom(environmentId)),
+    ).pipe(Atom.withLabel(`fork:can-change-files:${environmentId}`)),
+  );
+  const deletedFilesAtom = valueAtomFamily(
+    "deleted-files",
+    null,
+    createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:fork:deleted-files",
+      tag: FORK_WS_METHODS.deletedFilesSubscribe,
+    }),
+    canChangeFilesAtom,
+  );
+
   /** Every machine that keeps deleted threads, or could, for all that is known without it. */
   const trashMachinesAtom = Atom.make((get): ReadonlyArray<TrashMachine> =>
     get(machinesAtom).flatMap(({ environmentId, label, machine, online }) => {
-      if (online && !get(keepsDeletedAtom(environmentId))) return [];
-      const deleted = online ? get(deletedAtom(environmentId)) : null;
-      return [{ environmentId, label, machine, online, deleted }];
+      const place = { environmentId, label, machine, online };
+      if (!online) return [{ ...place, deleted: null, files: null }];
+      if (!get(keepsDeletedAtom(environmentId))) return [];
+      const files = get(canChangeFilesAtom(environmentId))
+        ? get(deletedFilesAtom(environmentId))
+        : NO_FILES;
+      return [{ ...place, deleted: get(deletedAtom(environmentId)), files }];
     }),
   ).pipe(Atom.withEquality(sameData), Atom.withLabel("fork:trash-machines"));
   return {
@@ -311,6 +381,9 @@ export function createForkMachineAtoms<R, E>(
     }),
     keepsDeletedAtom,
     trashMachinesAtom,
+    canChangeFilesAtom,
+    fileCommands,
+    deleteFilesForGood,
     restoreDeleted: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:fork:trash:restore",
       tag: FORK_WS_METHODS.trashRestore,

@@ -1,4 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { DeletedThreadsPage } from "../fork/DeletedThreadsPage";
+import { RecentlyDeletedPage } from "../fork/RecentlyDeletedPage";
 
-export const Route = createFileRoute("/_chat/settings/deleted")({ component: DeletedThreadsPage });
+export const Route = createFileRoute("/_chat/settings/deleted")({ component: RecentlyDeletedPage });

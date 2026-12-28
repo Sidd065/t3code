@@ -36,7 +36,7 @@ import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
 import { ACCOUNTS_TITLE } from "../../fork/settingsPages";
-import { DELETED_THREADS_LIST } from "@t3tools/client-runtime/fork/trash";
+import { RECENTLY_DELETED } from "@t3tools/client-runtime/fork/trash";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -327,7 +327,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         page("SettingsLabs", "flask", gt`Labs`),
         page("SettingsAbout", "info.circle", gt`About`),
         page("SettingsArchive", "archivebox", gt`Archive`),
-        page("SettingsDeleted", "trash", DELETED_THREADS_LIST.title),
+        page("SettingsDeleted", "trash", RECENTLY_DELETED.title),
       ],
     },
   ];

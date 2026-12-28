@@ -7,7 +7,7 @@ import type { MessageResolver } from "../../i18n/messages";
 
 import {
   ACCOUNTS_SEARCH_TERMS,
-  DELETED_THREADS_SEARCH_TERMS,
+  RECENTLY_DELETED_SEARCH_TERMS,
   SHARED_LINKS_SEARCH_TERMS,
   WAITS_SEARCH_TERMS,
 } from "@t3tools/client-runtime/fork/searchTerms";
@@ -232,7 +232,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`restore`,
     msg({ context: "settings search keyword" })`unarchive`,
   ],
-  SettingsDeleted: [DELETED_THREADS_SEARCH_TERMS],
+  SettingsDeleted: [RECENTLY_DELETED_SEARCH_TERMS],
   SettingsAccounts: [ACCOUNTS_SEARCH_TERMS],
   SettingsProviderAccounts: [
     msg("Show in Usage"),

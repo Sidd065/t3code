@@ -160,6 +160,8 @@ export function Host() {
       inputInitialValue={
         presented.kind === "text-input" ? presented.request.initialValue : undefined
       }
+      inputSelection={presented.kind === "text-input" ? presented.request.selection : undefined}
+      inputLabel={presented.kind === "text-input" ? presented.request.label : undefined}
       inputPlaceholder={presented.kind === "text-input" ? presented.request.placeholder : undefined}
       onCancel={handleCancel}
       onConfirm={handleConfirm}
@@ -174,7 +176,9 @@ function DialogPresentation(props: DialogPresentationProps) {
   const bodyTypography = useScaledTextRole("footnote");
   const inputTypography = useScaledTextRole("body");
   const inputState = useNativeState(props.inputInitialValue ?? "");
-  const inputSelection = useNativeState({ start: 0, end: props.inputInitialValue?.length ?? 0 });
+  const inputSelection = useNativeState(
+    props.inputSelection ?? { start: 0, end: props.inputInitialValue?.length ?? 0 },
+  );
   const confirm = () => {
     const value = props.inputInitialValue === undefined ? undefined : inputState.get();
     props.onConfirm(value);
@@ -267,7 +271,7 @@ function DialogPresentation(props: DialogPresentationProps) {
                 }}
               >
                 <OutlinedTextField.Label>
-                  <Text style={bodyTypography}>{props.request.title}</Text>
+                  <Text style={bodyTypography}>{props.inputLabel ?? props.request.title}</Text>
                 </OutlinedTextField.Label>
                 {props.inputPlaceholder ? (
                   <OutlinedTextField.Placeholder>
@@ -313,6 +317,8 @@ interface DialogPresentationProps {
     "title" | "message" | "cancelText" | "confirmText" | "destructive"
   >;
   readonly inputInitialValue?: string;
+  readonly inputSelection?: TextInputDialogRequest["selection"];
+  readonly inputLabel?: string;
   readonly inputPlaceholder?: string;
   readonly onCancel: () => void;
   readonly onConfirm: (inputValue?: string) => void;

@@ -43,6 +43,7 @@ import { useShownValue } from "../../lib/useShownValue";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import { useFileChanges, useOpenFileItems } from "../../fork/useFileChanges";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
 import { useMediaActions } from "../../state/mediaActions";
 import { type MediaActionsSource } from "../../lib/mediaActionsSource";
@@ -73,6 +74,7 @@ import { ReviewSelectionActionBar } from "../review/ReviewSheet";
 import { useReviewCommentSelectionController } from "../review/useReviewCommentSelectionController";
 import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
 import { AppBar } from "../../components/ui/AppBar";
+import type { AppBarMenu } from "../../components/ui/AppBar.types";
 import { Toast } from "../../components/ui/Toast";
 import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { WorkspaceFileImagePreview } from "./WorkspaceFileImagePreview";
@@ -100,6 +102,7 @@ function FilesBrowserHeader(props: {
   readonly onSearchQueryChange: (query: string) => void;
   readonly onRefresh: () => void;
   readonly onBack: () => void;
+  readonly menus: ReadonlyArray<AppBarMenu> | undefined;
 }) {
   const gt = useGT();
   return (
@@ -107,6 +110,7 @@ function FilesBrowserHeader(props: {
       title={gt({ context: "screen title, workspace files" })`Files`}
       subtitle={props.projectName}
       onBack={props.onBack}
+      menus={props.menus}
       hideBottomBorder
       matchSearchSurface
       search={{
@@ -527,11 +531,12 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     messages,
   );
   const { canReadFiles } = fileAccess;
-  const entriesQuery = useFileTreeEntries({
-    environmentId,
-    cwd: canReadFiles && !hasFileInspector ? cwd : null,
-    searchQuery,
-  });
+  const listedCwd = canReadFiles && !hasFileInspector ? cwd : null;
+  const entriesQuery = useFileTreeEntries({ environmentId, cwd: listedCwd, searchQuery });
+  const fileChanges = useFileChanges(
+    { environmentId, threadId, workspace: cwd, projectName, cwd: listedCwd },
+    entriesQuery,
+  );
   const handleReturnToThread = () => {
     if (navigation.canGoBack()) {
       navigation.goBack();
@@ -571,6 +576,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
       <ThreadFileNavigatorPane
         cwd={cwd}
         environmentId={environmentId}
+        threadId={threadId}
         projectName={projectName}
         selectedPath={null}
         onSelectFile={handleSelectFile}
@@ -635,10 +641,12 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
         onSearchQueryChange={setSearchQuery}
         onRefresh={entriesQuery.refresh}
         onBack={handleReturnToThread}
+        menus={fileChanges.menus}
       />
       <ScreenContent avoidsKeyboard>
         <FileTreeBrowser
           key={JSON.stringify([environmentId, cwd])}
+          panel={fileChanges.panel}
           revealSelection={entriesQuery.revealSelection}
           expandedPaths={entriesQuery.expandedPaths}
           setExpandedPaths={entriesQuery.setExpandedPaths}
@@ -703,11 +711,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const metadataPending = !metadata.isSuccess && metadata.error === null;
   const directoryPath = metadata.data?.kind === "directory" ? targetPath : null;
   const [searchQuery, setSearchQuery] = useState("");
-  const entriesQuery = useFileTreeEntries({
-    environmentId,
-    cwd: canReadFiles ? directoryPath : null,
-    searchQuery,
-  });
+  const listedCwd = canReadFiles ? directoryPath : null;
+  const entriesQuery = useFileTreeEntries({ environmentId, cwd: listedCwd, searchQuery });
+  const fileChanges = useFileChanges(
+    { environmentId, threadId, workspace: cwd, projectName, cwd: listedCwd },
+    entriesQuery,
+  );
   const [modeOverride, setModeOverride] = useState<{
     readonly path: string;
     readonly mode: FileViewMode;
@@ -963,7 +972,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     fileInspector.supported && environmentId !== null && cwd !== null ? (
       <ThreadFileNavigatorPane
         cwd={directoryPath ?? cwd}
+        workspace={cwd}
         environmentId={environmentId}
+        threadId={threadId}
         projectName={directoryPath ?? projectName}
         selectedPath={
           directoryPath === null && relativePath !== null ? projectEntryPath(relativePath) : null
@@ -1139,6 +1150,15 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     }
     handleReturnToThread();
   };
+  const ownFileItems = useOpenFileItems({
+    environmentId,
+    threadId,
+    workspace: cwd,
+    projectName,
+    path: relativePath,
+    isMedia: mediaSource !== undefined,
+    onDeleted: handleBack,
+  });
 
   if (environmentId === null || (threadId !== null && selectedThread === null)) {
     return withInspector(
@@ -1187,10 +1207,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           onSearchQueryChange={setSearchQuery}
           onRefresh={entriesQuery.refresh}
           onBack={handleBack}
+          menus={fileChanges.menus}
         />
         <ScreenContent avoidsKeyboard>
           <FileTreeBrowser
             key={JSON.stringify([environmentId, directoryPath])}
+            panel={fileChanges.panel}
             revealSelection={entriesQuery.revealSelection}
             expandedPaths={entriesQuery.expandedPaths}
             setExpandedPaths={entriesQuery.setExpandedPaths}
@@ -1228,7 +1250,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         fileInspectorSupported={fileInspector.supported}
         onBack={handleBack}
         onReturnToThread={handleReturnToThread}
-        actions={fileMenuActions}
+        actions={[...fileMenuActions, ...ownFileItems]}
       />
       <ScreenContent>
         <FileContent

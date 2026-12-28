@@ -115,9 +115,9 @@ import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsD
 import { SettingsProviderEnvironmentsRouteScreen } from "./features/settings/SettingsProviderEnvironmentsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { AccountsRouteScreen } from "./fork/AccountsRouteScreen";
-import { DeletedThreadsRouteScreen } from "./fork/DeletedThreadsRouteScreen";
+import { RecentlyDeletedRouteScreen } from "./fork/RecentlyDeletedRouteScreen";
 import { ACCOUNTS_TITLE } from "./fork/settingsPages";
-import { DELETED_THREADS_LIST } from "@t3tools/client-runtime/fork/trash";
+import { RECENTLY_DELETED } from "@t3tools/client-runtime/fork/trash";
 import { SettingsProviderModelsRouteScreen } from "./features/settings/SettingsProviderModelsRouteScreen";
 import { SettingsProviderRouteScreen } from "./features/settings/SettingsProviderRouteScreen";
 import { SettingsProviderSessionsRouteScreen } from "./features/settings/SettingsProviderSessionsRouteScreen";
@@ -229,7 +229,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsAbout: msg("About"),
   SettingsEnvironmentNew: msg("Add Environment"),
   SettingsArchive: msg({ context: "noun, settings page of archived threads" })`Archive`,
-  SettingsDeleted: DELETED_THREADS_LIST.title,
+  SettingsDeleted: RECENTLY_DELETED.title,
   SettingsNavigation: msg("Navigation tabs"),
   SettingsThreadRows: msg("Thread rows"),
   SettingsAppearance: msg("Appearance"),
@@ -420,7 +420,7 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsDeleted: createNativeStackScreen({
-    screen: DeletedThreadsRouteScreen,
+    screen: RecentlyDeletedRouteScreen,
     linking: "settings/deleted",
     options: settingsPage(),
   }),

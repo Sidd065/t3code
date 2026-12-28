@@ -8,6 +8,7 @@ import type {
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
@@ -30,6 +31,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
+import { fileMenu, useFileChanges } from "~/fork/useFileChanges";
 import { readLocalApi } from "~/localApi";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import {
@@ -63,6 +65,7 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
+  threadRef?: ScopedThreadRef;
   cwd: string;
   projectName: string;
   selectedPath: string | null;
@@ -182,6 +185,7 @@ const MAX_FOLDERS_OPENED_WITH_PARENT = 16;
 
 export default function FileBrowserPanel({
   environmentId,
+  threadRef,
   cwd,
   projectName,
   selectedPath: requestedPath,
@@ -206,6 +210,13 @@ export default function FileBrowserPanel({
   const fileContextMenu = useFileContextMenu(environmentId);
   const downloadFile = useFileDownload(environmentId);
   const copyFile = useFileCopy(environmentId);
+  const changeable = {
+    environmentId,
+    cwd,
+    name: projectName,
+    thread: hostFolder ? undefined : threadRef,
+    open: (path: string) => onOpenFile(path, "kept"),
+  };
   const {
     entries: directoryEntries,
     load,
@@ -273,6 +284,7 @@ export default function FileBrowserPanel({
       const count = downloadPaths.length;
       const canOpenPreview =
         onOpenFilePreview !== undefined && isFile && isMarkdownPreviewFile(relativePath);
+      const changes = fileMenu(changeable, { path: relativePath, kind: item.kind }, selectedFiles);
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {
@@ -298,11 +310,12 @@ export default function FileBrowserPanel({
             { id: "copy-path", label: gt`Copy path` },
             { id: "copy-mention", label: gt`Copy mention` },
             { id: "add-to-chat", label: gt`Add to chat` },
+            ...changes.items,
           ],
           position,
           pointerIsFresh ? pointer.source : undefined,
         );
-        if (clicked === null) return;
+        if (clicked === null || changes.run(clicked)) return;
         // Open-with submenu ids are absent from the top-level item list.
         const isFileMenuAction =
           fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
@@ -415,6 +428,10 @@ export default function FileBrowserPanel({
       if (value === null && !rebuildingTreeRef.current) setQuery("");
     },
     unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
+  });
+  const fileChanges = useFileChanges(changeable, (folder) => {
+    const item = model.getItem(`${folder}/`);
+    if (item && "expand" in item) item.expand();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the Pierre tree model re-render row decorations when loading directories change
   useEffect(() => {
@@ -571,7 +588,7 @@ export default function FileBrowserPanel({
     onRefreshSelectedFile?.();
   };
   useWorkspaceMutationRefresh({
-    mutationId: workspaceMutationId,
+    mutationId: `${workspaceMutationId}:${fileChanges.count}`,
     refresh: () => {
       refreshDirectories();
       if (query.trim()) pathSearch.refresh();
@@ -683,7 +700,8 @@ export default function FileBrowserPanel({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      className="relative flex min-h-0 flex-1 flex-col bg-background"
+      {...fileChanges.dropZone}
       data-file-browser-panel={`${environmentId}:${cwd}`}
       data-panel-find-responder={answersPanelFind ? "" : undefined}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
@@ -743,6 +761,7 @@ export default function FileBrowserPanel({
             )}
           </SharedTooltipTrigger>
         ) : null}
+        {fileChanges.addButton}
       </div>
       {error || pathSearch.error ? (
         <button
@@ -811,6 +830,7 @@ export default function FileBrowserPanel({
           onPointerOver={titleClippedPierreTreeRow}
         />
       )}
+      {fileChanges.dropSign}
     </div>
   );
 }

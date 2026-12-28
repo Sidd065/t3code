@@ -44,8 +44,8 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { openShare } from "../../fork/sheets";
-import { DELETED_THREADS_SEARCH_TERMS } from "@t3tools/client-runtime/fork/searchTerms";
-import { DELETED_THREADS_LIST } from "@t3tools/client-runtime/fork/trash";
+import { RECENTLY_DELETED_SEARCH_TERMS } from "@t3tools/client-runtime/fork/searchTerms";
+import { RECENTLY_DELETED } from "@t3tools/client-runtime/fork/trash";
 import { cn } from "../../lib/cn";
 import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
@@ -428,8 +428,8 @@ export function CommandPalette(props: {
       {
         key: "deleted",
         kind: "action",
-        title: DELETED_THREADS_LIST.title,
-        searchTerms: [DELETED_THREADS_SEARCH_TERMS],
+        title: RECENTLY_DELETED.title,
+        searchTerms: [RECENTLY_DELETED_SEARCH_TERMS],
         run: () => openSettings(navigation, "SettingsDeleted"),
       },
     ];

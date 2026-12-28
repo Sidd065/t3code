@@ -127,8 +127,16 @@ export function startNotifications() {
   return () => stops.forEach((stop) => stop());
 }
 
-/** The thread that is open needs no notification. Gets the path of the page on the screen. */
-export function setPageOnScreen(pathname: string) {
+export const routeOnTopAtom = Atom.make("").pipe(
+  Atom.keepAlive,
+  Atom.withLabel("fork:route-on-top"),
+);
+
+/** The thread that is open needs no notification. */
+export function setPageOnScreen(address: string, routeOnTop = "") {
+  appAtomRegistry.set(routeOnTopAtom, routeOnTop);
+  // What a page keeps for itself follows a question mark.
+  const [pathname = ""] = address.split("?");
   const [, machine, thread] = /^\/threads\/([^/]+)\/([^/]+)(?:\/|$)/.exec(pathname) ?? [];
   if (machine === undefined || thread === undefined) {
     forkNotifications?.setThreadOnScreen(null, null);

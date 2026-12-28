@@ -1,13 +1,15 @@
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { environmentSession } from "../../state/session";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { AppBar } from "../../components/ui/AppBar";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { SheetPane } from "../../components/ui/SheetPane";
 
+import { SheetFileNotices } from "../../fork/FileNotices";
+import { useFileChanges } from "../../fork/useFileChanges";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -17,7 +19,10 @@ import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 
 export function ThreadFileNavigatorPane(props: {
   readonly cwd: string;
+  /** The folder in which the thread works, if `cwd` is another one. */
+  readonly workspace?: string;
   readonly environmentId: EnvironmentId;
+  readonly threadId?: ThreadId | null;
   readonly projectName: string;
   readonly selectedPath: string | null;
   readonly onSelectFile: (path: string) => void;
@@ -49,6 +54,16 @@ export function ThreadFileNavigatorPane(props: {
     cwd: canReadFiles ? props.cwd : null,
     searchQuery,
   });
+  const fileChanges = useFileChanges(
+    {
+      environmentId: props.environmentId,
+      threadId: props.threadId ?? null,
+      workspace: props.workspace ?? props.cwd,
+      projectName: props.projectName,
+      cwd: canReadFiles ? props.cwd : null,
+    },
+    entriesQuery,
+  );
   const handlePreviewFile = (relativePath: string) => {
     preloadWorkspaceFileContents({
       cwd: props.cwd,
@@ -85,6 +100,7 @@ export function ThreadFileNavigatorPane(props: {
         entriesQuery.selectPath(path);
         props.onSelectFile(path);
       }}
+      panel={fileChanges.panel}
     />
   );
 
@@ -99,9 +115,11 @@ export function ThreadFileNavigatorPane(props: {
           placeholder: gt`Search files`,
         }}
         refresh={{ accessibilityLabel: gt`Refresh files`, onPress: entriesQuery.refresh }}
+        menus={fileChanges.menus}
       />
       <ScreenContent insetHorizontal avoidsKeyboard>
         {fileTree}
+        <SheetFileNotices />
       </ScreenContent>
     </SheetPane>
   );

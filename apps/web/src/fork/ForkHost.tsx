@@ -5,6 +5,8 @@ import { useEffect } from "react";
 import { environmentCatalog } from "../connection/catalog";
 import { usePendingUserInputAnswers } from "../questionAttachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { followUploads } from "./fileActions";
+import { FileDialogs } from "./FileDialogs";
 import { MoveThreadsDialogHost } from "./MoveThreadsDialog";
 import { forkMachines } from "./state";
 import { forkTexts, startForkTexts } from "./texts";
@@ -19,6 +21,7 @@ export function ForkHost() {
     const stops = [
       forkMachines.keepInStep(appAtomRegistry),
       startForkTexts(),
+      followUploads(),
       usePendingUserInputAnswers.subscribe((drafts, before) =>
         answering(before, drafts, Date.now()),
       ),
@@ -32,5 +35,10 @@ export function ForkHost() {
     };
   }, []);
 
-  return <MoveThreadsDialogHost />;
+  return (
+    <>
+      <MoveThreadsDialogHost />
+      <FileDialogs />
+    </>
+  );
 }

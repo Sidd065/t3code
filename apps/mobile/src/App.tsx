@@ -242,7 +242,7 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   // A launch that opens another route has no Home rows for the splash to wait for.
   if (state.routes[state.index]?.name !== "Home") settleLaunchSplashHomeRows();
   setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
-  setPageOnScreen(workspaceLocationFromState(state).pathname);
+  setPageOnScreen(workspaceLocationFromState(state).pathname, state.routes[state.index]?.name);
   recordAppShortcutNavigationState(state);
   pruneNewTaskFlowStates(state);
   pruneNewTaskBranchCheckouts(state);
