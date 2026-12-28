@@ -66,11 +66,13 @@ T3 Code's page about guest links does not apply here.
 
 ### Restore a deleted thread
 
-Choose **Undo** right after you deleted it, or open **Settings → Recently deleted** within 30 days. The thread comes back with its messages, notes, scheduled tasks and share links. What was still waiting to be sent is in the message field again.
+Choose **Undo** right after you deleted it, or open **Settings → Recently deleted** within 30 days. The thread comes back with its messages and side chats, your notes, the message you had not sent yet, scheduled tasks, share links and what guests wrote to you. Queued messages wait until you resume the queue.
+
+Deleting a thread stops its agent, closes the agent's open questions, ends the thread's terminals and stops watching its pull requests. Restoring it does not start those again. A thread that was only waiting, for example for its account, waits anew and then continues.
 
 Its worktree stays too, with everything in it that was not committed. If you want worktrees to go once their threads are deleted for good, turn on **Settings → Worktrees → Delete worktrees with deleted threads** in a browser or the desktop app. Worktrees with changes that are not committed are kept.
 
-Side chats, and the threads of a project that you delete, are gone at once. The question before that says so.
+A side chat that you delete by itself is gone at once. So are all threads of a project that you remove, also those in Recently deleted.
 
 ## Privacy
 

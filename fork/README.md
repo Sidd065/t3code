@@ -97,12 +97,14 @@ T3 Code's own guest links are off. Ours use its page, its routes and its service
 
 ## Deleted threads
 
-T3 Code deletes a thread at once and for good. Here `ws.ts` hands what a person deletes to `ForkTrash`. It archives the thread, keeps it out of every list but its own, and lets T3 Code delete it after 30 days. When T3 Code changes something about archiving or deleting, these have to stay true:
+T3 Code deletes a thread at once and for good. Here `ws.ts` hands what a person deletes to `ForkTrash`. It archives the thread, keeps it out of every list but its own, and lets T3 Code delete it after 30 days. For everything else such a deletion is an archive. When T3 Code changes something about archiving or deleting, these have to stay true:
 
-- What runs in a thread ends before the thread goes to the archive, because the archive alone does not end it.
-- `ForkTrash` remembers what the archive drops and does not bring back: queued messages, unsent text, which scheduled tasks were on. If T3 Code drops more one day, that has to be added.
-- Only threads that stand in the list of `ForkTrash` are deleted for good by it, when their time is over or when somebody asks for that.
-- T3 Code's own deletion still applies to side chats, to threads that it removes by itself, and to those of a deleted project. The questions before those say that it is final.
+- What runs in a thread ends before the thread goes to the archive, because the archive alone does not end it. If T3 Code refuses the archive, `ForkTrash` stops the thread and tries again.
+- T3 Code's archive empties the queue and drops what guests wrote for the owner. In a deleted thread both stay, the queue on hold (`resting.ts` and its hooks in `Orchestrator.ts`). Scheduled tasks are switched off meanwhile, and `ForkTrash` remembers which.
+- An app clears nothing it keeps for the thread, such as an unsent message with its pictures or open panels. T3 Code's clean-up after a deletion runs only where `canComeBack` says no.
+- Whatever a thread waits for, it waits anew once it leaves the archive (`backAt` in `waitPlans`), so nothing starts before the owner could look at it.
+- Only threads that stand in the list of `ForkTrash` are deleted for good by it, when their time is over or when somebody asks for that. Then the devices drop their unsent text and notes too (`ForkTexts`).
+- T3 Code's own deletion still applies to a side chat that is deleted by itself, to threads that T3 Code removes, and to all threads of a removed project, also the deleted ones. The questions before those say that it is final.
 
 ## Where things are
 
