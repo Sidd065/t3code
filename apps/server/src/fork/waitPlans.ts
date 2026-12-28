@@ -47,6 +47,8 @@ const RECENT_RUNS = 40;
 const FORGOTTEN_MS = 14 * 24 * 60 * MINUTE_MS;
 /** How long the parent of a delegated thread waits for it, before it hears about the failure. */
 const PARENT_WAITS_MS = 60 * MINUTE_MS;
+/** How long a thread rests that left the archive, so that its owner can look at it first. */
+const REST_MS = 10 * MINUTE_MS;
 
 export type PlanError = waitActions.WaitActionError | ForkDocumentWriteError;
 
@@ -84,6 +86,10 @@ export interface PlanInput {
   /** When the thread left the archive, or 0. Nobody saw it there, so its waits start anew. */
   readonly backAt: number;
 }
+
+/** Until when a thread rests whose stop is older than its return. 0: it does not. */
+const restsUntil = ({ backAt }: PlanInput, ...causes: ReadonlyArray<number>) =>
+  backAt > Math.max(...causes) ? backAt + REST_MS : 0;
 
 /** Whether the run goes on by itself, and early enough for a parent that waits for its result. */
 export const goesOnSoon = ({ waits }: ThreadPlan, runId: RunId): boolean =>
@@ -262,25 +268,27 @@ export const make = Effect.gen(function* () {
   /** What guests wrote, as far as it may reach the agent without the owner. */
   const planGuests = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
-    { held, backAt }: PlanInput,
+    input: PlanInput,
   ) {
     const waiting = thread.guestShare?.messages.filter(({ status }) => status === "pending") ?? [];
     if (waiting.length === 0) return [];
     if (!guestsMayReach(yield* accountsOf(thread.projectId), thread.modelSelection)) return [];
     const waits: Array<PlannedWait> = [];
     for (const message of waiting) {
-      const { submittedAt: since } = message;
-      const due = yield* dueAt("guestMessage", Math.max(Date.parse(since), backAt));
+      const { submittedAt } = message;
+      const since = Date.parse(submittedAt);
+      const due = yield* dueAt("guestMessage", Math.max(since, input.backAt));
       if (due === null || (yield* isForgotten(DateTime.makeUnsafe(since)))) continue;
       const id = `guest:${message.id}`;
+      const held = input.held(id);
       waits.push({
         id,
         threadId: thread.id,
         reason: "guestMessage",
-        since,
-        goesOnAt: held(id) ? null : iso(due),
+        since: submittedAt,
+        goesOnAt: held ? null : iso(Math.max(due, restsUntil(input, since))),
         step: { type: "allow" },
-        ...heldMark(held(id)),
+        ...heldMark(held),
         goOn: (_selection, by) => actions.sendGuestMessage(thread.id, message, by),
       });
     }
@@ -388,15 +396,12 @@ export const make = Effect.gen(function* () {
     // A move starts the waits anew.
     const movedAt = move === undefined ? 0 : Date.parse(move.at);
     const since = Math.max(stoppedAt, input.backAt, movedAt);
+    const rest = restsUntil(input, stop.at, movedAt);
     const leaves = move !== undefined && picked.instanceId !== run.providerInstanceId;
     const way: Way = passes
       ? {
           reason: "temporaryError",
-          leavesAt: leaves
-            ? since
-            : input.held(id)
-              ? null
-              : Math.max(stop.at, input.backAt) + retryPause(row.length),
+          leavesAt: leaves ? since : input.held(id) ? null : stop.at + retryPause(row.length),
           plan: (at) => ({ at, selection: picked, freeAt: null, takeOver: null }),
         }
       : yield* wayOffAccount({
@@ -419,10 +424,14 @@ export const make = Effect.gen(function* () {
     const forGuest = yield* isForGuest(projections.getThreadRecords, run);
     const needsOwner = ({ selection }: GoOnPlan) =>
       forGuest && selection !== null && !guestsMayReach(accounts, selection);
+    const rested = (leavesAt: number | null): GoOnPlan => {
+      const next = way.plan(leavesAt === null ? null : Math.max(leavesAt, rest));
+      return next.at === null ? next : { ...next, at: Math.max(next.at, rest) };
+    };
     const planFrom = (leavesAt: number | null): GoOnPlan => {
-      const next = way.plan(leavesAt);
+      const next = rested(leavesAt);
       if (!needsOwner(next)) return next;
-      const stays = way.plan(null);
+      const stays = rested(null);
       return needsOwner(stays) ? { ...stays, at: null } : stays;
     };
     let plan = planFrom(way.leavesAt);
@@ -442,6 +451,11 @@ export const make = Effect.gen(function* () {
       plan = planFrom(
         endsAt === null || way.leavesAt === null ? null : Math.max(way.leavesAt, endsAt),
       );
+    }
+    if (rest > 0 && plan.takeOver?.instanceId === run.providerInstanceId) {
+      // A hold until the account works again is over, and one from now on is for the owner.
+      waitId = `rest:${stoppedRun.id}`;
+      if (input.held(waitId)) plan = { ...plan, at: null };
     }
 
     const goOn = Effect.fnUntraced(function* (selection?: ModelSelection) {
@@ -476,7 +490,7 @@ export const make = Effect.gen(function* () {
           ...(plan.takeOver === null ? {} : { takeOver: plan.takeOver }),
           ...(plan.freeAt === null ? {} : { instanceFreeAt: iso(plan.freeAt) }),
           ...heldMark(input.held(waitId)),
-          ...(needsOwner(way.plan(way.leavesAt)) ? { guest: true } : {}),
+          ...(needsOwner(rested(way.leavesAt)) ? { guest: true } : {}),
           ...(running === undefined ? {} : { running }),
           ...(passes ? { attempt: row.length, failingSince: iso(first.at) } : {}),
           ...(passes || move !== undefined ? {} : { othersFollow: true }),
@@ -493,7 +507,8 @@ export const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
     run: EndedRun,
   ) {
-    const since = Math.max(millis(run.completedAt), input.backAt);
+    const endedAt = millis(run.completedAt);
+    const since = Math.max(endedAt, input.backAt);
     const due = yield* dueAt("planApproval", since);
     if (due === null) return NOTHING_TO_DO;
     const { plans } = yield* projections.getThreadRecords(thread.id, ["plans"]);
@@ -511,7 +526,7 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           reason: "planApproval",
           since: iso(since),
-          goesOnAt: input.held(id) ? null : iso(due),
+          goesOnAt: input.held(id) ? null : iso(Math.max(due, restsUntil(input, endedAt))),
           step: { type: "implementPlan" },
           ...heldMark(input.held(id)),
           goOn: (_selection, by) => actions.implementPlan(thread, plan, by),
@@ -635,7 +650,9 @@ export const make = Effect.gen(function* () {
       followThread(run, runs, accounts),
     );
     if (moves.length > 0) return { waits: [], chores: moves } satisfies ThreadPlan;
-    return endedRun !== null && queued.some(({ queueHeld }) => queueHeld === true)
+    // In a thread that left the archive after that, the queue is the owner's to resume.
+    const isOver = endedRun !== null && millis(endedRun.completedAt) > input.backAt;
+    return isOver && queued.some(({ queueHeld }) => queueHeld === true)
       ? yield* planHeldQueue(input, records, messages, accounts, endedRun)
       : NOTHING_TO_DO;
   });

@@ -130,11 +130,21 @@ function leavingText(wait: ForkWait, words: WaitWords): string {
   return sentences(next, ends, staysHere ? "" : free);
 }
 
+/** The account that stopped the thread works again, so the thread stays with it. */
+const worksAgain = ({ instanceId, takeOver }: ForkWait) =>
+  instanceId !== undefined && takeOver?.instanceId === instanceId;
+
 function plainText(wait: ForkWait, words: WaitWords): WaitText {
   const { goesOnAt, step, instanceId, running = [] } = wait;
   const at = goesOnAt === null ? null : words.at(goesOnAt);
   const account = instanceId === undefined ? "The account" : words.accountName(instanceId);
   const next = step?.type === "goOn" ? words.selectionName(step.selection) : "another account";
+  if (worksAgain(wait)) {
+    return {
+      title: `${account} ${wait.reason === "accountSignedOut" ? "is signed in" : "has room"} again`,
+      detail: at === null ? guestText(wait, words) || "Waits for you." : `Continues ${at}.`,
+    };
+  }
   switch (wait.reason) {
     case "accountUsedUp":
       return { title: `${account} is used up`, detail: leavingText(wait, words) };
@@ -242,19 +252,17 @@ export function waitButtons(
   wait: ForkWait,
   words: Pick<WaitWords, "accountName" | "selectionName">,
 ): ReadonlyArray<WaitButton> {
-  const { reason, step, takeOver, running = [] } = wait;
+  const { reason, takeOver, running = [] } = wait;
   const stays = holdButton(wait, words);
   switch (reason) {
     case "accountUsedUp":
     case "accountSignedOut": {
-      const next = takeOver ?? (step?.type === "goOn" ? step.selection : undefined);
-      if (takeOver === undefined || next === undefined) return stays;
-      const label = `Continue with ${words.selectionName(next)}`;
-      return [
-        { label, action: { type: "goOnNow" }, isMain: true },
-        { label: "For all threads", action: { type: "goOnNow", everyThread: true } },
-        ...stays,
-      ];
+      if (takeOver === undefined) return stays;
+      const label = `Continue with ${words.selectionName(takeOver)}`;
+      const others: ReadonlyArray<WaitButton> = worksAgain(wait)
+        ? []
+        : [{ label: "For all threads", action: { type: "goOnNow", everyThread: true } }];
+      return [{ label, action: { type: "goOnNow" }, isMain: true }, ...others, ...stays];
     }
     case "backgroundCommand":
       return [

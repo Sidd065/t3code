@@ -135,8 +135,8 @@ const make = Effect.gen(function* () {
       { discard: true },
     );
 
-  /** The thread, its helpers and its side chats, as far as something runs in them. */
-  const workingIn = Effect.fnUntraced(function* (threadId: ThreadId) {
+  /** The thread, its helpers and its side chats. */
+  const familyOf = Effect.fnUntraced(function* (threadId: ThreadId) {
     const nested = yield* projections.listLiveNestedThreads(threadId);
     const family = new Set([threadId]);
     for (const parentId of family) {
@@ -145,7 +145,12 @@ const make = Effect.gen(function* () {
       }
     }
     const shells = yield* threads.getShellSnapshot({ threadIds: [...family] });
-    const members = [...shells.threads, ...shells.archivedThreads];
+    return [...shells.threads, ...shells.archivedThreads];
+  });
+
+  /** Those of the family in which something runs. */
+  const workingIn = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const members = yield* familyOf(threadId);
     /** The stop of a thread reaches its helpers, but not its side chats. */
     const stopId = ({ id, lineage }: OrchestrationV2ThreadShell): ThreadId => {
       const parent = members.find((member) => member.id === lineage.parentThreadId);
@@ -175,19 +180,24 @@ const make = Effect.gen(function* () {
     if (!(yield* hasEnded)) return yield* new ForkTrashError({ reason: "works" });
   });
 
+  const toArchive = (threadId: ThreadId) =>
+    send("thread.archive", threadId).pipe(
+      // A helper whose turn was taken back is in the way, and only a stop ends that.
+      Effect.tapError(() => Effect.ignore(send("thread.stop", threadId), { log: true })),
+    );
   const archive = Effect.fnUntraced(function* (threadId: ThreadId) {
     if ((yield* find(threadId)) === undefined) return;
     const thread = yield* present(threadId);
     if (thread === null) return yield* Effect.asVoid(forget(threadId));
-    if (thread.archivedAt === null) {
-      // T3 Code archives a thread also while its turn runs, and then the turn never ends.
-      if ((yield* workingIn(threadId)).length > 0) {
-        return yield* new ForkTrashError({ reason: "works" });
-      }
-      yield* send("thread.archive", threadId).pipe(
-        // A helper whose turn was taken back is in the way, and only a stop ends that.
-        Effect.tapError(() => Effect.ignore(send("thread.stop", threadId), { log: true })),
-      );
+    // T3 Code archives a thread also while its turn runs, and then the turn never ends.
+    if ((yield* workingIn(threadId)).length > 0) {
+      return yield* new ForkTrashError({ reason: "works" });
+    }
+    if (thread.archivedAt === null) yield* toArchive(threadId);
+    // T3 Code leaves a side chat out whose helper is in the way, and does not say so.
+    for (const { id, lineage, archivedAt } of yield* familyOf(threadId)) {
+      const isSideChat = lineage.sideChat === true && lineage.parentThreadId === threadId;
+      if (isSideChat && archivedAt === null) yield* toArchive(id);
     }
     const archivedAt = (yield* present(threadId))?.archivedAt;
     if (archivedAt) yield* note(threadId, { archivedAt: DateTime.formatIso(archivedAt) });
@@ -205,7 +215,7 @@ const make = Effect.gen(function* () {
       Effect.tapError((cause) =>
         Effect.logWarning("fork.thread-does-not-leave", { threadId, cause }),
       ),
-      // oxlint-disable-next-line t3code/no-unbounded-retry -- the thread is deleted, and says so
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- it was deleted, so it has to leave
       Effect.retry(tryAgain),
       FiberMap.run(leaving, threadId, { onlyIfMissing: true }),
     );
@@ -273,8 +283,8 @@ const make = Effect.gen(function* () {
     threadIds: ReadonlyArray<ThreadId>,
     work: (threadId: ThreadId) => Effect.Effect<void, ForkTrashError>,
   ) {
-    const [, failures] = yield* Effect.partition(threadIds, (threadId) =>
-      Effect.uninterruptible(turn.withLock(threadId, work(threadId))),
+    const [, failures] = yield* Effect.uninterruptible(
+      Effect.partition(threadIds, (threadId) => turn.withLock(threadId, work(threadId))),
     );
     const [first] = failures;
     if (first === undefined) return;

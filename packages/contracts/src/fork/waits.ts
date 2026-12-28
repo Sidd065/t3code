@@ -37,7 +37,7 @@ export const ForkWait = Schema.Struct({
   goesOnAt: Schema.NullOr(IsoDateTime),
   /** Null while there is nothing to go on with, such as no other account. */
   step: Schema.NullOr(ForkWaitStep),
-  /** The account and model that could take over right now, when `step` names another or later one. */
+  /** What the thread could continue with right now. Its own account: that one works again. */
   takeOver: Schema.optionalKey(ModelSelection),
   /** The account that is used up, signed out or failing. */
   instanceId: Schema.optionalKey(ProviderInstanceId),

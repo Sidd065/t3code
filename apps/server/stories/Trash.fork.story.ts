@@ -19,6 +19,7 @@ const isArchived = (threadId: ThreadId, expected: boolean): Steps =>
     assert.equal(thread.archivedAt !== null, expected);
     assert.isNull(thread.deletedAt);
   });
+const OVERLOADED = { message: "Overloaded", code: "api_error_529" };
 const isGone = (threadId: ThreadId): Steps =>
   Story.projection(threadId, ({ thread }) => assert.isNotNull(thread.deletedAt));
 const rests = (threadId: ThreadId) => [
@@ -124,12 +125,13 @@ describe("Fork: deleted threads can come back", () => {
 
   it.effect("stops helpers that work or wait, also when their turn was taken back", () => {
     const kit = makeForkStory("trash-helpers");
-    const { story, pass, settings, deletes, recentlyDeleted } = kit;
+    const { story, pass, settings, deletes, recentlyDeleted, restores } = kit;
     const { first } = story.providers;
     const [one, two, three] = [Thread.ref("one"), Thread.ref("two"), Thread.ref("three")];
+    const [four, side] = [Thread.ref("four"), Thread.ref("four-side")];
     const [waits, works, waitsToo] = [Thread.ref("a"), Thread.ref("b"), Thread.ref("c")];
+    const ofSide = Thread.ref("d");
     const delegates = (threadId: ThreadId, helper: ThreadId): Steps => [
-      ...rests(threadId),
       Story.when(Thread.send(threadId, "ask somebody")),
       ...Story.turnStarts(threadId, /ask somebody/),
       Story.when(Thread.delegate(threadId, "look it up", { as: helper })),
@@ -145,13 +147,23 @@ describe("Fork: deleted threads can come back", () => {
     ];
     return story(
       settings({ waits: { accountUsedUp: null } }),
+      rests(one),
       delegates(one, waits),
       usedUp(waits, HOUR_MS / 2),
+      rests(two),
       delegates(two, works),
       rewinds(two),
+      rests(three),
       delegates(three, waitsToo),
       usedUp(waitsToo, HOUR_MS / 2),
       rewinds(three),
+      rests(four),
+      Story.when(Thread.fork(four, side, { sideChat: true })),
+      asks(side),
+      Story.emit(Provider.turnCompleted(side)),
+      delegates(side, ofSide),
+      usedUp(ofSide, HOUR_MS / 2),
+      rewinds(side),
       pass("1 second"),
 
       deletes(one),
@@ -160,15 +172,20 @@ describe("Fork: deleted threads can come back", () => {
       deletes(two),
       Story.turnInterrupts(works),
       deletes(three),
+      deletes(four),
       pass("5 seconds"),
-      recentlyDeleted(one, two, three),
+      recentlyDeleted(one, two, three, four),
       isArchived(one, true),
       isArchived(two, true),
       isArchived(three, true),
+      isArchived(side, true),
       pass("1 day"),
       Story.runs(waits, ["failed"]),
       Story.runs(works, ["interrupted"]),
       Story.runs(waitsToo, ["failed"]),
+      Story.runs(ofSide, ["failed"]),
+      restores(four),
+      isArchived(side, false),
     );
   });
 
@@ -294,32 +311,80 @@ describe("Fork: deleted threads can come back", () => {
     );
   });
 
-  it.effect("gives the owner the same time again for a guest's message or an error", () => {
+  it.effect("starts nothing by itself before the owner could look at the thread", () => {
+    const kit = makeForkStory("trash-rests");
+    const { story, pass, restart, settings, waits, act, move, deletes, restores } = kit;
+    const { first, second } = story.providers;
+    const [late, held, done] = [Thread.ref("late"), Thread.ref("held"), Thread.ref("done")];
+    const moved = Thread.ref("moved");
+    return story(
+      settings({ waits: { accountUsedUp: null } }),
+      works(late),
+      works(held),
+      works(moved),
+      ...Story.runningTurn(done, "work"),
+      Story.when(Thread.queue(done, "then the tests")),
+      Story.emit(Provider.turnFailed(done, OVERLOADED)),
+      pass("30 seconds"),
+      goesOn(done, first),
+      ...[late, held, moved].map((threadId) => usedUp(threadId, HOUR_MS)),
+      pass("1 second"),
+      act(late, { type: "hold" }),
+      // The queue would go on in the same moment.
+      Story.emit(Provider.turnCompleted(done)),
+      ...[late, held, moved, done].map(deletes),
+      pass("2 hours"),
+      restores(late, held, moved, done),
+      pass("1 second"),
+      // The account has room again by now, which also ends the hold.
+      waits(late, { reason: "accountUsedUp", inMinutes: 10 }),
+      waits(held, { reason: "accountUsedUp", inMinutes: 10 }),
+      act(held, { type: "hold" }),
+      move(moved, selectionOf("second")),
+      pass("1 second"),
+      resumesOn(moved, second),
+      pass("10 minutes"),
+      resumesOn(late, first),
+      restart(pass("1 day")),
+      waits(held, { reason: "accountUsedUp", held: true, inMinutes: null }),
+      Story.runs(held, ["failed"]),
+      Story.runs(done, ["failed", "queued:held", "completed"]),
+      act(held, { type: "goOnNow" }),
+      resumesOn(held, first),
+    );
+  });
+
+  it.effect("gives the owner time again for a guest's message or an error", () => {
     const kit = makeForkStory("trash-waits-anew");
     const { story, pass, settings, waits, deletes, restores } = kit;
     const { first, own } = story.providers;
     const [shared, busy] = [Thread.ref("shared"), Thread.ref("busy")];
     const threads = [shared, busy];
     return story(
-      settings({ waits: { guestMessage: 10 } }),
+      settings({ waits: { guestMessage: 5 } }),
       Story.when(Thread.create(shared, { modelSelection: selectionOf("own") })),
       guestWrites(shared, "Anna", "Does it work?"),
       Story.runningTurn(busy, "work"),
-      Story.emit(Provider.turnFailed(busy, { message: "Overloaded", code: "api_error_529" })),
+      Story.emit(Provider.turnFailed(busy, OVERLOADED)),
       pass("10 seconds"),
       ...threads.map(deletes),
+      settings({ waits: { guestMessage: 30 } }),
       pass("1 hour"),
       waits(shared),
       waits(busy),
       restores(...threads),
       pass("1 second"),
+      waits(shared, { reason: "guestMessage", inMinutes: 30 }),
+      waits(busy, { reason: "temporaryError", inMinutes: 10 }),
+      settings({ waits: { guestMessage: 0 } }),
+      Story.advance("1 second"),
       waits(shared, { reason: "guestMessage", inMinutes: 10 }),
-      waits(busy, { reason: "temporaryError", inMinutes: 0.5 }),
-      pass("30 seconds"),
-      opens(busy, first),
-      goesOn(busy, first),
       pass("10 minutes"),
+      resumesOn(busy, first),
       Story.turnStarts(shared, /Does it work\?$/, { provider: own }),
+      Story.emit(Provider.turnFailed(busy, OVERLOADED)),
+      pass("1 second"),
+      waits(busy, { reason: "temporaryError", attempt: 2, inMinutes: 1 }),
     );
   });
 });
