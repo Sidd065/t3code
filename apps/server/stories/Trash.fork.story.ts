@@ -167,6 +167,7 @@ describe("Fork: deleted threads can come back", () => {
       rests(old),
       Story.when(Thread.archive(old), Thread.fork(gone, side, { sideChat: true })),
       writes(back, "unsent", "half a thou"),
+      writes(old, "unsent", "an idea"),
       deletes(side),
       deletes(back),
       deletes(gone),
@@ -177,13 +178,17 @@ describe("Fork: deleted threads can come back", () => {
 
       // An agent takes it out of the archive, and it is no deleted thread any more.
       writes(back, "unsent", ""),
+      writes(back, "unsent", "written elsewhere"),
       Story.when(Thread.unarchive(back)),
       Story.when(Thread.delete(gone)),
       pass("1 second"),
       recentlyDeleted(old),
-      reads(back, "unsent", "half a thou"),
+      restores(back),
+      isArchived(back, false),
+      reads(back, "unsent", "half a thou\n\nwritten elsewhere"),
       // It was in the archive before, so it goes back there.
       restores(old),
+      reads(old, "unsent", "an idea"),
       recentlyDeleted(),
       isArchived(old, true),
       restart(pass("31 days")),

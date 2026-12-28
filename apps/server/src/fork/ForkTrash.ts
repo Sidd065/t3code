@@ -39,7 +39,7 @@ const ANSWERS_AFTER = "10 seconds";
 const REACTS_WITHIN = "20 seconds";
 
 const REFUSALS = {
-  gone: "This thread is not in Recently deleted any more.",
+  gone: "This thread was deleted for good.",
   failed: "The thread could not be read or changed.",
 } as const;
 
@@ -263,7 +263,9 @@ const make = Effect.gen(function* () {
     if (entry === undefined) return;
     yield* setTasks(entry.tasks, true);
     const { text, at } = yield* texts.read(threadId, "unsent");
-    const words = [entry.queued, text || entry.unsent].filter((part) => part !== "").join("\n\n");
+    // Where the thread was still open, someone can have written on.
+    const unsent = text.includes(entry.unsent) ? "" : entry.unsent;
+    const words = [entry.queued, unsent, text].filter((part) => part !== "").join("\n\n");
     yield* texts.write({ threadId, kind: "unsent", text: words, over: at });
   });
 
@@ -273,10 +275,9 @@ const make = Effect.gen(function* () {
       yield* FiberMap.remove(leaving, threadId);
       const entry = yield* find(threadId);
       const thread = yield* present(threadId);
-      if (entry === undefined || thread === null) {
-        isGone = true;
-        continue;
-      }
+      if (thread === null) isGone = true;
+      // Without an entry, another device brought it back first.
+      if (thread === null || entry === undefined) continue;
       if (thread.archivedAt !== null && !entry.wasArchived)
         yield* send("thread.unarchive", threadId);
       yield* putBack(threadId);
