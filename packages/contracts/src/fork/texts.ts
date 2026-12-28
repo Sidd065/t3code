@@ -18,6 +18,8 @@ export const ForkText = Schema.Struct({
   text: Schema.String,
   /** When the server took it. Null: it never had one. */
   at: Schema.NullOr(IsoDateTime),
+  /** When it was typed, which can be long before that. Older servers do not know it. */
+  typedAt: Schema.optionalKey(IsoDateTime),
 });
 export type ForkText = typeof ForkText.Type;
 
@@ -38,5 +40,6 @@ export const ForkTextWriteInput = Schema.Struct({
    * that is not empty, it keeps that and answers with it, so that nobody's text is lost unseen.
    */
   over: Schema.NullOr(IsoDateTime),
+  typedAt: Schema.optionalKey(IsoDateTime),
 });
 export type ForkTextWriteInput = typeof ForkTextWriteInput.Type;

@@ -35,6 +35,7 @@ const MIGRATIONS: ReadonlyArray<string> = [
     at INTEGER NOT NULL,
     PRIMARY KEY (device_id, thread_id)
   ) STRICT, WITHOUT ROWID`,
+  `ALTER TABLE thread_text ADD COLUMN typed_at TEXT`,
 ];
 
 /** The SQL client of the fork's file. T3 Code's own client keeps the plain `SqlClient` tag. */

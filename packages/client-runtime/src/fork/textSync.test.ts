@@ -20,8 +20,9 @@ function makeServer(kind: ForkTextKind) {
     write: (input: ForkTextWriteInput): ForkText => {
       if (text.text === input.text || (text.text !== "" && text.at !== input.over)) return text;
       const now = vi.getMockedSystemTime()?.getTime() ?? 0;
-      const at = Math.max(now, (Date.parse(text.at ?? "") || 0) + 1);
-      text = { ...text, text: input.text, at: DateTime.formatIso(DateTime.makeUnsafe(at)) };
+      const time = Math.max(now, (Date.parse(text.at ?? "") || 0) + 1);
+      const at = DateTime.formatIso(DateTime.makeUnsafe(time));
+      text = { ...text, text: input.text, at, typedAt: input.typedAt ?? at };
       for (const tell of devices) tell([text]);
       return text;
     },
@@ -37,6 +38,7 @@ function makeServer(kind: ForkTextKind) {
 function makeDevice(server: ReturnType<typeof makeServer>) {
   const drafts = new Map<string, string>();
   let notes: ReadonlyMap<string, string> = new Map();
+  let callsLeave = Promise.resolve();
   let answersAreIn = Promise.resolve();
   let changed: ((ref: typeof thread) => void) | undefined;
   let saved: SavedTexts | null = null;
@@ -60,7 +62,9 @@ function makeDevice(server: ReturnType<typeof makeServer>) {
         },
       },
       write: async (_environmentId, input) => {
-        const answer = hangUp === undefined ? null : server.write(input);
+        const isOnline = hangUp !== undefined;
+        await callsLeave;
+        const answer = isOnline ? server.write(input) : null;
         await answersAreIn;
         return answer;
       },
@@ -73,6 +77,11 @@ function makeDevice(server: ReturnType<typeof makeServer>) {
   const device = {
     type: (text: string) => (server.kind === "unsent" ? put(text) : app.sync.setNote(thread, text)),
     text: () => (server.kind === "unsent" ? drafts : notes).get(KEY) ?? "",
+    holdCalls: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      callsLeave = promise;
+      return resolve;
+    },
     holdAnswers: () => {
       const { promise, resolve } = Promise.withResolvers<void>();
       answersAreIn = promise;
@@ -163,6 +172,47 @@ it("keeps the later text of two that were written out of touch", async () => {
   laptop.online();
   await moment();
   expect([laptop.text(), phone.text()]).toEqual(["newer", "newer"]);
+});
+
+it("keeps the later text also when the machine was away from both devices", async () => {
+  const { laptop, phone } = make();
+  const writeOutOfTouch = async (first: string, last: string) => {
+    laptop.offline();
+    phone.offline();
+    laptop.type(first);
+    await moment();
+    phone.type(last);
+    await moment();
+  };
+  await writeOutOfTouch("typed first", "typed last");
+  laptop.online();
+  await moment();
+  phone.online();
+  await moment();
+  expect([laptop.text(), phone.text()]).toEqual(["typed last", "typed last"]);
+
+  await writeOutOfTouch("again first", "again last");
+  const letCallsLeave = laptop.holdCalls();
+  laptop.online();
+  phone.online();
+  await moment();
+  letCallsLeave();
+  await moment();
+  expect([laptop.text(), phone.text()]).toEqual(["again last", "again last"]);
+  phone.type("");
+  await moment();
+  expect([laptop.text(), phone.text()]).toEqual(["", ""]);
+
+  phone.type("shared");
+  await moment();
+  await writeOutOfTouch("shared", "shared, and more");
+  laptop.type("");
+  await moment();
+  phone.online();
+  await moment();
+  laptop.online();
+  await moment();
+  expect([laptop.text(), phone.text()]).toEqual(["shared, and more", "shared, and more"]);
 });
 
 it("brings back no sent message, and drops none that was not sent", async () => {

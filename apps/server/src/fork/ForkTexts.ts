@@ -37,6 +37,7 @@ interface Row {
   readonly kind: ForkTextKind;
   readonly text: string;
   readonly at: string;
+  readonly typedAt: string;
 }
 
 const make = Effect.gen(function* () {
@@ -53,28 +54,39 @@ const make = Effect.gen(function* () {
     return DateTime.formatIso(DateTime.makeUnsafe(latest >= now ? latest + 1 : now));
   });
 
-  const textsOf = (threadId: ThreadId) => sql<Row>`
-    SELECT thread_id AS "threadId", kind, text, at FROM thread_text WHERE thread_id = ${threadId}
-  `;
-  const put = Effect.fnUntraced(function* (threadId: ThreadId, kind: ForkTextKind, text: string) {
-    const next: ForkText = { threadId, kind, text, at: yield* nextTime };
+  const columns = sql.literal(
+    `thread_id AS "threadId", kind, text, at, coalesce(typed_at, at) AS "typedAt"`,
+  );
+  const textsOf = (threadId: ThreadId) =>
+    sql<Row>`SELECT ${columns} FROM thread_text WHERE thread_id = ${threadId}`;
+  const put = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    kind: ForkTextKind,
+    text: string,
+    typed?: string,
+  ) {
+    const at = yield* nextTime;
+    // A device whose clock is ahead must not win for hours.
+    const typedAt = typed !== undefined && typed < at ? typed : at;
+    const next: ForkText = { threadId, kind, text, at, typedAt };
     yield* sql`
-      INSERT INTO thread_text (thread_id, kind, text, at)
-      VALUES (${threadId}, ${kind}, ${text}, ${next.at})
-      ON CONFLICT (thread_id, kind) DO UPDATE SET text = excluded.text, at = excluded.at
+      INSERT INTO thread_text (thread_id, kind, text, at, typed_at)
+      VALUES (${threadId}, ${kind}, ${text}, ${at}, ${typedAt})
+      ON CONFLICT (thread_id, kind)
+      DO UPDATE SET text = excluded.text, at = excluded.at, typed_at = excluded.typed_at
     `;
     yield* PubSub.publish(changed, next);
     return next;
   });
 
   const write = Effect.fn("ForkTexts.write")(
-    function* ({ threadId, kind, text, over }: ForkTextWriteInput) {
+    function* ({ threadId, kind, text, over, typedAt }: ForkTextWriteInput) {
       const before = (yield* textsOf(threadId)).find((row) => row.kind === kind);
       if (before === undefined && text === "") return { threadId, kind, text, at: null };
       if (before?.text === text || (before && before.text !== "" && before.at !== over)) {
         return before;
       }
-      return yield* put(threadId, kind, text);
+      return yield* put(threadId, kind, text, typedAt);
     },
     lock.withPermits(1),
     Effect.mapError((cause) => new ForkTextWriteError({ cause })),
@@ -92,7 +104,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const news = yield* PubSub.subscribe(changed);
         const present = yield* sql<Row>`
-          SELECT thread_id AS "threadId", kind, text, at FROM thread_text
+          SELECT ${columns} FROM thread_text
           WHERE ${since === null ? sql`text <> ''` : sql`at > ${since}`}
           ORDER BY at
         `.pipe(Effect.orDie);

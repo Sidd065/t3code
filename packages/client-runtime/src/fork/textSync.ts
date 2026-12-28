@@ -165,11 +165,13 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
       return agree(ref, kept);
     }
     const { changedAt } = entries.get(id) ?? NOTHING;
-    const isTyping = timers.has(id) || onItsWay.has(id);
-    const isLater = kept.text === "" || Date.parse(kept.at ?? "") <= (changedAt ?? 0);
-    const staysHere = (changedAt !== undefined || isChanged(ref)) && (isTyping || isLater);
+    // Emptied here, it was most often sent, and that says nothing about a text that came later.
+    const keptAt = (read(ref) === "" ? undefined : kept.typedAt) ?? kept.at ?? "";
+    const isLater = kept.text === "" || Date.parse(keptAt) <= (changedAt ?? 0);
+    const staysHere = (changedAt !== undefined || isChanged(ref)) && (timers.has(id) || isLater);
     agree(ref, kept);
     if (!staysHere && read(ref) !== kept.text) {
+      onItsWay.delete(id);
       show(ref, kept.text);
       // The text here lost against a later one, and is no change any more.
       agree(ref, kept);
@@ -186,8 +188,14 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
     const sent = { text: read(ref) };
     if (sent.text.length > FORK_TEXT_MAX_LENGTH) return;
     onItsWay.set(id, sent);
-    const over = entries.get(id)?.common?.at ?? null;
-    const kept = await write(environmentId, { threadId, kind, text: sent.text, over });
+    const { common, changedAt } = entries.get(id) ?? NOTHING;
+    const kept = await write(environmentId, {
+      threadId,
+      kind,
+      text: sent.text,
+      over: common?.at ?? null,
+      ...(changedAt === undefined ? {} : { typedAt: new Date(changedAt).toISOString() }),
+    });
     const isFirstNews = onItsWay.get(id) === sent;
     if (isFirstNews) onItsWay.delete(id);
     if (!isRunning) return;
