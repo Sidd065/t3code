@@ -28,6 +28,7 @@ import {
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
+import { SharedSign } from "../../fork/SharedSign";
 import { ThreadNoteBar } from "../../fork/ThreadNoteBar";
 import { ThreadNotices } from "../../fork/ThreadNotices";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
@@ -2118,6 +2119,7 @@ function ThreadDetailBody(
                       threadRef={props.selectedThreadDetailRef}
                       maxHeight={pendingUserInputMaxHeight}
                     />
+                    <SharedSign thread={props.selectedThreadDetailRef} />
                     <ThreadGuestShareBar
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}

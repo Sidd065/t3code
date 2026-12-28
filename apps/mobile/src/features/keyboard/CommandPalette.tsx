@@ -43,6 +43,7 @@ import { GlassSurface } from "../../components/ui/GlassSurface";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { openShare } from "../../fork/sheets";
 import { cn } from "../../lib/cn";
 import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
@@ -503,7 +504,9 @@ export function CommandPalette(props: {
           kind: "action",
           title: gt`Share with guest`,
           searchTerms: ["share", "guest", "invite", "link", "teammate"],
-          run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
+          run: () =>
+            openShare(activeThreadRef.environmentId, activeThreadRef.threadId) ||
+            navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
       }
       if (

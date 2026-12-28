@@ -7,6 +7,7 @@ import type { MessageResolver } from "../../i18n/messages";
 
 import {
   ACCOUNTS_SEARCH_TERMS,
+  SHARED_LINKS_SEARCH_TERMS,
   WAITS_SEARCH_TERMS,
 } from "@t3tools/client-runtime/fork/searchTerms";
 
@@ -39,6 +40,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`devices`,
     msg({ context: "settings search keyword" })`revoke`,
     msg({ context: "settings search keyword" })`permissions`,
+    SHARED_LINKS_SEARCH_TERMS,
   ],
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,

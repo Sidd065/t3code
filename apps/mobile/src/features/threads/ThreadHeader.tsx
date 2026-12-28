@@ -25,7 +25,7 @@ import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
-import { forkTitleItems } from "../../fork/threadMenu";
+import { useForkTitleItems } from "../../fork/threadMenu";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -75,6 +75,7 @@ export function ThreadHeader(props: {
   const menu = thread && threadTitleActions(thread, now);
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
+  const forkTitleItems = useForkTitleItems(environmentId);
   const titleMenu: AppBarMenuItem[] = [];
   if (thread && menu && serverConfig) {
     const pin = menu.pin;

@@ -27,6 +27,7 @@ import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { Menu } from "../../../components/ui/Menu";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
+import { SharedLinks } from "../../../fork/SharedLinks";
 import { EnvironmentMatrix, MatrixListRow } from "../components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "../components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "../components/SettingsScreen";
@@ -98,6 +99,7 @@ export function SettingsAccessRouteScreen({
         <>
           <UnreadAccess environments={environments} />
           <Clients {...access} />
+          <SharedLinks machineIds={environments.map(({ environmentId }) => environmentId)} />
           <AccessSettingsSection environments={online}>
             <ListRow
               icon="person.crop.circle"

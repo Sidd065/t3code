@@ -5,9 +5,11 @@ import {
   directWarning,
   NEW_SHARE,
   type NewShare,
+  NO_LINKS,
   SHARE_RIGHTS,
   SHARE_SHOWS,
   SHARE_TIMES,
+  sharingProblem,
 } from "@t3tools/client-runtime/fork/shares";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -235,7 +237,7 @@ function Links({
     <>
       <DialogPanel>
         {links.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No link leads to this thread.</p>
+          <p className="text-sm text-muted-foreground">{NO_LINKS}</p>
         ) : (
           <ul className="flex flex-col divide-y divide-border/60">
             {links.map((link) => (
@@ -267,25 +269,14 @@ function ShareContent({
   const machine = useForkMachines().find((other) => other.environmentId === environmentId);
   const shares = useAtomValue(forkMachines.sharesAtom(environmentId));
 
-  if (machine === undefined || !machine.online) {
-    return (
-      <Message onClose={onClose}>
-        The machine of this thread is not connected, so its links are not known.
-      </Message>
-    );
-  }
-  if (shares === null) {
+  const problem = sharingProblem(machine, shares);
+
+  if (problem !== null) return <Message onClose={onClose}>{problem}</Message>;
+  if (machine === undefined || shares === null) {
     return (
       <DialogPanel>
         <Spinner />
       </DialogPanel>
-    );
-  }
-  if (shares.host === null) {
-    return (
-      <Message onClose={onClose}>
-        {`Nobody could open a link, because ${machine.label} has no address for guests.`}
-      </Message>
     );
   }
   return <Links threadRef={threadRef} machine={machine} onClose={onClose} />;

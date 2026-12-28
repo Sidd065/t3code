@@ -29,7 +29,7 @@ import { sameData } from "../state/sameData.ts";
 import { accountNews } from "./accountNews.ts";
 import { answeringSignal } from "./answering.ts";
 import { settingsToCopy } from "./settings.ts";
-import { linksOfThread } from "./shares.ts";
+import { linksOfThread, SHARES_LEVEL } from "./shares.ts";
 
 export interface ForkMachine extends ProvidersEnvironment {
   /** Null while the machine is offline or not read yet, and on a server without the fork. */
@@ -46,8 +46,6 @@ const NO_MARKS: ForkAccountMarks = {};
 const NO_RULES: ForkThreadRules = {};
 const NO_WAITS: ReadonlyArray<ForkWait> = [];
 const NO_LINKS_ATOM = Atom.make((): ReadonlyArray<ForkShare> => []);
-/** The feature level of a server that knows share links. */
-const SHARES_LEVEL = 2;
 const NO_RULE_ATOM = Atom.make((): ForkThreadRule | undefined => undefined);
 
 export function createForkMachineAtoms<R, E>(

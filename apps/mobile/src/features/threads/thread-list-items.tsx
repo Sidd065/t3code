@@ -169,6 +169,8 @@ import {
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
+import { useSharedMark } from "../../fork/SharedSign";
+import { openShare } from "../../fork/sheets";
 import { FORK_ROW_ITEMS, onForkRowAction } from "../../fork/threadMenu";
 import { useThreadRowTexts } from "../../fork/threadRowTexts";
 import {
@@ -1625,6 +1627,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const grouped = props.outline !== undefined;
   const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected);
   const waitingTexts = useThreadRowTexts(thread, { selected, sidebar: sidebarPane });
+  const sharedMark = useSharedMark(
+    thread,
+    selected
+      ? selectedThreadRowColors.mutedIconTintClassName
+      : rowAppearance.mutedIconTintClassName,
+  );
 
   const swipeContainerStyle =
     grouped && rowAppearance.swipeContainerStyle
@@ -2198,7 +2206,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "copy-thread-id") {
         copyTextWithHaptic(thread.id, { target: "thread-id" });
       }
-      if (nativeEvent.event === "share-guest") {
+      if (nativeEvent.event === "share-guest" && !openShare(thread.environmentId, thread.id)) {
         navigation.navigate("ThreadGuestShare", {
           environmentId: thread.environmentId,
           threadId: thread.id,
@@ -2431,7 +2439,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const hasTopTrailing = Boolean(
+    props.hasQueuedMessages || sharedMark || pinnedRow || hostPressure,
+  );
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2523,6 +2533,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         hasTopTrailing ? (
           <>
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+            {sharedMark}
             {pinnedRow ? (
               <SymbolView
                 name="pin"
@@ -2796,6 +2807,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               waitingTexts
             )}
           </View>
+          {sharedMark}
           {pinnedRow ? (
             <SymbolView
               name="pin"

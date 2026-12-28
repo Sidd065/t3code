@@ -5,13 +5,15 @@ import { appAtomRegistry } from "../state/atom-registry";
 import { appUpdateAtom } from "./appUpdate";
 import { AppUpdateSheet } from "./AppUpdateSheet";
 import { MoveThreadsSheet } from "./MoveThreadsSheet";
-import { moveSheetAtom, noteSheetAtom } from "./sheets";
+import { ShareSheet } from "./ShareSheet";
+import { moveSheetAtom, noteSheetAtom, shareSheetAtom } from "./sheets";
 import { ThreadNoteSheet } from "./ThreadNoteSheet";
 
 /** The fork's sheets, above every screen. */
 export function ForkHost() {
   const note = useAtomValue(noteSheetAtom);
   const move = useAtomValue(moveSheetAtom);
+  const share = useAtomValue(shareSheetAtom);
   const update = useAtomValue(appUpdateAtom);
   return (
     <>
@@ -24,6 +26,13 @@ export function ForkHost() {
       )}
       {move === null ? null : (
         <MoveThreadsSheet request={move} onClose={() => appAtomRegistry.set(moveSheetAtom, null)} />
+      )}
+      {share === null ? null : (
+        <ShareSheet
+          key={scopedThreadKey(share)}
+          thread={share}
+          onClose={() => appAtomRegistry.set(shareSheetAtom, null)}
+        />
       )}
       {update === null ? null : <AppUpdateSheet update={update} />}
     </>

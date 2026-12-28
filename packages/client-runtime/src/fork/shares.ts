@@ -8,7 +8,10 @@ import type {
   ForkShareShows,
 } from "@t3tools/contracts/fork/shares";
 
-import type { SharingMachine } from "./machines.ts";
+import type { ForkMachine, SharingMachine } from "./machines.ts";
+
+/** The feature level of a server that knows share links. */
+export const SHARES_LEVEL = 2;
 
 const HOUR = 60;
 const DAY = 24 * HOUR;
@@ -64,14 +67,12 @@ export const SHARE_TIMES: ReadonlyArray<{
   { label: "Until you revoke it", minutes: null },
 ];
 
-const counted = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"}`;
-
-/** "12 minutes left", "23 hours left", "6 days left". */
+/** "12m left", "23h left", "6d left", as T3 Code says it of its pairing links. */
 export function shareTimeLeft(expiresAt: string, now: number): string {
   const minutes = Math.max(1, Math.round((Date.parse(expiresAt) - now) / 60_000));
-  if (minutes < HOUR) return `${counted(minutes, "minute")} left`;
-  if (minutes < 2 * DAY) return `${counted(Math.round(minutes / HOUR), "hour")} left`;
-  return `${counted(Math.round(minutes / DAY), "day")} left`;
+  if (minutes < HOUR) return `${minutes}m left`;
+  if (minutes < 2 * DAY) return `${Math.round(minutes / HOUR)}h left`;
+  return `${Math.round(minutes / DAY)}d left`;
 }
 
 export const shareName = ({ label }: ForkShare) => (label === "" ? "Link without a name" : label);
@@ -92,10 +93,40 @@ export function shareVisitors({ guests }: ForkShare, ago: (iso: string) => strin
   return last === undefined ? "Not opened yet" : `Last open: ${last.name}, ${ago(last.seenAt)}`;
 }
 
+/** What is asked before a link ends that somebody has opened. */
+export const revokeQuestion = (link: ForkShare) => ({
+  title: `Revoke "${shareName(link)}"?`,
+  message: "Nobody can open the thread with it any more. Open pages close at once.",
+});
+
+/** Why nothing can be done about the links of a thread, or null. */
+export function sharingProblem(
+  machine: Pick<ForkMachine, "label" | "online"> | undefined,
+  shares: ForkShares | null,
+): string | null {
+  if (machine === undefined || !machine.online) {
+    return "The machine of this thread is not connected, so its links are not known.";
+  }
+  return shares !== null && shares.host === null
+    ? `Nobody could open a link, because ${machine.label} has no address for guests.`
+    : null;
+}
+
+export const NO_LINKS = "No link leads to this thread.";
+
+/** What the list of all links says about itself. */
+export const SHARED_LINKS_LIST = {
+  title: "Shared links",
+  detail: "Threads that people without the app can open.",
+  empty: "No thread is shared. You share one from its menu.",
+  unknown: (machine: string) => `${machine} is not connected, so its links are not known.`,
+};
+
 /** What the sign of a shared thread stands for. */
 export function sharedText(links: ReadonlyArray<ForkShare>): string {
   const open = links.flatMap(({ guests }) => guests).filter(({ isOpen }) => isOpen).length;
-  return open === 0 ? "Shared" : `Shared · open in ${counted(open, "browser")}`;
+  if (open === 0) return "Shared";
+  return `Shared · open in ${open} ${open === 1 ? "browser" : "browsers"}`;
 }
 
 const newerFirst = (a: ForkShare, b: ForkShare) =>

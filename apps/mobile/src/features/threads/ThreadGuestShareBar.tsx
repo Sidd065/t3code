@@ -9,6 +9,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import { isMailbox } from "@t3tools/shared/fork/shares";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, useMessages, msg, useGT } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
@@ -63,7 +64,8 @@ export function ThreadGuestShareBar(props: {
   const m = useMessages();
   const { threadRef } = props;
   const gt = useGT();
-  const share = useThreadGuestShare(threadRef);
+  const guestShare = useThreadGuestShare(threadRef);
+  const share = guestShare !== null && isMailbox(guestShare) ? null : guestShare;
   const closeGuestShare = useAtomCommand(threadEnvironment.closeGuestShare, "stop guest sharing");
   const [busy, setBusy] = useState(false);
   // The server keeps an expired link so waiting messages stay resolvable; the label flips when

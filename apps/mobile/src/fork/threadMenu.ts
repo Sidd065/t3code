@@ -1,7 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
-import { openMoveThreads, openNote } from "./sheets";
+import type { AppBarMenuItem } from "../components/ui/AppBar.types";
+import { forkMachines } from "./machines";
+import { openMoveThreads, openNote, openShare } from "./sheets";
 
 const ITEMS = [
   { id: "fork:notes", title: "Notes", icon: "text.alignleft" },
@@ -20,9 +24,26 @@ export function onForkRowAction(id: string, thread: EnvironmentThreadShell) {
   if (id in actions) actions[id as keyof typeof actions](thread);
 }
 
-/** The same in the menu behind the title of an open thread. */
-export const forkTitleItems = (thread: EnvironmentThreadShell) =>
-  ITEMS.map((item) => ({ ...item, onPress: () => actions[item.id](thread) }));
+/**
+ * The same in the menu behind the title of an open thread. The list has T3 Code's own entry for
+ * guests, which this menu lacks.
+ */
+export function useForkTitleItems(environmentId: EnvironmentId) {
+  const canShare = useAtomValue(forkMachines.canShareAtom(environmentId));
+  return (thread: EnvironmentThreadShell): AppBarMenuItem[] => [
+    ...ITEMS.map((item) => ({ ...item, onPress: () => actions[item.id](thread) })),
+    ...(canShare
+      ? [
+          {
+            id: "fork:share",
+            title: "Share with guest…",
+            icon: "person.badge.plus" as const,
+            onPress: () => void openShare(environmentId, thread.id),
+          },
+        ]
+      : []),
+  ];
+}
 
 type Threads = ReadonlyArray<EnvironmentThreadShell>;
 

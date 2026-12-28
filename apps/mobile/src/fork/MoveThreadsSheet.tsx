@@ -17,7 +17,6 @@ import { useState } from "react";
 import { View } from "react-native";
 
 import { ProviderIcon } from "../components/ProviderIcon";
-import { AppText as Text } from "../components/ui/AppText";
 import * as Dialog from "../components/ui/Dialog";
 import { ListChoiceRow } from "../components/ui/ListChoiceRow";
 import { ListRow } from "../components/ui/ListRow";
@@ -29,18 +28,11 @@ import { SheetFormScrollView } from "../components/ui/SheetFormScrollView";
 import { useNowMinuteMs } from "../lib/clock";
 import { environmentThreadShells } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
+import { Hint } from "./Hint";
 import { ModelAndEffort, useModelLabel } from "./ModelAndEffort";
 import { forkMachines } from "./machines";
 import { useForkMachines, useWriteToMachines } from "./state";
 import { useUpcomingTime } from "./words";
-
-function Hint({ children }: { readonly children: string }) {
-  return (
-    <Text textRole="footnote" className="px-4 text-foreground-muted">
-      {children}
-    </Text>
-  );
-}
 
 function Accounts({
   offer: { from, groups },

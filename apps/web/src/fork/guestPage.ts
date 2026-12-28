@@ -20,7 +20,7 @@ export function joinNote(shareId: string | null): string | null {
 
 /** Such a link works in many browsers, so another one is no way out of a lost visit. */
 export const newLinkNote = (shareId: string | null): string | null =>
-  rightsOf(shareId) === null ? null : "Ask the owner for a new link.";
+  shareId !== null && rightsOf(shareId) === null ? null : "Ask the owner for a new link.";
 
 export const composerNote = (rights: ForkShareRights | undefined): string | null =>
   rights === "direct" ? "Your message goes straight to the agent" : null;

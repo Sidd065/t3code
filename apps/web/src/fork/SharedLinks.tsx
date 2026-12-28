@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { sharedLinks } from "@t3tools/client-runtime/fork/shares";
+import { SHARED_LINKS_LIST, sharedLinks } from "@t3tools/client-runtime/fork/shares";
 import { Link } from "@tanstack/react-router";
 
 import { SettingsSection } from "../components/settings/settingsLayout";
@@ -25,7 +25,7 @@ export function SharedLinks({ machineId }: { readonly machineId: string | null }
     <SettingsSection
       id={SHARED_LINKS.id}
       title={SHARED_LINKS.title}
-      description="Threads that people without the app can open."
+      description={SHARED_LINKS_LIST.detail}
     >
       {links.map(({ machine, link }) => (
         <div key={link.id} data-slot="settings-row" className={ROW}>
@@ -37,13 +37,11 @@ export function SharedLinks({ machineId }: { readonly machineId: string | null }
         </div>
       ))}
       {links.length === 0 && unknown.length < machines.length ? (
-        <p className={`${ROW} text-sm text-muted-foreground`}>
-          No thread is shared. You share one from its menu.
-        </p>
+        <p className={`${ROW} text-sm text-muted-foreground`}>{SHARED_LINKS_LIST.empty}</p>
       ) : null}
       {unknown.map(({ environmentId, label }) => (
         <p key={environmentId} className={`${ROW} text-sm text-muted-foreground`}>
-          {`${label} is not connected, so its links are not known.`}
+          {SHARED_LINKS_LIST.unknown(label)}
         </p>
       ))}
     </SettingsSection>

@@ -1,4 +1,9 @@
-import { shareName, shareTerms, shareVisitors } from "@t3tools/client-runtime/fork/shares";
+import {
+  revokeQuestion,
+  shareName,
+  shareTerms,
+  shareVisitors,
+} from "@t3tools/client-runtime/fork/shares";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ForkShare } from "@t3tools/contracts/fork/shares";
@@ -45,12 +50,10 @@ export function ShareLinkRow({
   const name = shareName(link);
 
   const end = async () => {
+    const { title, message } = revokeQuestion(link);
     const isSure =
       guests.length === 0 ||
-      (await requestConfirmDialog(
-        `Revoke "${name}"?\nNobody can open the thread with it any more. Open pages close at once.`,
-        { variant: "destructive" },
-      ));
+      (await requestConfirmDialog(`${title}\n${message}`, { variant: "destructive" }));
     if (isSure !== true) return;
     setIsRevoking(true);
     await writeTo(() => revoke({ environmentId, input: { ids: [id] } }));
