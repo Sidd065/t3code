@@ -1,0 +1,84 @@
+<p align="center">
+  <img src="../fork/brand/pictures/icon-192.png" width="80" height="80" alt="" />
+</p>
+
+<h1 align="center">Agent Companion</h1>
+
+Agent Companion runs Claude Code, Codex, Pi and other coding agents on your own machines. You work with them from an Android phone, a Linux desktop or a browser.
+
+> [!IMPORTANT]
+> An unofficial fork based on the [T3 Code](https://github.com/pingdotgg/t3code) source code. Not affiliated with, endorsed by or maintained by T3 Tools, Inc. For the original, its store apps and its support, go there.
+
+It follows T3 Code's stable releases, and is built for the daily work of one person with several accounts and several machines. Fixes for others are not promised.
+
+## What it adds
+
+- **Several accounts for one agent.** One page shows what is left of each account and when it resets. When an account is used up, a thread continues with the next one, in the same conversation. You can also move one, several or all threads yourself.
+- **Work does not stop while you are away.** An agent asks something, an account runs out, a sign-in breaks: for each of these you set how long it waits for you, up to "never go on without me". After that time the work continues by itself.
+- **Notifications you can answer.** On Android, also with the app closed.
+- **The same draft on every device.** Begin a message on the desktop and finish it on the phone. Notes about a thread work the same way.
+- **Every conversation of a machine.** What you started with Claude Code or Codex in a terminal is a thread as well.
+- **An address of your own.** A machine is reachable through your own Cloudflare tunnel, without an account anywhere else.
+- **Updates that wait.** A server installs a new release once nothing runs on it. If the new version does not start, it goes back to the old one with the database from before.
+
+T3 Connect, app.t3.codes and the store apps belong to T3 Code and are not part of this. The rest of [T3 Code's user guide](../docs/user/README.md) applies here too.
+
+## Install
+
+Everything is in the [latest release](https://github.com/Sidd065/t3code/releases/latest). There are no builds for macOS, Windows and iPhone.
+
+**A machine that runs agents** (Linux, x64 or ARM64). It needs at least one agent that is installed and signed in.
+
+```bash
+curl -fsSL https://github.com/Sidd065/t3code/releases/latest/download/install.sh | sh
+t3 service install   # runs now, and whenever the machine starts
+t3 pair              # a link and a QR code for each device
+```
+
+**Desktop app** (Linux x64): the AppImage or the `.deb` package. It has a server of its own and can also connect to other machines.
+
+**Phone app** (Android): the `.apk` file. It tells you about new versions and installs them. Notifications come through Firebase, and the released app only listens to its owner's project. For your own, [build the app](../fork/README.md#building) with your own `google-services.json`.
+
+### Reach a machine from anywhere
+
+Create a tunnel in Cloudflare's dashboard whose public address leads to `http://127.0.0.1:3773`. Save its token on the machine as `~/.t3/tunnel.token` and run `t3 service restart`. From then on `t3 pair` shows links with this address. [`fork/tunnel.mjs`](../fork/tunnel.mjs) does the part at Cloudflare for you.
+
+Whoever has a pairing link can use the machine like you. A link works once, for five minutes. Do not put Cloudflare Access in front, the apps cannot sign in there.
+
+### Add accounts
+
+Open **Settings → Accounts**. For Claude, enter a name and a token from `claude setup-token`. For Codex, sign in with ChatGPT. The account is added on every connected machine, and the order of the list decides which one is used first.
+
+The terms of Anthropic and OpenAI forbid getting around usage limits. Neither says whether several accounts of one person count as that. The decision is yours: set the waiting time for a used-up account to "never", and no thread changes its account by itself.
+
+## Privacy
+
+This version sends no usage data, no crash reports and no diagnostics to anybody. What you write goes to the agent you picked, and through it to its provider. The agents are programs of their own and contact their makers as they do in a terminal. Your devices talk to your machines directly, or through your tunnel. Cloudflare can see what passes through a tunnel, as with any website behind it.
+
+Besides that, the programs contact:
+
+| Address                                                                                                | What for                                                                                        |
+| ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `github.com`, `api.github.com`                                                                         | New versions of this app                                                                        |
+| `raw.githubusercontent.com`                                                                            | The names of new models, and the price list for the usage page                                  |
+| `api.anthropic.com`, `chatgpt.com`                                                                     | What is left of your accounts                                                                   |
+| `registry.npmjs.org`, `releases.openai.com`, `downloads.claude.ai` and those of other installed agents | New versions of the agents. Can be turned off in Settings                                       |
+| `fcm.googleapis.com`, `oauth2.googleapis.com`                                                          | Notifications, if you set them up. Their text is encrypted for the phone, Google cannot read it |
+| `t2.gstatic.com`, `github.githubassets.com` and the linked site                                        | Small icons beside links. Google learns the name of the site, not the page                      |
+| `1.1.1.1`                                                                                              | Whether the name of your tunnel is public yet, if you have one                                  |
+| `redirector.gvt1.com`                                                                                  | The dictionary for spelling in the desktop app, once                                            |
+| `storage.googleapis.com`                                                                               | The browser for agents, once, when you install it                                               |
+
+Some features of T3 Code contact other services once you turn them on, for example speech and issue trackers.
+
+## Build and maintain
+
+[fork/README.md](../fork/README.md) explains how the fork is kept, how to build it and how to add a machine.
+
+## Credits
+
+- [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools, Inc., which nearly all of this is. MIT licence.
+- [ryankhart/t3code](https://github.com/ryankhart/t3code) (Apache 2.0 and MIT) and [Yarden-zamir/t3code](https://github.com/Yarden-zamir/t3code) (MIT) showed how a fork can send its own notifications, update its phone app from GitHub and continue on the next account.
+- [d3labs-dev/t3code](https://github.com/d3labs-dev/t3code), [elliptic1/t3code](https://github.com/elliptic1/t3code), [MikaMcFlurry/t3code](https://github.com/MikaMcFlurry/t3code) and T3 Code's pull request #24128 gave ideas.
+
+The source code is under the [MIT licence](../LICENSE). The names and logos of T3 Code are not, see [TRADEMARK.md](../TRADEMARK.md).

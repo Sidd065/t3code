@@ -1,0 +1,99 @@
+# How this fork is kept
+
+Agent Companion is T3 Code's newest stable release with our own changes on top. `main` is an unchanged copy of T3 Code. `agent-companion` is this fork, and every release is built from it.
+
+Read [Publishing](#publishing) before you take over a release of T3 Code: nothing is published without a yes from the owner.
+
+## Rules that keep merges small
+
+- Merge T3 Code's stable tags. Never rebase, never merge `main` or a nightly.
+- Our code lives in folders called `fork`: `fork/`, `apps/*/src/fork/`, `packages/*/src/fork/`, `apps/mobile/modules/fork-*`. A file of T3 Code gets one line that calls it, or a few.
+- Never delete a file of T3 Code: each later change to it would be a conflict. A screen we replaced stays in the code, without a way to it.
+- Never touch `Migrations.ts`: T3 Code's versions refuse a database with a migration they do not know. Our data is in `userdata/fork.sqlite`. Its list of migrations in `ForkDatabase.ts` only grows, and an entry may only add things, because an older version has to go on with a newer file.
+- Never touch translation files. Our texts are English and live in `fork` folders.
+- Never add a value to an existing list or a new kind to an existing stream. An older app would refuse the whole answer. Add a call in `packages/contracts/src/fork`.
+- The name, the pictures and the addresses of T3 Code stay in this repository. `fork/brand.mjs` changes them on the build copy. T3 Code's [trademarks](../TRADEMARK.md) must not be in anything we publish.
+- This repository is public. No names of machines, addresses, accounts, people or projects, in code, tests or commit messages.
+
+## Taking over a release of T3 Code
+
+Wait two or three days after a stable release. T3 Code often follows up with a fix.
+
+1. Look for a release: `git fetch upstream --tags`, then the newest tag like `v0.1.19`. Tags like `v0.1.1901` are ours.
+2. Read its [release notes](https://github.com/pingdotgg/t3code/releases). Look for things we built too, for changes to accounts, usage limits, restarts, notifications, the update of a server, and for new settings that wait for a person.
+3. See which of T3 Code's files both sides changed:
+   ```bash
+   old=v0.1.18 new=v0.1.19
+   comm -12 <(git diff --name-only $old HEAD | sort) <(git diff --name-only $old $new | sort)
+   ```
+   Read what T3 Code did in each of them, also when Git merges it without a conflict. Our line can end up in the wrong place.
+4. `git merge $new`. For conflicts:
+   - `pnpm-lock.yaml`: take T3 Code's, then run `pnpm install --no-frozen-lockfile`.
+   - `apps/web/src/routeTree.gen.ts`: take T3 Code's. The next build of the web app writes it again.
+   - `apps/server/src/policy/fixtures/current.json`: take T3 Code's and add our settings again. Its test names them.
+   - Everything else: T3 Code's version, with our line put back where it belongs now. If T3 Code now does what we did, take theirs and delete ours.
+5. `fork/check.sh`, about 4 minutes.
+6. `fork/release.sh <version>`. It stops when T3 Code changed a place that `fork/brand.mjs` names, or when its name is left somewhere.
+7. Try the finished server with a copy of a real database, in a home folder without sign-ins, so that no agent can start: `t3 serve --base-dir <copy>`. Open a few long threads.
+8. Report: what is new in T3 Code, what changed for us, what the checks said, what you could not check. Then ask whether to publish, and wait.
+
+## Versions
+
+`0.1.1803` is the fourth release on top of T3 Code 0.1.18: T3 Code's last number times 100, plus our own from 00. Every machine and app only moves to a higher number.
+
+## Building
+
+`fork/release.sh` explains what it needs. It builds everything on one Linux x64 machine, in about 7 minutes, and 10 the first time: the server for x64 and ARM64, the desktop app, the phone app. It starts each server and the desktop app once.
+
+These files are not in the repository, by default in `~/.config/agent-companion`:
+
+| File                                          | What it is                                                                                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `android-release.p12`, `android-release.pass` | Signs the phone app. Without it, no phone can update; the app would have to be removed and installed again. Keep two copies on two machines |
+| `google-services.json`                        | The phone app's entry in the Firebase project that sends the notifications                                                                  |
+| `private-words.txt`                           | One word per line that must never appear in a commit or a finished program                                                                  |
+
+## Publishing
+
+Publishing cannot be undone: machines install a release by themselves. Only a person can agree to it. If a question about it goes unanswered, do not publish.
+
+1. Push the branch.
+2. Write `notes.md` into the results folder: what is new, in plain words, most important first.
+3. `fork/publish.sh <results folder>`.
+4. A day later, check that every machine has the new version. A server installs it once nothing has run on it for three minutes, so a machine that is always busy needs a person to choose a moment. The desktop app and the phone app offer it.
+
+**When a release is bad:** publish a fixed one with a higher number. Do not delete the bad one, since machines may be fetching it. A server that cannot start with a new version goes back to the old one with the database from before, and does not try that version again. A phone cannot go back to a lower version without removing the app.
+
+## Adding a machine
+
+On a Linux machine, as the user who runs the agents:
+
+1. Install the agents: Claude Code, Codex, Pi.
+2. Install the server: `curl -fsSL https://github.com/Sidd065/t3code/releases/latest/download/install.sh | sh`
+3. Give it an address. On a computer with this repository and a Cloudflare API token: `node fork/tunnel.mjs <name.example.org>`. Put the token it prints into `~/.t3/tunnel.token` on the new machine, readable only for its user.
+4. Write `~/.t3/service.env`:
+   ```
+   T3CODE_PORT=3773
+   T3CODE_HOST=127.0.0.1
+   ```
+5. For notifications, put the key of the Firebase service account into `~/.config/agentc/firebase-service-account.json`. The server takes it over at the first message.
+6. `t3 service install`, then `sudo $(command -v t3) browser setup` so that agents can use a browser.
+7. `t3 pair` shows a link and a QR code for each device.
+
+Then open Settings → Accounts on any device. Accounts that the new machine lacks have a button that adds them; it asks for the token again, because tokens never leave a machine.
+
+## Where things are
+
+| What                                | Server                     | Shared by web and phone                                           | Web                | Phone                        |
+| ----------------------------------- | -------------------------- | ----------------------------------------------------------------- | ------------------ | ---------------------------- |
+| Our calls and settings              | `ForkWs`, `ForkSettings`   | `packages/contracts/src/fork`, `client-runtime/src/fork/settings` | `WaitSettings`     | `WaitSettings`               |
+| Accounts, order, what is left       | `ForkAccounts`             | `accounts`, `accountViews`                                        | `AccountsPage`     | `AccountsRouteScreen`        |
+| Threads that stopped go on          | `ForkFollowUp`, `goOnPlan` |                                                                   | `useThreadNotices` | `ThreadNotices`              |
+| Waiting times, unanswered questions | `ForkWaits`, `waitPlans`   | `answering`, `lateAnswer`                                         | `useThreadNotices` | `ThreadNotices`              |
+| Unsent text and notes               | `ForkTexts`                | `textSync`, `notes`                                               | `ThreadNote`       | `ThreadNoteBar`              |
+| Conversations started elsewhere     | `ForkHistory`              |                                                                   |                    |                              |
+| Notifications                       | `ForkPush`, `ForkFirebase` | `push`                                                            |                    | `modules/fork-notifications` |
+| Updates                             | `ForkUpdates`              |                                                                   |                    | `modules/fork-updates`       |
+| Tunnel                              | `ForkTunnel`               | `machineUrls`                                                     |                    |                              |
+
+Server files are in `apps/server/src/fork`. The stories in `apps/server/stories/*.fork.story.ts` show how the parts work together and are the best place to start reading.
