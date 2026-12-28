@@ -14,6 +14,8 @@ import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
 import * as Atom from "effect/reactivity/Atom";
 
+import { isMailbox } from "@t3tools/shared/fork/shares";
+import { ShareDialog } from "~/fork/ShareDialog";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { serverEnvironment } from "~/state/server";
@@ -58,7 +60,11 @@ export function GuestShareDialogHost() {
   const close = () => guestShareDialog.close(request);
   return (
     <DialogWindow key={request.id} onWindowClosed={close}>
-      <GuestShareDialog threadRef={request.threadRef} onClose={close} />
+      <ShareDialog
+        threadRef={request.threadRef}
+        onClose={close}
+        otherwise={<GuestShareDialog threadRef={request.threadRef} onClose={close} />}
+      />
     </DialogWindow>
   );
 }
@@ -198,7 +204,7 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
     label: "stop guest share",
   });
   const [closing, setClosing] = useState(false);
-  if (share === null) return null;
+  if (share === null || isMailbox(share)) return null;
   return (
     <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
       <UserIcon aria-hidden className="size-3.5" />
@@ -276,7 +282,6 @@ export function GuestPendingMessages({
     }),
   );
   if (share === null || pending.length === 0) return null;
-  const guestName = share.guestName ?? gt`Guest`;
   const openImage = (attachment: ChatAttachment) => {
     const preview = buildExpandedImagePreview(
       images.map((image) => ({ ...image, previewUrl: imageUrlById.get(image.id) ?? "" })),
@@ -312,6 +317,7 @@ export function GuestPendingMessages({
     >
       {pending.map((message) => {
         const busy = busyIds.has(message.id);
+        const guestName = message.guest?.name ?? share.guestName ?? gt`Guest`;
         return (
           <li key={message.id} className="flex flex-col items-end gap-1">
             <GuestMessageName name={guestName} />

@@ -77,6 +77,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { useNoteLine } from "../../fork/noteLine";
+import { SharedMark } from "../../fork/SharedSign";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
@@ -1552,7 +1553,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   ) : null;
 
   const hostPressureIcon = (
-    <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
+    <>
+      <SharedMark threadRef={threadRef} />
+      <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
+    </>
   );
 
   const environmentIcon = (

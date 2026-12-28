@@ -36,6 +36,8 @@ import {
 import * as Cause from "effect/Cause";
 
 import { throughTunnelText } from "../../fork/networkAccess";
+import { SharedLinks } from "../../fork/SharedLinks";
+import { SHARED_LINKS } from "../../fork/settingsSearch";
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
@@ -234,6 +236,7 @@ function AccessSettings() {
     target !== "" &&
     !everyClient &&
     target !== AUTHORIZED_CLIENTS_TARGET &&
+    target !== SHARED_LINKS.id &&
     target !== ACCESS_SETTINGS_SECTION_ID;
   if (several && environment !== null && (machine === null ? needsEnvironment : everyClient)) {
     return (
@@ -290,6 +293,7 @@ function AccessSettings() {
           createsLink={target === CREATE_LINK_TARGET}
         />
       )}
+      <SharedLinks machineId={machine} />
     </SettingsPageContainer>
   );
 }

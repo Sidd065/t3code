@@ -36,6 +36,7 @@ import {
 } from "react";
 import { getMessages, msg, T, useGT, useMessages, type Msg } from "gt-react";
 
+import { composerNote, joinNote, linkTimeLeft, newLinkNote } from "~/fork/guestPage";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -254,7 +255,10 @@ export function GuestPage() {
       ) : (
         <Notice
           title={gt`This link has ended or is not valid`}
-          detail={gt`Ask the owner for a new link. Each link works in one browser.`}
+          detail={
+            newLinkNote(shareId) ??
+            gt`Ask the owner for a new link. Each link works in one browser.`
+          }
         />
       )}
     </div>
@@ -358,7 +362,10 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
 
   if (stream.ended || (rejected && stream.view !== null)) {
     return (
-      <Notice title={gt`This link has ended`} detail={gt`The owner stopped sharing this thread.`} />
+      <Notice
+        title={gt`This link has ended`}
+        detail={newLinkNote(shareId) ?? gt`The owner stopped sharing this thread.`}
+      />
     );
   }
   if (stream.view !== null) {
@@ -376,7 +383,9 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   return (
     <Notice
       title={gt`This link has ended or is not valid`}
-      detail={gt`Ask the owner for a new link. Each link works in one browser.`}
+      detail={
+        newLinkNote(shareId) ?? gt`Ask the owner for a new link. Each link works in one browser.`
+      }
     />
   );
 }
@@ -437,7 +446,9 @@ function NameForm({
           <T context="verb, join a shared thread">Join</T>
         </Button>
         <p className="text-xs text-muted-foreground">
-          <T>The owner sees your name and approves each message before the agent gets it.</T>
+          {joinNote(inviteShareId(credential)) ?? (
+            <T>The owner sees your name and approves each message before the agent gets it.</T>
+          )}
         </p>
       </form>
     </main>
@@ -446,7 +457,7 @@ function NameForm({
 
 /** The owner's timeline, read-only, with the guest's own messages and composer below it. */
 function GuestThread({
-  view: { shareId, title, expiresAt, messages, model },
+  view: { shareId, title, expiresAt, messages, model, rights },
   projection,
   awaitingRowIds,
   historyControls,
@@ -505,11 +516,18 @@ function GuestThread({
               );
             }}
           >
-            {({ scrollToEnd }) => (
-              <div className={cn(LANE, "shrink-0 pb-4")}>
-                <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
-              </div>
-            )}
+            {({ scrollToEnd }) =>
+              rights === "read" ? null : (
+                <div className={cn(LANE, "shrink-0 pb-4")}>
+                  <GuestComposer
+                    shareId={shareId}
+                    model={model}
+                    note={composerNote(rights)}
+                    onSent={scrollToEnd}
+                  />
+                </div>
+              )
+            }
           </ReadOnlyThreadTimeline>
         </HostImageUrlContext>
       </main>
@@ -519,11 +537,13 @@ function GuestThread({
 
 function ExpiryLabel({ expiresAt }: { readonly expiresAt: string }) {
   const expired = useDeadlinePassed(Date.parse(expiresAt));
-  const nowMinute = useNowMinute();
+  const now = Date.parse(`${useNowMinute()}Z`);
   const m = useMessages();
   return (
     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-      {expired ? m(msg("Expired")) : formatGuestExpiry(expiresAt, Date.parse(`${nowMinute}Z`), m)}
+      {expired
+        ? m(msg("Expired"))
+        : (linkTimeLeft(expiresAt, now) ?? formatGuestExpiry(expiresAt, now, m))}
     </span>
   );
 }
@@ -624,10 +644,12 @@ function StagedImage({ file }: { readonly file: File }) {
 function GuestComposer({
   shareId,
   model,
+  note,
   onSent,
 }: {
   readonly shareId: GuestShareView["shareId"];
   readonly model: GuestThreadModel;
+  readonly note: string | null;
   /** The guest's own message comes into view even if they had scrolled up, as the owner's does. */
   readonly onSent: () => void;
 }) {
@@ -794,7 +816,7 @@ function GuestComposer({
           </p>
         ) : (
           <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            <T>The owner approves each message</T>
+            {note ?? <T>The owner approves each message</T>}
           </p>
         )}
         <button

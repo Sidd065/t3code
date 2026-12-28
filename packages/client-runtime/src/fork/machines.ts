@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts/fork/accounts";
 import { FORK_WS_METHODS } from "@t3tools/contracts/fork/rpc";
 import type { ForkSettings } from "@t3tools/contracts/fork/settings";
+import type { ForkShare, ForkShares } from "@t3tools/contracts/fork/shares";
 import type { ForkWait } from "@t3tools/contracts/fork/waits";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -28,6 +29,7 @@ import { sameData } from "../state/sameData.ts";
 import { accountNews } from "./accountNews.ts";
 import { answeringSignal } from "./answering.ts";
 import { settingsToCopy } from "./settings.ts";
+import { linksOfThread } from "./shares.ts";
 
 export interface ForkMachine extends ProvidersEnvironment {
   /** Null while the machine is offline or not read yet, and on a server without the fork. */
@@ -35,20 +37,33 @@ export interface ForkMachine extends ProvidersEnvironment {
   readonly marks: ForkAccountMarks;
 }
 
+export interface SharingMachine extends Pick<ForkMachine, "environmentId" | "label"> {
+  /** Null while the machine is not connected, because its links are not known then. */
+  readonly shares: ForkShares | null;
+}
+
 const NO_MARKS: ForkAccountMarks = {};
 const NO_RULES: ForkThreadRules = {};
 const NO_WAITS: ReadonlyArray<ForkWait> = [];
+const NO_LINKS_ATOM = Atom.make((): ReadonlyArray<ForkShare> => []);
+/** The feature level of a server that knows share links. */
+const SHARES_LEVEL = 2;
 const NO_RULE_ATOM = Atom.make((): ForkThreadRule | undefined => undefined);
 
 export function createForkMachineAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   sources: Parameters<typeof createProvidersEnvironmentsAtom>[0],
 ) {
-  const hasForkAtom = Atom.family((environmentId: EnvironmentId) =>
+  const levelAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const config = get(sources.presentationsAtom).get(environmentId)?.serverConfig;
-      return (config?.environment.capabilities.fork ?? 0) >= 1;
-    }).pipe(Atom.withLabel(`fork:runs:${environmentId}`)),
+      return config?.environment.capabilities.fork ?? 0;
+    }).pipe(Atom.withLabel(`fork:level:${environmentId}`)),
+  );
+  const hasForkAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(levelAtom(environmentId)) >= 1).pipe(
+      Atom.withLabel(`fork:runs:${environmentId}`),
+    ),
   );
   /** An older server or one of T3 Code itself does not know the call, so it is never asked. */
   const valueAtomFamily = <A, B>(
@@ -58,10 +73,11 @@ export function createForkMachineAtoms<R, E>(
       readonly environmentId: EnvironmentId;
       readonly input: {};
     }) => Atom.Atom<AsyncResult.AsyncResult<A, unknown>>,
+    knowsAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean> = hasForkAtom,
   ) =>
     Atom.family((environmentId: EnvironmentId) =>
       Atom.make((get): A | B =>
-        get(hasForkAtom(environmentId))
+        get(knowsAtom(environmentId))
           ? Option.getOrElse(
               AsyncResult.value(get(subscription({ environmentId, input: {} }))),
               () => empty,
@@ -163,6 +179,44 @@ export function createForkMachineAtoms<R, E>(
     tag: FORK_WS_METHODS.waitsAct,
     ...inTurn,
   });
+
+  const createShare = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:fork:shares:create",
+    tag: FORK_WS_METHODS.sharesCreate,
+    ...inTurn,
+  });
+  const canShareAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(levelAtom(environmentId)) >= SHARES_LEVEL &&
+        get(createShare.permissionAtom(environmentId)),
+    ).pipe(Atom.withLabel(`fork:can-share:${environmentId}`)),
+  );
+  const sharesAtom = valueAtomFamily(
+    "shares",
+    null,
+    createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:fork:shares",
+      tag: FORK_WS_METHODS.sharesSubscribe,
+    }),
+    canShareAtom,
+  );
+  const threadLinksAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => linksOfThread(get(sharesAtom(environmentId)), threadId)).pipe(
+      Atom.withEquality(sameData),
+      Atom.withLabel(`fork:thread-links:${key}`),
+    );
+  });
+  /** Every machine whose threads can be shared, or could be, for all that is known without it. */
+  const sharingMachinesAtom = Atom.make((get): ReadonlyArray<SharingMachine> =>
+    get(machinesAtom).flatMap(({ environmentId, label, online }) => {
+      if (!online) return [{ environmentId, label, shares: null }];
+      return get(canShareAtom(environmentId))
+        ? [{ environmentId, label, shares: get(sharesAtom(environmentId)) }]
+        : [];
+    }),
+  ).pipe(Atom.withEquality(sameData), Atom.withLabel("fork:sharing-machines"));
   return {
     hasForkAtom,
     settingsAtom,
@@ -215,5 +269,17 @@ export function createForkMachineAtoms<R, E>(
       ...inTurn,
     }),
     act,
+    canShareAtom,
+    sharesAtom,
+    /** The links that lead to one thread, the newest first. */
+    threadLinksAtom: (thread: ScopedThreadRef | null) =>
+      thread === null ? NO_LINKS_ATOM : threadLinksAtomFamily(threadKey(thread)),
+    sharingMachinesAtom,
+    createShare,
+    revokeShares: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:shares:revoke",
+      tag: FORK_WS_METHODS.sharesRevoke,
+      ...inTurn,
+    }),
   };
 }
