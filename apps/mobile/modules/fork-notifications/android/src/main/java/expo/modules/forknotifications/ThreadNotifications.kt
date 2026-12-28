@@ -24,7 +24,8 @@ internal object ThreadNotifications {
 
   private fun isOnScreen(thread: ThreadKey): Boolean {
     val app = ProcessLifecycleOwner.get().lifecycle.currentState
-    return threadOnScreen == thread && app.isAtLeast(Lifecycle.State.RESUMED)
+    val isThere = threadOnScreen == thread.copy(ofGuests = false)
+    return isThere && app.isAtLeast(Lifecycle.State.RESUMED)
   }
 
   private fun <T> onBoard(context: Context, action: ThreadBoard.(PhoneState) -> T): T =

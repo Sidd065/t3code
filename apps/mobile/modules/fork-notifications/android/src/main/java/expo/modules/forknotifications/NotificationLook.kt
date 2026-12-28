@@ -24,7 +24,7 @@ private enum class Channel(val id: String, val label: String, val importance: In
   FINISHED("fork-finished", "Finished threads", NotificationManager.IMPORTANCE_DEFAULT)
 }
 
-/** How the notifications look. A thread has one place, so newer news replaces older. */
+/** How the notifications look. Each `ThreadKey` has one place, so newer news replaces older. */
 internal class NotificationLook(private val context: Context, private val state: PhoneState) {
   private val manager = context.getSystemService(NotificationManager::class.java)
 
@@ -50,7 +50,9 @@ internal class NotificationLook(private val context: Context, private val state:
         putExtra(NotificationReceiver.ACTION, button.getJSONObject("action").toString())
         putExtra(NotificationReceiver.SAID, label)
       }
-      builder.addAction(0, label, intent)
+      val action = NotificationCompat.Action.Builder(0, label, intent)
+        .setAuthenticationRequired(button.optBoolean("needsUnlock"))
+      builder.addAction(action.build())
     }
     message.optJSONObject("reply")?.let { builder.addAction(replyAction(alert, it)) }
     notify(tagOf(thread), builder)

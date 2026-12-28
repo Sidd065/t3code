@@ -8,6 +8,7 @@ import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
@@ -228,6 +229,44 @@ class ForkNotificationsTest {
       shown().map { it.title() }.sortedBy { it }
     )
     ThreadNotifications.setThreadOnScreen(context, null)
+  }
+
+  @Test
+  fun whatGuestsWroteStandsBesideTheThread() {
+    val send = JSONObject().put("label", "Send").put("needsUnlock", true)
+      .put("action", JSONObject().put("type", "guests").put("send", true))
+
+    fun fromAnna(alertId: String) = question(
+      alertId,
+      "about" to "guests",
+      "title" to "Message from Anna",
+      "buttons" to JSONArray().put(send)
+    )
+    gets(question("ask"))
+    gets(fromAnna("hello"))
+    val both = shown().sortedBy { it.title() }
+    assertEquals(listOf("Message from Anna", "Question · Tidy up"), both.map { it.title() })
+    if (Build.VERSION.SDK_INT >= 31) {
+      val needUnlock = both.map { it.actions.first().isAuthenticationRequired }
+      assertEquals(listOf(true, false), needUnlock)
+    }
+    val link = shadowOf(both.first().contentIntent).savedIntent.data!!
+    assertEquals(listOf("one", THREAD), link.pathSegments)
+
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    ThreadNotifications.setThreadOnScreen(context, ThreadKey("one", THREAD))
+    ThreadNotifications.followScreen(context)
+    assertTrue(shown().isEmpty())
+    ThreadNotifications.setThreadOnScreen(context, null)
+
+    gets(question("next"))
+    gets(fromAnna("more"))
+    gets(clear())
+    shown().single().tap("Send")
+    Outbox.sendAll(context)
+    val post = server.nextPost()
+    assertEquals(THREAD, post.getString("threadId"))
+    assertEquals("more", post.getString("alertId"))
   }
 
   @Test

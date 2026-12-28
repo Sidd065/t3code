@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import org.json.JSONObject
 
-/** One notification for each thread that has news, within one change of the phone's state. */
+/** The notifications of the threads that have news, within one change of the phone's state. */
 internal class ThreadBoard(
   context: Context,
   private val state: PhoneState,
@@ -16,7 +16,8 @@ internal class ThreadBoard(
   fun take(machine: Machine, message: JSONObject) {
     val type = message.getString("type")
     if (type == "test") return look.showTest(machine)
-    val thread = ThreadKey(machine.id, message.getString("threadId"))
+    val ofGuests = message.optString("about") == "guests"
+    val thread = ThreadKey(machine.id, message.getString("threadId"), ofGuests)
     // Google can change the order.
     if (message.getLong("at") <= (state.threads[thread]?.at ?: 0)) return
     if (type == "show") show(machine, thread, message)

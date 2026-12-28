@@ -20,12 +20,24 @@ internal data class Machine(
   val key: String
 )
 
-internal data class ThreadKey(val machineId: String, val threadId: String) {
-  override fun toString() = "$machineId/$threadId"
+internal data class ThreadKey(
+  val machineId: String,
+  val threadId: String,
+  /** What guests wrote has a notification of its own, so that it hides nothing of the thread's. */
+  val ofGuests: Boolean = false
+) {
+  override fun toString() = "$machineId/${if (ofGuests) GUESTS else ""}$threadId"
 
   companion object {
+    /** No id of a thread begins like this. */
+    private const val GUESTS = "guests:"
+
     /** The id of a machine has no slash. */
-    fun parse(key: String) = ThreadKey(key.substringBefore('/'), key.substringAfter('/'))
+    fun parse(key: String): ThreadKey {
+      val place = key.substringAfter('/')
+      val threadId = place.removePrefix(GUESTS)
+      return ThreadKey(key.substringBefore('/'), threadId, ofGuests = threadId != place)
+    }
   }
 }
 
