@@ -18,6 +18,7 @@ It follows T3 Code's stable releases, and is built for the daily work of one per
 - **Notifications you can answer.** On Android, also with the app closed.
 - **The same draft on every device.** Begin a message on the desktop and finish it on the phone. Notes about a thread work the same way.
 - **Every conversation of a machine.** What you started with Claude Code or Codex in a terminal is a thread as well.
+- **Undo for deleted threads.** You can [restore a thread](#restore-a-deleted-thread) for 30 days.
 - **Links for others.** [Show a thread](#share-a-thread) to people without the app: only the messages or everything, read-only or with messages that wait for your yes. A link ends when you say, and you see who has it open.
 - **An address of your own.** A machine is reachable through your own Cloudflare tunnel, without an account anywhere else.
 - **Updates that wait.** A server installs a new release once nothing runs on it. If the new version does not start, it goes back to the old one with the database from before.
@@ -59,9 +60,17 @@ This needs a machine with an address, see above. Open the thread's menu, choose 
 - **Messages only** shows what you and the agent wrote, plans, questions with their answers, and the names of files you attached. **Everything** also shows the agent's thoughts, commands and their output.
 - Guests' messages wait in the thread until you send or dismiss them. A link can also pass them **straight to the agent**, as long as the thread runs on OpenRouter or on a server of your own. On any other account they wait for you again, because Anthropic and OpenAI do not allow sharing one.
 - An agent does what a message says, with the rights that the thread has. Send on only what you would write yourself, and give a link without your yes only to people you trust with the machine.
-- A link ends at the time you chose, when you revoke it, and when you delete the thread. While the thread is archived, guests can only read.
+- A link ends at the time you chose, or when you revoke it. While the thread is archived, guests can only read. When you delete the thread its links stop working, and they work again if you restore it.
 
 T3 Code's page about guest links does not apply here.
+
+### Restore a deleted thread
+
+Choose **Undo** right after you deleted it, or open **Settings → Recently deleted** within 30 days. The thread comes back with its messages, notes, scheduled tasks and share links. What was still waiting to be sent is in the message field again.
+
+Its worktree stays too, with everything in it that was not committed. If you want worktrees to go once their threads are deleted for good, turn on **Settings → Worktrees → Delete worktrees with deleted threads** in a browser or the desktop app. Worktrees with changes that are not committed are kept.
+
+Side chats, and the threads of a project that you delete, are gone at once. The question before that says so.
 
 ## Privacy
 
