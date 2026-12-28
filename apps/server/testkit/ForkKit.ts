@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   GuestMessageId,
   GuestShareId,
+  ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ForkThreadRulePatch, ForkThreadsMoveInput } from "@t3tools/contracts/fork/accounts";
@@ -13,6 +14,7 @@ import {
   ForkPushMessage,
 } from "@t3tools/contracts/fork/push";
 import type { ForkSettingsPatch } from "@t3tools/contracts/fork/settings";
+import type { ForkTextKind } from "@t3tools/contracts/fork/texts";
 import type { ForkWait, ForkWaitActInput } from "@t3tools/contracts/fork/waits";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
@@ -42,13 +44,16 @@ import * as ForkPush from "../src/fork/ForkPush.ts";
 import * as ForkRuntime from "../src/fork/ForkRuntime.ts";
 import * as ForkSettings from "../src/fork/ForkSettings.ts";
 import type * as ForkShares from "../src/fork/ForkShares.ts";
+import * as ForkTexts from "../src/fork/ForkTexts.ts";
 import * as ForkThreadRules from "../src/fork/ForkThreadRules.ts";
+import * as ForkTrash from "../src/fork/ForkTrash.ts";
 import * as ForkWaits from "../src/fork/ForkWaits.ts";
 import * as pushBox from "../src/fork/pushBox.ts";
 import { ClaudeProviderCapabilities } from "../src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import * as ThreadManagement from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
+import * as ScheduledTasks from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import { partial, summarize } from "./story/Match.ts";
 import type { ProviderOps } from "./story/ProviderOps.ts";
@@ -281,6 +286,32 @@ function makePhones() {
   };
 }
 
+/** The scheduled tasks of T3 Code, as far as `ForkTrash` sees them. */
+export function makeSchedules() {
+  const tasks = new Map<
+    string,
+    { readonly id: ScheduledTaskId; readonly threadId: ThreadId; enabled: boolean }
+  >();
+  const layer = Layer.succeed(
+    ScheduledTasks.ScheduledTaskService,
+    // The fork asks for no more than this.
+    {
+      list: () => Effect.sync(() => ({ tasks: [...tasks.values()] })),
+      setEnabled: ({ id, enabled }: { readonly id: ScheduledTaskId; readonly enabled: boolean }) =>
+        Effect.sync(() => {
+          const task = tasks.get(id);
+          if (task !== undefined) task.enabled = enabled;
+        }),
+    } as unknown as ScheduledTasks.ScheduledTaskService["Service"],
+  );
+  return {
+    layer,
+    add: (id: string, threadId: ThreadId, enabled: boolean) =>
+      void tasks.set(id, { id: ScheduledTaskId.make(id), threadId, enabled }),
+    active: () => [...tasks.values()].flatMap(({ id, enabled }) => (enabled ? [id] : [])),
+  };
+}
+
 /** The parts of a wait that a story checks. `inMinutes` counts from the present. */
 export type ExpectedWait = Partial<Omit<ForkWait, "threadId" | "goesOnAt">> & {
   readonly inMinutes: number | null;
@@ -371,6 +402,7 @@ export function makeForkStory(name: string) {
 
   const followUp = Effect.runSync(ForkFollowUp.make);
   const phones = makePhones();
+  const schedules = makeSchedules();
 
   let services: Context.Context<Services> | undefined;
   let stop: Effect.Effect<void> = Effect.void;
@@ -388,9 +420,13 @@ export function makeForkStory(name: string) {
   let waitedFor: (threadId: ThreadId) => Effect.Effect<void, StepFailed> = () =>
     Effect.fail(failed("The server does not run."));
   const heard = new Map<ThreadId, string | undefined>();
+  /** What the owner heard about each thread that they deleted. */
+  const deletions = new Map<ThreadId, "kept" | "refused" | "no answer">();
+  let inBackground: (work: Effect.Effect<void>) => Effect.Effect<void> = () => Effect.void;
 
   const beside = Effect.fnUntraced(function* (server: StoryServer) {
     const outer = yield* Effect.scope;
+    inBackground = (work) => Effect.asVoid(Effect.forkIn(work, outer));
     waitedFor = Effect.fnUntraced(
       function* (threadId) {
         const threads = yield* ThreadManagement.ThreadManagementService;
@@ -408,11 +444,12 @@ export function makeForkStory(name: string) {
     );
     const context = yield* Effect.context<never>();
     const database = yield* Layer.build(ForkDatabase.layerMemory).pipe(Effect.orDie);
-    const layer = ForkPush.layer.pipe(
+    const layer = Layer.merge(ForkPush.layer, ForkTrash.layer).pipe(
       Layer.provideMerge(ForkRuntime.layerServices),
       Layer.provide(
         Layer.mergeAll(
           phones.layer,
+          schedules.layer,
           layerRegistry,
           layerInstances,
           layerSettings,
@@ -683,6 +720,85 @@ export function makeForkStory(name: string) {
             if (!isExpected) return yield* failed(`The server says ${Formatter.format(result)}`);
           }
         }),
+      ),
+    /** The owner deletes the thread. The answer can take a while, see `hearsOf`. */
+    deletes: (threadId: ThreadId): Steps =>
+      Story.run(
+        `the owner deletes ${threadId}`,
+        Effect.suspend(() => {
+          deletions.set(threadId, "no answer");
+          return inBackground(
+            use(ForkTrash.ForkTrash.use(({ keep }) => keep(threadId))).pipe(
+              Effect.map((isKept) => void deletions.set(threadId, isKept ? "kept" : "refused")),
+              Effect.orDie,
+            ),
+          );
+        }),
+      ),
+    /** Refused: T3 Code has to delete it, and for good. */
+    hearsOf: (threadId: ThreadId, expected: "kept" | "refused" | "no answer"): Steps =>
+      Story.run(
+        `the owner hears of ${threadId}: ${expected}`,
+        Effect.suspend(() =>
+          deletions.get(threadId) === expected
+            ? Effect.void
+            : Effect.fail(failed(`They heard: ${deletions.get(threadId)}`)),
+        ),
+      ),
+    restores: (...threadIds: ReadonlyArray<ThreadId>): Steps =>
+      Story.run(
+        `the owner restores ${threadIds.join(", ")}`,
+        use(ForkTrash.ForkTrash.use(({ restore }) => restore(threadIds))),
+      ),
+    deletesForGood: (...threadIds: ReadonlyArray<ThreadId>): Steps =>
+      Story.run(
+        `the owner deletes ${threadIds.join(", ")} for good`,
+        use(ForkTrash.ForkTrash.use(({ deleteNow }) => deleteNow(threadIds))),
+      ),
+    recentlyDeleted: (...expected: ReadonlyArray<ThreadId>): Steps =>
+      Story.run(
+        `Recently deleted: [${expected.join(", ")}]`,
+        Effect.gen(function* () {
+          const deletedIds = [
+            ...(yield* use(ForkTrash.ForkTrash.use((trash) => trash.deletedIds))),
+          ];
+          if (partial(expected, deletedIds)) return;
+          return yield* failed(`There are ${Formatter.format(deletedIds)}`);
+        }),
+      ),
+    writes: (threadId: ThreadId, kind: ForkTextKind, text: string): Steps =>
+      Story.run(
+        `the owner writes ${summarize(text)}`,
+        use(
+          ForkTexts.ForkTexts.use(({ read, write }) =>
+            Effect.flatMap(read(threadId, kind), ({ at }) =>
+              Effect.asVoid(write({ threadId, kind, text, over: at })),
+            ),
+          ),
+        ),
+      ),
+    reads: (threadId: ThreadId, kind: ForkTextKind, expected: string): Steps =>
+      Story.run(
+        `the ${kind} of ${threadId} says ${summarize(expected)}`,
+        Effect.gen(function* () {
+          const { text } = yield* use(ForkTexts.ForkTexts.use(({ read }) => read(threadId, kind)));
+          if (text !== expected) return yield* failed(`It says ${Formatter.format(text)}`);
+        }),
+      ),
+    /** T3 Code runs something in the thread at set times. */
+    scheduled: (threadId: ThreadId, id: string, options = { enabled: true }): Steps =>
+      Story.run(
+        `${id} is scheduled in ${threadId}`,
+        Effect.sync(() => schedules.add(id, threadId, options.enabled)),
+      ),
+    active: (...expected: ReadonlyArray<string>): Steps =>
+      Story.run(
+        `[${expected.join(", ")}] would still run`,
+        Effect.suspend(() =>
+          partial(expected, schedules.active())
+            ? Effect.void
+            : Effect.fail(failed(`It is ${Formatter.format(schedules.active())}`)),
+        ),
       ),
     /** The provider list has news about an account. */
     reports: (account: AccountName, news: Partial<ServerProvider>): Steps =>

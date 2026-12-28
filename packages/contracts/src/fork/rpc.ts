@@ -30,13 +30,14 @@ import {
   ForkShares,
 } from "./shares.ts";
 import { ForkText, ForkTextsSubscribeInput, ForkTextWriteInput } from "./texts.ts";
+import { ForkDeletedThread, ForkDeletedThreadsInput } from "./trash.ts";
 import { ForkWait, ForkWaitActInput } from "./waits.ts";
 
 /**
  * What a client can call on a server, as `capabilities.fork`. It goes up when a call is added that
  * a screen depends on, so that a newer client hides the screen of an older server.
  */
-export const FORK_FEATURE_LEVEL = 2;
+export const FORK_FEATURE_LEVEL = 3;
 
 export const FORK_WS_METHODS = {
   settingsSubscribe: "fork.settings.subscribe",
@@ -54,6 +55,9 @@ export const FORK_WS_METHODS = {
   sharesSubscribe: "fork.shares.subscribe",
   sharesCreate: "fork.shares.create",
   sharesRevoke: "fork.shares.revoke",
+  trashSubscribe: "fork.trash.subscribe",
+  trashRestore: "fork.trash.restore",
+  trashDelete: "fork.trash.delete",
 } as const;
 
 /** The calls that stream, which a client subscribes to. */
@@ -63,7 +67,8 @@ export type ForkSubscriptionRpcTag =
   | typeof FORK_WS_METHODS.threadsSubscribe
   | typeof FORK_WS_METHODS.waitsSubscribe
   | typeof FORK_WS_METHODS.textsSubscribe
-  | typeof FORK_WS_METHODS.sharesSubscribe;
+  | typeof FORK_WS_METHODS.sharesSubscribe
+  | typeof FORK_WS_METHODS.trashSubscribe;
 
 /** The server could not read or write what a call of the fork needs. Its log has the cause. */
 export class ForkRequestError extends Schema.TaggedError<ForkRequestError>()("ForkRequestError", {
@@ -167,6 +172,24 @@ const WsForkSharesRevokeRpc = Rpc.make(FORK_WS_METHODS.sharesRevoke, {
   error: forkError,
 });
 
+const WsForkTrashSubscribeRpc = Rpc.make(FORK_WS_METHODS.trashSubscribe, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(ForkDeletedThread),
+  error: forkError,
+  stream: true,
+});
+
+const WsForkTrashRestoreRpc = Rpc.make(FORK_WS_METHODS.trashRestore, {
+  payload: ForkDeletedThreadsInput,
+  error: forkError,
+});
+
+/** Deletes them for good. T3 Code's own `thread.delete` only puts a thread here. */
+const WsForkTrashDeleteRpc = Rpc.make(FORK_WS_METHODS.trashDelete, {
+  payload: ForkDeletedThreadsInput,
+  error: forkError,
+});
+
 export const ForkWsRpcGroup = RpcGroup.make(
   WsForkSettingsSubscribeRpc,
   WsForkSettingsUpdateRpc,
@@ -183,6 +206,9 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsForkSharesSubscribeRpc,
   WsForkSharesCreateRpc,
   WsForkSharesRevokeRpc,
+  WsForkTrashSubscribeRpc,
+  WsForkTrashRestoreRpc,
+  WsForkTrashDeleteRpc,
 );
 
 /** The fork's part of `CLIENT_GUARDED_RPC_SCOPES`: calls that a client offers only with the scope. */
@@ -194,6 +220,8 @@ export const FORK_CLIENT_GUARDED_RPC_SCOPES = {
   [FORK_WS_METHODS.waitsAct]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.textsWrite]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.pushRegister]: AuthOrchestrationOperateScope,
+  [FORK_WS_METHODS.trashRestore]: AuthOrchestrationOperateScope,
+  [FORK_WS_METHODS.trashDelete]: AuthOrchestrationOperateScope,
   // Whoever sees the links can hand them on, so the list needs the same right as making them.
   [FORK_WS_METHODS.sharesSubscribe]: AuthAccessWriteScope,
   [FORK_WS_METHODS.sharesCreate]: AuthAccessWriteScope,
@@ -207,6 +235,7 @@ export const FORK_RPC_READ_SCOPES = {
   [FORK_WS_METHODS.threadsSubscribe]: AuthOrchestrationReadScope,
   [FORK_WS_METHODS.waitsSubscribe]: AuthOrchestrationReadScope,
   [FORK_WS_METHODS.textsSubscribe]: AuthOrchestrationReadScope,
+  [FORK_WS_METHODS.trashSubscribe]: AuthOrchestrationReadScope,
 } as const;
 
 /** The label of the fork's calls in traces and metrics. */

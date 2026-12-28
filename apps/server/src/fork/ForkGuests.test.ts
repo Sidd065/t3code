@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
+import { makeSchedules } from "../../testkit/ForkKit.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -48,6 +49,8 @@ import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as ForkDatabase from "./ForkDatabase.ts";
 import * as ForkGuests from "./ForkGuests.ts";
 import * as ForkShares from "./ForkShares.ts";
+import * as ForkTexts from "./ForkTexts.ts";
+import * as ForkTrash from "./ForkTrash.ts";
 
 const CODEX = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
 const OWN_SERVER = { instanceId: ProviderInstanceId.make("pi"), model: "own/model" };
@@ -124,8 +127,13 @@ const layerTunnel = Layer.succeed(
 );
 const layerTest = Layer.merge(
   ForkGuests.layer,
-  ForkShares.layer.pipe(Layer.provide(ForkDatabase.layer)),
+  ForkShares.layer.pipe(
+    Layer.provideMerge(ForkTrash.layer),
+    Layer.provide(ForkTexts.layer),
+    Layer.provide(ForkDatabase.layer),
+  ),
 ).pipe(
+  Layer.provide(makeSchedules().layer),
   Layer.provide(CommandOutputHub.layer),
   Layer.provideMerge(layerThreads),
   Layer.provideMerge(layerDatabase),
@@ -693,8 +701,21 @@ it.effect("a link ends for open pages too, when it is revoked, runs out or loses
     yield* dispatch({ type: "thread.unarchive", commandId: commandId(), threadId });
     yield* pages.endless.until(viewWhere(({ rights }) => rights === "ask"));
 
-    yield* dispatch({ type: "thread.delete", commandId: commandId(), threadId });
+    // Links rest while their thread is deleted, and work again once it is back.
+    const { keep, restore } = yield* ForkTrash.ForkTrash;
+    assert.isTrue(yield* keep(threadId));
     yield* pages.endless.until(isEnd);
+    assert.deepEqual(yield* listed, []);
+    assert.equal(yield* reasonOf(guests.check(endless.token)), "inactive");
+    const joining = guests.redeem({ credential: endless.credential, name: "Dan" });
+    assert.equal(yield* reasonOf(joining), "inactive");
+    yield* restore([threadId]);
+    assert.lengthOf(yield* listed, 1);
+    const page = yield* openPage(endless.token);
+    yield* page.until(has("snapshot"));
+
+    yield* dispatch({ type: "thread.delete", commandId: commandId(), threadId });
+    yield* page.until(isEnd);
     yield* TestClock.adjust("1 second");
     assert.deepEqual(yield* listed, []);
     assert.equal(yield* reasonOf(guests.check(endless.token)), "inactive");

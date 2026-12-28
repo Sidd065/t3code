@@ -462,7 +462,13 @@ export const layerProduction = Layer.mergeAll(
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   ForkGuests.layer.pipe(
-    Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
+    Layer.provide(
+      Layer.mergeAll(
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+        layerScheduledTaskProvided,
+      ),
+    ),
   ),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
@@ -472,6 +478,7 @@ export const layerProduction = Layer.mergeAll(
       Layer.mergeAll(
         layerThreadManagementProvided,
         layerOrchestratorProvided,
+        layerScheduledTaskProvided,
         layerAgentSessionScannerProvided,
         layerEventSink,
         IdAllocator.layer,

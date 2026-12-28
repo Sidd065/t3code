@@ -15,6 +15,7 @@ import * as ForkSettings from "./ForkSettings.ts";
 import * as ForkShares from "./ForkShares.ts";
 import * as ForkTexts from "./ForkTexts.ts";
 import * as ForkThreadRules from "./ForkThreadRules.ts";
+import * as ForkTrash from "./ForkTrash.ts";
 import * as ForkWaits from "./ForkWaits.ts";
 
 export type ForkServices =
@@ -24,6 +25,7 @@ export type ForkServices =
   | ForkShares.ForkShares
   | ForkTexts.ForkTexts
   | ForkThreadRules.ForkThreadRules
+  | ForkTrash.ForkTrash
   | ForkWaits.ForkWaits;
 
 /**
@@ -44,7 +46,10 @@ export const layer = Layer.merge(
   ForkHistory.layer,
 ).pipe(
   Layer.provide(
-    Layer.merge(ForkPush.layer, ForkShares.layer).pipe(Layer.provideMerge(layerServices)),
+    Layer.merge(ForkPush.layer, ForkShares.layer).pipe(
+      Layer.provideMerge(ForkTrash.layer),
+      Layer.provideMerge(layerServices),
+    ),
   ),
   Layer.provide(Layer.merge(ForkDatabase.layer, ForkFirebase.layer)),
 );

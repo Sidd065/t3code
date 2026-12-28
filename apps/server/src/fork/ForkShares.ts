@@ -32,6 +32,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ForkDocument from "./ForkDocument.ts";
+import * as ForkTrash from "./ForkTrash.ts";
 import * as ForkTunnel from "./ForkTunnel.ts";
 import { GuestRefusal } from "./guestLimits.ts";
 import { waitingMessages } from "./guestMailbox.ts";
@@ -113,6 +114,10 @@ const encode = Schema.encodeEffect(Schema.fromJsonString(Links));
 const isLive = ({ expiresAt }: ForkShareLink, now: DateTime.Utc) =>
   expiresAt === null || DateTime.toEpochMillis(now) < Date.parse(expiresAt);
 
+/** The links of a deleted thread rest, and work again once it is back. */
+const awake = (links: Links, deletedIds: ReadonlySet<ThreadId>): Links =>
+  links.filter(({ threadId }) => !deletedIds.has(threadId));
+
 const find = (links: Links, { link, guest }: Visit) =>
   links.find(({ id }) => id === link.id)?.guests.find(({ id }) => id === guest.id);
 
@@ -150,10 +155,15 @@ const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const tunnel = yield* CloudManagedEndpointRuntime;
+  const trash = yield* ForkTrash.ForkTrash;
   const random = yield* SecureRandom.SecureRandom;
   const signer = yield* PayloadSigner.make("fork-share-signing-key");
   const actions = yield* waitActions.make;
   const document = yield* ForkDocument.open<Links>({ key: "shares", empty: [], decode, encode });
+  const present = Effect.zipWith(document.get, trash.deletedIds, awake);
+  const presentChanges = Stream.zipLatestWith(document.changes, trash.changes, (links, deleted) =>
+    awake(links, new Set(deleted.map(({ threadId }) => threadId))),
+  );
   /** One message of a guest at a time in each thread. */
   const locks = yield* KeyedLock.make<ThreadId>();
   const host = yield* SubscriptionRef.make(yield* ForkTunnel.guestHost);
@@ -206,14 +216,14 @@ const make = Effect.gen(function* () {
     } satisfies Shares;
   });
   const changes = Stream.zipLatestAll(
-    document.changes,
+    presentChanges,
     SubscriptionRef.changes(host),
     SubscriptionRef.changes(open),
   ).pipe(
     // Many guests can come and go at once, and every device of the owner gets the whole list.
     Stream.buffer({ capacity: 1, strategy: "sliding" }),
     Stream.throttle({ cost: () => 1, units: 1, duration: "1 second", strategy: "shape" }),
-    Stream.mapEffect((present) => listed(...present)),
+    Stream.mapEffect((latest) => listed(...latest)),
     Stream.changes,
   );
 
@@ -288,9 +298,12 @@ const make = Effect.gen(function* () {
       const at = DateTime.formatIso(now);
       const guestId = yield* randomId(9);
       const pages = yield* SubscriptionRef.get(open);
+      const deletedIds = yield* trash.deletedIds;
+      const isOver = (link: ForkShareLink | undefined): link is undefined =>
+        link === undefined || !isLive(link, now) || deletedIds.has(link.threadId);
       const links = yield* document.modify((before) => {
         const link = before.find((other) => other.id === id);
-        if (link === undefined || !isLive(link, now)) return before;
+        if (isOver(link)) return before;
         const guest: ForkShareGuest = {
           id: guestId,
           name: freeName(name, before, link.threadId),
@@ -302,7 +315,7 @@ const make = Effect.gen(function* () {
         return before.map((other) => (other === link ? { ...link, guests } : other));
       });
       const link = links.find((other) => other.id === id);
-      if (link === undefined || !isLive(link, now)) return yield* inactive;
+      if (isOver(link)) return yield* inactive;
       if (!link.guests.some((guest) => guest.id === guestId)) {
         const words = "This link is open in too many browsers. Ask the owner for another one.";
         return yield* new GuestRefusal({ reason: "used", words });
@@ -319,7 +332,7 @@ const make = Effect.gen(function* () {
     const [linkId = "", guestId = "", signature = "", more] = token.split(".");
     const isGenuine = yield* Effect.orDie(signer.verify(`guest:${linkId}.${guestId}`, signature));
     if (!isGenuine || more !== undefined) return yield* invalid;
-    const link = (yield* document.get).find(({ id }) => id === linkId);
+    const link = (yield* present).find(({ id }) => id === linkId);
     const guest = link?.guests.find(({ id }) => id === guestId);
     if (link === undefined || guest === undefined) return yield* inactive;
     return isLive(link, yield* DateTime.now) ? { link, guest } : yield* inactive;
@@ -364,13 +377,13 @@ const make = Effect.gen(function* () {
   const whileLinked = <A, E, R>(visit: Visit, effect: Effect.Effect<A, E, R>) =>
     locks.withLock(
       visit.link.threadId,
-      Effect.flatMap(document.get, (links): Effect.Effect<A, E | GuestShareAccessError, R> =>
+      Effect.flatMap(present, (links): Effect.Effect<A, E | GuestShareAccessError, R> =>
         find(links, visit) === undefined ? Effect.fail(inactive) : effect,
       ),
     );
 
   const ended = Effect.fn("ForkShares.ended")(function* (visit: Visit) {
-    yield* document.changes.pipe(
+    yield* presentChanges.pipe(
       Stream.filter((links) => find(links, visit) === undefined),
       Stream.runHead,
     );

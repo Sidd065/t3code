@@ -3298,6 +3298,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                         },
                       )
                   ).pipe(
+                    ForkWs.keepDeleted(command),
                     Effect.provide(intakeContext),
                     Effect.provideService(
                       CanRememberProjectApproval,
@@ -3684,7 +3685,7 @@ const layerWsRpc = (
               schemaVersion: threads.schemaVersion,
               snapshotSequence,
               projects: enriched.projects,
-              threads: threads.archivedThreads,
+              threads: yield* ForkWs.withoutDeleted(threads.archivedThreads),
               ...(input.compactShell === true ? { compactShell: true as const } : {}),
               ...(input.compactIds === true ? { idTable: true as const } : {}),
             } as const;

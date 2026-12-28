@@ -22,11 +22,23 @@ class ForkTextWriteError extends Schema.TaggedError<ForkTextWriteError>()("ForkT
   }
 }
 
+class ForkTextReadError extends Schema.TaggedError<ForkTextReadError>()("ForkTextReadError", {
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "The text could not be read.";
+  }
+}
+
 export class ForkTexts extends Context.Service<
   ForkTexts,
   {
     /** What changed after that time, at once and even if it is nothing, then each new change. */
     readonly changes: (since: string | null) => Stream.Stream<ReadonlyArray<ForkText>>;
+    readonly read: (
+      threadId: ThreadId,
+      kind: ForkTextKind,
+    ) => Effect.Effect<ForkText, ForkTextReadError>;
     /** Answers with the text that the server has now. */
     readonly write: (input: ForkTextWriteInput) => Effect.Effect<ForkText, ForkTextWriteError>;
   }
@@ -53,13 +65,20 @@ const make = Effect.gen(function* () {
     return DateTime.formatIso(DateTime.makeUnsafe(latest >= now ? latest + 1 : now));
   });
 
-  const write = Effect.fn("ForkTexts.write")(
-    function* ({ threadId, kind, text, over }: ForkTextWriteInput) {
+  const read = Effect.fn("ForkTexts.read")(
+    function* (threadId: ThreadId, kind: ForkTextKind) {
       const [row] = yield* sql<Row>`
         SELECT thread_id AS "threadId", kind, text, at FROM thread_text
         WHERE thread_id = ${threadId} AND kind = ${kind}
       `;
-      const before: ForkText = row ?? { threadId, kind, text: "", at: null };
+      return (row ?? { threadId, kind, text: "", at: null }) satisfies ForkText;
+    },
+    Effect.mapError((cause) => new ForkTextReadError({ cause })),
+  );
+
+  const write = Effect.fn("ForkTexts.write")(
+    function* ({ threadId, kind, text, over }: ForkTextWriteInput) {
+      const before = yield* read(threadId, kind);
       if (before.text === text || (before.text !== "" && before.at !== over)) return before;
       const next: ForkText = { threadId, kind, text, at: yield* nextTime };
       yield* sql`
@@ -104,7 +123,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  return ForkTexts.of({ changes, write });
+  return ForkTexts.of({ changes, read, write });
 });
 
 export const layer = Layer.effect(ForkTexts, make);
