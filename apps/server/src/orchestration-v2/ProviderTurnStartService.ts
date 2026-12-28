@@ -2132,8 +2132,9 @@ export const layer: Layer.Layer<
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
         manualResume
           ? continuationNote(
+              run,
               message.notification?.detail,
-              session.resumeTurn === undefined && unsentResumeMessage === undefined,
+              session.resumeTurn !== undefined || unsentResumeMessage !== undefined,
             )
           : "",
         scheduledContext,
