@@ -171,8 +171,8 @@ describe("Fork: phones hear of what threads need", () => {
       pass("1 second"),
       gets("mine", "clear guests"),
 
-      // A phone shows nine lines of it.
-      ...["x".repeat(300), "Hello\n\n\n\n\n\n\n\n\nand this"].flatMap((text) => [
+      // A phone may not show all of it.
+      ...["x".repeat(200), "W".repeat(100), "Hello\n\n\n\n\n\nand this"].flatMap((text) => [
         guestWrites(t, "Anna", text),
         pass("4 seconds"),
         gets("mine", { silent: false, buttons: ["Dismiss"] }),

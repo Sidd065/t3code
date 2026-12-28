@@ -16,9 +16,11 @@ const BUTTONS_MAX = 3;
 /** A longer label is cut on a phone, so it gets the number that it has in the text. */
 const LABEL_FITS = 14;
 const CHOICES_MAX = 8;
-/** Beside buttons, an opened notification has room for nine lines, of 45 letters on most phones. */
-const LINES_SHOWN = 8;
-const LINE_LENGTH = 35;
+/** Beside buttons, a phone shows ten lines with room for 33 digits each. Larger letters leave less. */
+const LINES_SHOWN = 6;
+const LINE_LENGTH = 30;
+/** Emojis, the letters of East Asia, capitals, "m" and "w" are up to twice as wide as a digit. */
+const WIDE_LETTERS = /[\u1100-\uFFFF@A-Zmw]/g;
 
 type Shown = Extract<ForkPushMessage, { readonly type: "show" }>;
 export type PushText = Pick<Shown, "channel" | "title" | "text" | "buttons" | "reply">;
@@ -78,11 +80,7 @@ type GuestNews = Extract<ThreadNews, { readonly kind: "guests" }>;
 
 /** Whether a phone shows all of the text. It cuts the rest off, with nothing but a mark. */
 function fitsOnPhone(text: string): boolean {
-  const lengths = text.split("\n").map(
-    (line) =>
-      // Emojis and the letters of East Asia are twice as wide.
-      line.replace(/[\u1100-\uFFFF]/g, "xx").length,
-  );
+  const lengths = text.split("\n").map((line) => line.replace(WIDE_LETTERS, "xx").length);
   const count = (total: number, length: number) =>
     total + Math.max(Math.ceil(length / LINE_LENGTH), 1);
   return lengths.reduce(count, 0) <= LINES_SHOWN;
