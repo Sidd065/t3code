@@ -8,6 +8,7 @@ import { requireNativeModule } from "expo";
 import * as Application from "expo-application";
 import { Platform } from "react-native";
 
+import { appUpdates } from "../../fork/appUpdate";
 import { subscribeAppActive } from "../../lib/appState";
 import { whenLaunchSettled } from "../../lib/launchSettled";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -40,6 +41,8 @@ async function readStoreUpdate(): Promise<string | null> {
 }
 
 export function installStoreUpdateChecks(): () => void {
+  const setUpdate = (version: string | null) => appAtomRegistry.set(storeUpdateAtom, version);
+  if (appUpdates !== null) return appUpdates.startChecks(setUpdate);
   const check = createHourlyCheck(async () => {
     appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
   });
@@ -49,5 +52,7 @@ export function installStoreUpdateChecks(): () => void {
 }
 
 export function openStorePage(): void {
+  const version = appAtomRegistry.get(storeUpdateAtom);
+  if (appUpdates !== null && version !== null) return appUpdates.install(version);
   void tryOpenExternalUrl(storePageUrl(storePlatform));
 }
