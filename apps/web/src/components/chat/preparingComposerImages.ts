@@ -187,6 +187,23 @@ export function cancelHeldComposerSend(targetKey: string): void {
   heldSends.get(targetKey)?.({ status: "cancelled" });
 }
 
+/** Shows a send as held for another reason than its images, until the returned function is called. */
+export function showComposerSendHeld(targetKey: string, onCancel: () => void): () => void {
+  const cancel = () => onCancel();
+  heldSends.set(targetKey, cancel);
+  useHeldSendStore.setState((state) => ({
+    targetKeys: { ...state.targetKeys, [targetKey]: true },
+  }));
+  return () => {
+    if (heldSends.get(targetKey) !== cancel) return;
+    heldSends.delete(targetKey);
+    useHeldSendStore.setState((state) => {
+      const { [targetKey]: _ended, ...targetKeys } = state.targetKeys;
+      return { targetKeys };
+    });
+  };
+}
+
 /** Inserts finished images into the draft without counting as an edit to a held send. */
 export function joinPreparedImagesToDraft<T>(insert: () => T): T {
   preparedImagesJoiningDraft = true;

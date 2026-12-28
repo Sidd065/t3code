@@ -50,6 +50,7 @@ import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import { waitsForMachineBanner } from "../fork/HeldMessageSign";
 import { useNewThreadAccount } from "../fork/useNewThreadAccount";
 import { useThreadNotices } from "../fork/useThreadNotices";
 import {
@@ -329,7 +330,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import {
   primaryServerKeybindingsAtom,
   providersIgnoringCheckedAtAtom,
@@ -1496,6 +1497,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeEnvironmentUnavailable =
     activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
+  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const activeEnvironmentUnavailableState = (() => {
     if (!activeEnvironmentUnavailable || !activeEnvironmentUnavailableLabel || !activeEnvironment) {
       return null;
@@ -1752,6 +1754,11 @@ export default function ChatView(props: ChatViewProps) {
   const onHeldRequestIdsChange = useStableCallback((requestIds: ReadonlySet<string>) => {
     setHeldApprovalRequestIds((current) => (shallow(current, requestIds) ? current : requestIds));
   });
+  const canHoldMessage =
+    activeEnvironmentUnavailable &&
+    !operateDenied &&
+    multipleModelSelections === null &&
+    pendingApprovals.every(({ requestId }) => heldApprovalRequestIds.has(requestId));
   // Answering an approval or question on any client resumes quota spending, so include it in the key.
   const usageLimitsKey =
     activeProviderInstanceId === null || (isServerThread && activeThread === undefined)
@@ -3288,10 +3295,15 @@ export default function ChatView(props: ChatViewProps) {
         : [];
     const heldSendItems = composerSendHeld
       ? [
-          heldComposerSendBannerItem(
-            { draftTarget: composerDraftTarget, onCancel: cancelHeldSendStable },
-            messages,
-          ),
+          {
+            ...heldComposerSendBannerItem(
+              { draftTarget: composerDraftTarget, onCancel: cancelHeldSendStable },
+              messages,
+            ),
+            ...(activeEnvironmentUnavailableState
+              ? waitsForMachineBanner(activeEnvironmentUnavailableState.label)
+              : {}),
+          },
         ]
       : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
@@ -4549,6 +4561,7 @@ export default function ChatView(props: ChatViewProps) {
                               <ChatComposer
                                 onPromptEdit={prepareWorktreeOnEdit}
                                 canOperateThread={canOperateThread}
+                                canHoldMessage={canHoldMessage}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
                                 supportsMultipleModels={
@@ -4581,7 +4594,9 @@ export default function ChatView(props: ChatViewProps) {
                                 canSteer={canSteer}
                                 canInterrupt={canInterruptRunningThread}
                                 isSendBusy={
-                                  (isSendBusy && !sendQueuesBehindSetup) ||
+                                  (isSendBusy &&
+                                    !sendQueuesBehindSetup &&
+                                    !(canHoldMessage && isServerThread)) ||
                                   (setupQueueSendThreadKey !== null &&
                                     setupQueueSendThreadKey === activeThreadKey) ||
                                   queuedRunEdit.isSaving ||
@@ -4590,7 +4605,7 @@ export default function ChatView(props: ChatViewProps) {
                                 canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
-                                  !canOperateThread
+                                  !canOperateThread && !canHoldMessage
                                     ? gt`This connection cannot change threads.`
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
@@ -4602,9 +4617,9 @@ export default function ChatView(props: ChatViewProps) {
                                           ? gt`Rewinding conversation`
                                           : feedbackUploading
                                             ? gt`Sending feedback`
-                                            : threadLoadError !== null
+                                            : threadLoadError !== null && !canHoldMessage
                                               ? gt`Could not load conversation`
-                                              : threadDetailLoading
+                                              : threadDetailLoading && !canHoldMessage
                                                 ? gt`Messages loading`
                                                 : worktreeSetupBlocksSend
                                                   ? gt`Preparing worktree`

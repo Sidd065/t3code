@@ -50,7 +50,9 @@ export function createForkTexts<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   registry: AtomRegistry.AtomRegistry,
   sources: {
-    readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, unknown>>;
+    readonly presentationsAtom: Atom.Atom<
+      ReadonlyMap<EnvironmentId, { readonly connection: { readonly phase: string } }>
+    >;
     readonly hasForkAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
   },
   messages: UnsentMessages,
@@ -68,12 +70,16 @@ export function createForkTexts<R, E>(
     Atom.keepAlive,
     Atom.withLabel("fork:unsent-threads"),
   );
+  const heardAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(false).pipe(Atom.keepAlive, Atom.withLabel(`fork:heard-texts:${environmentId}`)),
+  );
   const writeText = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:fork:texts:write",
     tag: FORK_WS_METHODS.textsWrite,
   });
 
   const seen = new Set<EnvironmentId>();
+  const connected = new Set<EnvironmentId>();
   const sync = createTextSync({
     unsent: {
       ...messages,
@@ -113,6 +119,7 @@ export function createForkTexts<R, E>(
         Stream.map(([, texts]) => {
           sync.heard(environmentId, texts);
           orderUnsent();
+          registry.set(heardAtom(environmentId), true);
         }),
       ),
   });
@@ -127,6 +134,8 @@ export function createForkTexts<R, E>(
     noteAtom,
     /** The scoped keys of the threads in which something waits to be sent. */
     unsentThreadsAtom,
+    /** Whether a machine has told on this connection what other devices did to its texts. */
+    heardAtom,
     setNote: sync.setNote,
     /** For the moment before the app can be gone. */
     flush: sync.flush,
@@ -141,7 +150,13 @@ export function createForkTexts<R, E>(
             for (const environmentId of seen) {
               if (!machines.has(environmentId)) sync.forget(environmentId);
             }
-            for (const environmentId of machines.keys()) seen.add(environmentId);
+            for (const [environmentId, { connection }] of machines) {
+              seen.add(environmentId);
+              if (connection.phase === "connected") connected.add(environmentId);
+              else if (connected.delete(environmentId)) {
+                registry.set(heardAtom(environmentId), false);
+              }
+            }
           },
           { immediate: true },
         ),

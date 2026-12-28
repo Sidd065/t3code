@@ -200,6 +200,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   children?: React.ReactNode;
   compact: boolean;
   canOperateThread: boolean;
+  waitsFor?: string | null;
   isPreparingWorktree: boolean;
   pendingAction: {
     questionIndex: number;
@@ -239,6 +240,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
       <ComposerPrimaryActions
         compact={props.compact}
         canOperateThread={props.canOperateThread}
+        waitsFor={props.waitsFor ?? null}
         pendingAction={props.pendingAction}
         isRunning={props.isRunning}
         canInterrupt={props.canInterrupt}

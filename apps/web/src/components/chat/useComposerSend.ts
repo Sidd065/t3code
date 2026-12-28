@@ -155,6 +155,7 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { canWaitForMachine, holdMessage } from "../../fork/heldMessages";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
@@ -193,7 +194,7 @@ function readEnvironmentPresentation(environmentId: EnvironmentId) {
   return appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
 }
 
-function liveAttachmentCapabilities(
+export function liveAttachmentCapabilities(
   environmentId: EnvironmentId,
   files: ReadonlyArray<ComposerFileAttachment>,
   m: M,
@@ -554,6 +555,12 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
 
+    const waitsForMachine =
+      activeEnvironmentUnavailable &&
+      !directAnnotation &&
+      !detachedOverride &&
+      sideChatCommand === null &&
+      canWaitForMachine(input, promptAtSend, sendCtx);
     const notifyDirectAnnotationAttached = () => {
       if (!directAnnotation) return;
       toastManager.add(
@@ -567,21 +574,26 @@ export function useComposerSend(input: ComposerSendInput) {
       );
     };
     if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      (!waitsForMachine && !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) ||
       !activeThread ||
       // Saving a queued edit is fine; steering or restarting with it starts a turn.
       (input.workspaceMissing &&
         (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
-      threadDetailLoading ||
+      (!waitsForMachine && threadDetailLoading) ||
       readPendingEnvironmentChange() !== null ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
     ) {
       notifyDirectAnnotationAttached();
       return;
     }
-    if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
+    // A message for a thread waits behind the one that a dead line still holds.
+    const followsLostMessage = waitsForMachine && isServerThread;
+    if (
+      !followsLostMessage &&
+      ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current)
+    ) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
       } else if (
@@ -618,7 +630,7 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    if (activeEnvironmentUnavailable) {
+    if (activeEnvironmentUnavailable && !waitsForMachine) {
       const toastSlot = environmentUnavailableSendToastSlotRef.current;
       environmentUnavailableSendToastSlotRef.current =
         (toastSlot + 1) % ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE;
@@ -1166,7 +1178,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (prepareWorktree || multipleModelSelections !== null) {
+    if (!waitsForMachine && (prepareWorktree || multipleModelSelections !== null)) {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1240,6 +1252,20 @@ export function useComposerSend(input: ComposerSendInput) {
       isCurrentRouteThread() &&
       composerRef.current?.validateProviderInput(outgoingMessageText) === false
     ) {
+      return;
+    }
+    if (waitsForMachine) {
+      holdMessage(input, {
+        thread: activeThread,
+        project: activeProject,
+        text: outgoingMessageText,
+        title: deriveComposerSendTitle(sendSnapshot, m),
+        modelSelection: ctxSelectedModelSelection,
+        dispatchMode: turnDispatchMode,
+        startsFresh: freshArm !== undefined,
+        baseBranch: baseBranchForWorktree,
+        plainProjectBaseBranch,
+      });
       return;
     }
 
@@ -2094,6 +2120,8 @@ export function useComposerSend(input: ComposerSendInput) {
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
     args[0]?.preventDefault();
     toastManager.close(notSentToastId);
+    // A machine that is away answers none of the questions below.
+    if (activeEnvironmentUnavailable) return onSend(...args);
     const workspaceDefault =
       draftId && !sendInFlightRef.current ? readPendingWorkspaceDefault(draftId) : null;
     if (workspaceDefault === null) return sendWithEnvironmentRefresh(...args);

@@ -38,6 +38,8 @@ import {
   JumpHintBadge,
   sidebarCardHeightRem,
 } from "./SidebarThreadRow";
+import { HeldMessageSign, SENDS_ON_RECONNECT } from "../../fork/HeldMessageSign";
+import { useComposerSendHeld } from "../chat/preparingComposerImages";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
 
@@ -182,9 +184,10 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               other: part`${{ count: attachmentCount }} attachments`,
             },
           )}`;
+  const hasHeldMessage = useComposerSendHeld(draftId);
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
-    statusLabel: gt`Unsent draft`,
+    statusLabel: hasHeldMessage ? SENDS_ON_RECONNECT : gt`Unsent draft`,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -244,7 +247,11 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
           style={{ "--sidebar-card-height": props.cardHeight } as CSSProperties}
         >
           <div className="flex h-5 min-w-0 items-center gap-1.5">
-            <SquarePenIcon aria-hidden className={draftPenClassName} />
+            {hasHeldMessage ? (
+              <HeldMessageSign />
+            ) : (
+              <SquarePenIcon aria-hidden className={draftPenClassName} />
+            )}
             {props.project ? (
               <ProjectFavicon
                 project={props.project}

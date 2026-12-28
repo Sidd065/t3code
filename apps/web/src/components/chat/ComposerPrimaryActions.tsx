@@ -12,6 +12,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   ChevronLeftIcon,
+  ClockIcon,
   Minimize2Icon,
   PlayIcon,
   CornerUpRightIcon,
@@ -47,6 +48,8 @@ interface ComposerPrimaryActionsProps {
   children?: ReactNode;
   compact: boolean;
   canOperateThread: boolean;
+  /** Says what a message would wait for. */
+  waitsFor?: string | null;
   pendingAction: PendingActionState | null;
   isRunning: boolean;
   canInterrupt: boolean;
@@ -273,6 +276,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   children,
   compact,
   canOperateThread,
+  waitsFor = null,
   pendingAction,
   isRunning,
   canInterrupt,
@@ -478,7 +482,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const submitStatus = isEnvironmentUnavailable
     ? gt`Environment disconnected`
     : isSendHeld
-      ? gt`Sending when ready`
+      ? (waitsFor ?? gt`Sending when ready`)
       : (sendDisabledReason ??
         (isPreparingWorktree
           ? gt`Preparing worktree`
@@ -498,6 +502,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : gt`Click to queue, ${{ modifier }}-click to steer`;
   const submitTooltip =
     submitStatus ??
+    waitsFor ??
     (compactsBeforeSend
       ? gt`Summarize ${{ tokens: compactTokens }} tokens of history, then send`
       : isRunning && !isEditingQueuedMessage && canSteer
@@ -542,7 +547,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           <StageBackdropButtonArt variant={stageBackdropVariant} />
         </span>
       ) : null}
-      {isBusyOrHeld ? (
+      {isSendHeld && waitsFor !== null ? (
+        <ClockIcon className="size-4" aria-hidden="true" />
+      ) : isBusyOrHeld ? (
         <Spinner size="sm" aria-hidden="true" />
       ) : showResume ? (
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />

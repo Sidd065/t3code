@@ -27,7 +27,8 @@ import {
   type DraftId,
   composerFileNeedsReattach,
 } from "../../composerDraftStore";
-import { retryAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
+import { useShownUploads } from "../../fork/useShownUploads";
+import { retryAttachmentUpload } from "../../lib/attachmentUploadQueue";
 import { textDirection } from "../../textDirection";
 import {
   attachmentUploadFailureText,
@@ -234,7 +235,7 @@ export function ComposerAttachmentMediaRow({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
+  const uploadsByImageId = useShownUploads(environmentId);
   const pendingSnapShotIdSet = new Set(pendingSnapShotIds);
   const nonPersistedImageIdSet = new Set(nonPersistedImageIds);
   const tiles: {
@@ -536,7 +537,7 @@ export function ComposerAttachmentFileList({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
+  const uploadsByImageId = useShownUploads(environmentId);
   return (
     <div className="mb-3 flex flex-col gap-1">
       {files.map((file) => {
