@@ -130,8 +130,10 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
       const to = path.join(home, name);
       if (yield* fs.exists(to)) continue;
       yield* fs.makeDirectory(path.dirname(to), { recursive: true });
-      yield* fs.copyFile(filePath, to);
-      yield* fs.utimes(to, mtimeMs / 1000, mtimeMs / 1000);
+      // A server that stops in the middle must not leave half a conversation under the right name.
+      yield* fs.copyFile(filePath, `${to}.part`);
+      yield* fs.utimes(`${to}.part`, mtimeMs / 1000, mtimeMs / 1000);
+      yield* fs.rename(`${to}.part`, to);
     }
   });
 
@@ -190,16 +192,16 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
     look: (known: ReadonlyMap<string, AgentcThread>) => Effect.Effect<void, E, R>,
   ) {
     if ((yield* taken.get).at !== null) return;
-    const files = yield* agentcThreads.listThreadFiles(stateDir);
-    if (files.length === 0) return;
-    if (yield* answers(socketPath)) {
+    if ((yield* agentcThreads.listThreadFiles(stateDir)).length === 0) return;
+    while (yield* answers(socketPath)) {
       yield* Effect.logInfo("fork.agentc-still-runs");
       yield* answers(socketPath).pipe(
         Effect.repeat({ while: (runs) => runs, schedule: Schedule.spaced("30 seconds") }),
       );
-      // It closes its socket first and saves its threads afterwards.
+      // It closes its socket first and saves its threads afterwards. A restarted one is back by then.
       yield* Effect.sleep(SAVES_WITHIN);
     }
+    const files = yield* agentcThreads.listThreadFiles(stateDir);
     const failed: Array<string> = [];
     const attempt = <A, E2, R2>(what: string, step: Effect.Effect<A, E2, R2>) =>
       step.pipe(
