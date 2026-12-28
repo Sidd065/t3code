@@ -52,6 +52,10 @@ const TEXT_RULES = [
     /https:\/\/(?:apps\.apple\.com\/(?:[\w-]+\/)*id6787819824|play\.google\.com\/store\/apps\/details\?id=com\.t3tools\.t3code)/g,
     `${REPOSITORY}/releases/latest`,
   ],
+  // The package t3 on npm is T3 Code itself.
+  [/sudo npx t3 browser setup/g, "sudo $(command -v t3) browser setup"],
+  [/\bnpx t3@latest\b/g, `curl -fsSL ${REPOSITORY}/releases/latest/download/install.sh | sh`],
+  [/\bnpx t3(?:@\$\{target\.descriptor\.serverVersion\}|\b(?!@))/g, "t3"],
   // T3's list of models stays: it names new models before a release here does.
   [/pingdotgg\/t3code(?!\/main\/apps\/server\/src\/provider\/model-manifest)/g, `${OWNER}/t3code`],
   [/T3%20Code/g, encodeURIComponent(NAME)],
@@ -101,6 +105,8 @@ const EDITS = [
   [
     "apps/server/src/environment/ServerEnvironment.ts",
     ["agentFeedback: true,", "agentFeedback: false,"],
+    // Asks npm for the newest version of T3 Code.
+    ["npmReleaseLookup: true,", "npmReleaseLookup: false,"],
   ],
   [
     "packages/client-runtime/src/githubStarPrompt.ts",
@@ -174,6 +180,22 @@ const EDITS = [
     [
       "for example over Tailscale or your own proxy. Link T3 Connect for a public URL.",
       "for example over Tailscale or your own proxy.",
+    ],
+  ],
+
+  // There is one kind of release.
+  [
+    "apps/web/src/components/settings/SettingsPanels.tsx",
+    [
+      '{hasDesktopBridge ? (\n        <SettingsRow\n          {...setting("update-track")}',
+      '{false ? (\n        <SettingsRow\n          {...setting("update-track")}',
+    ],
+  ],
+  [
+    "apps/web/src/components/settings/settingsSearch.ts",
+    [
+      '  {\n    id: "update-track",\n    title: msg("Update track"),\n    to: "/settings/about",\n    searchTerms: [msg("release channel stable latest nightly prerelease")],\n    releaseChannelOnly: true,\n  },\n',
+      "",
     ],
   ],
 
@@ -276,6 +298,10 @@ const EDITS = [
     ["'    ███       ████▄ ' \"$reset\"", "'' \"$reset\""],
     ["'    ███    ▄     ███'", "''"],
     ["'    ███    ███████▀ '", "''"],
+    [
+      "; releases before the self-contained CLI can only be installed with \\`npm install -g t3@${version}\\`",
+      "",
+    ],
   ],
 
   // The phone app belongs to no account at Expo.
@@ -411,7 +437,7 @@ const REMOVED = [
 ];
 
 const LEFTOVER =
-  /T3[ -]Code\b|T3%20Code|\bT3 Tools\b|\bt3\.codes|pingdotgg|M33\.4509[ ,]93V47|\bt3code(?:-[a-z]+)?:(?:\/\/|["'])|id6787819824/g;
+  /T3[ -]Code\b|T3%20Code|\bT3 Tools\b|\bt3\.codes|pingdotgg|M33\.4509[ ,]93V47|\bt3code(?:-[a-z]+)?:(?:\/\/|["'])|id6787819824|\bnpx t3\b/g;
 /** Texts that may stay: facts about where the code comes from, and names nobody sees. */
 const MAY_STAY = [
   UNOFFICIAL,
@@ -420,14 +446,23 @@ const MAY_STAY = [
   "https://t3.codes/schema/t3.json",
   "`t3.codes/docs`",
   "snap-shot@t3.codes",
+  // T3 Code's changes to other people's packages say so.
+  "atched in T3 Code",
+];
+/** The phone app's program contains its list of licences. The others keep theirs in a file. */
+const PHONE_PROGRAM = /index\.android\.bundle$/;
+const LICENCES = [
+  "Copyright (c) 2026 T3 Tools Inc.",
+  "https://github.com/pingdotgg/react-native-screens/",
+  "https://github.com/pingdotgg/t3code",
 ];
 
 const git = (...args) =>
   NodeChildProcess.execFileSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28 });
 
-function leftovers(text) {
+function leftovers(text, mayStay = MAY_STAY) {
   let rest = text;
-  for (const allowed of MAY_STAY) rest = rest.replaceAll(allowed, "");
+  for (const allowed of mayStay) rest = rest.replaceAll(allowed, "");
   return [...rest.matchAll(LEFTOVER)].map((match) =>
     rest.slice(Math.max(0, match.index - 60), match.index + 60).replace(/\s+/g, " "),
   );
@@ -454,7 +489,10 @@ function checkPrograms(folders) {
     if (stats.isDirectory()) {
       for (const entry of NodeFS.readdirSync(path)) visit(NodePath.join(path, entry));
     } else if (stats.isFile() && !/(?:\.map|third-party-licenses\.json)$/.test(path)) {
-      const places = leftovers(NodeFS.readFileSync(path, "latin1"));
+      // The phone app keeps some texts with two bytes a letter.
+      const text = NodeFS.readFileSync(path, "latin1").replaceAll("\0", "");
+      const mayStay = PHONE_PROGRAM.test(path) ? [...MAY_STAY, ...LICENCES] : MAY_STAY;
+      const places = leftovers(text, mayStay);
       if (places.length > 0) found.push({ file: path, places });
     }
   };
