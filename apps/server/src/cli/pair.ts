@@ -39,6 +39,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
+import { tunnelAddress } from "../fork/ForkTunnel.ts";
 import {
   type PersistedServerRuntimeState,
   isProcessAlive,
@@ -604,6 +605,7 @@ export const pairCommand = Command.make("pair", {
       }
 
       const notes: Array<string> = [];
+      const tunnel = tunnelAddress(target.state);
       let pairingBaseUrl: string;
       if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
@@ -620,6 +622,8 @@ export const pairCommand = Command.make("pair", {
         });
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
+      } else if (tunnel !== null) {
+        pairingBaseUrl = tunnel;
       } else {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {

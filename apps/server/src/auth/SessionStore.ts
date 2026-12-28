@@ -892,7 +892,8 @@ const make = Effect.gen(function* () {
       }
       // A peer link's session renews while it is used and its token is never
       // reissued, so the session row holds its deadline, not the token.
-      const rowHoldsDeadline = claims.plk === 1;
+      // The same goes for a browser's cookie (fork/browserSession.ts).
+      const rowHoldsDeadline = claims.plk === 1 || claims.method === "browser-session-cookie";
 
       const row = yield* authSessions
         .getById({ sessionId: claims.sid })
