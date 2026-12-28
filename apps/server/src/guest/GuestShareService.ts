@@ -37,6 +37,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode, timingSafeEqualBase64Url } from "../auth/utils.ts";
@@ -172,6 +173,8 @@ export class GuestShareService extends Context.Service<
     >;
     /** Succeeds while the session can still open its share. */
     readonly check: (session: string) => Effect.Effect<void, GuestShareAccessError>;
+    /** Asks before a message is read, and may count the guest as busy until the scope closes. */
+    readonly enter: (session: string) => Effect.Effect<void, GuestShareAccessError, Scope.Scope>;
     /** Stores the guest's files as the thread's attachments and records the message with them. */
     readonly submit: (
       session: string,
@@ -920,6 +923,7 @@ const make = Effect.gen(function* () {
     create,
     redeem,
     check,
+    enter: check,
     submit,
     stream,
     render,

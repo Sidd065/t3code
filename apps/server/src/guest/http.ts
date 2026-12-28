@@ -193,7 +193,7 @@ const submitRoute = HttpRouter.add(
     // and store up to 10 MB.
     const shareId = requestedShareId(request);
     const session = sessionFor(request, shareId);
-    yield* guestShares.check(session);
+    yield* guestShares.enter(session);
     const submission = yield* readSubmission;
     if (submission === null || submission.fields.shareId !== shareId) return yield* badRequest;
     yield* guestShares.submit(session, submission.fields, submission.uploads);

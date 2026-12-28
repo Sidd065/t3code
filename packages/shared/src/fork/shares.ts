@@ -18,7 +18,7 @@ const RIGHTS = Object.keys(LETTERS) as ReadonlyArray<ForkShareRights>;
 export const shareId = (rights: ForkShareRights, random: string): GuestShareId =>
   GuestShareId.make(`${LETTERS[rights]}${random}`);
 
-/** Null for one of T3 Code's own links. */
+/** Null for any other id, such as that of an old link of T3 Code. */
 export const rightsOfShareId = (id: string): ForkShareRights | null =>
   /^.[\w-]{22}$/.test(id)
     ? (RIGHTS.find((rights) => id.startsWith(LETTERS[rights])) ?? null)
@@ -38,8 +38,9 @@ export const mailboxId = (threadId: ThreadId): GuestShareId =>
 export const isMailbox = ({ id }: Pick<ThreadGuestShare, "id">): boolean => id.startsWith(MAILBOX);
 
 /**
- * The services that Pi 1.12 knows by itself, without OpenRouter. Many of them are plans that only
- * their owner may use. A service with another name is a server of one's own.
+ * The services that Pi knows by itself, without OpenRouter. Many of them are plans that only their
+ * owner may use. A service with another name is a server of one's own, so `fork/check.sh` compares
+ * this list with the installed Pi.
  */
 const PI_SERVICES: ReadonlySet<string> = new Set([
   "amazon-bedrock",
@@ -87,12 +88,23 @@ const PI_SERVICES: ReadonlySet<string> = new Set([
   "zai-coding-cn",
 ]);
 
-/** Whether guests may reach the agent without the owner: on OpenRouter and on own servers. */
-export function guestsMayReach(
-  accounts: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "models">>,
-  { instanceId, model }: ModelSelection,
-): boolean {
-  const account = accounts.find((candidate) => candidate.instanceId === instanceId);
-  const service = account?.models.find(({ slug }) => slug === model)?.subProvider;
-  return account?.driver === "pi" && service !== undefined && !PI_SERVICES.has(service);
+/**
+ * What a guest wrote, for showing it to others. A picture would load from wherever the guest says,
+ * and tell them who reads the message and when. So it becomes a link.
+ */
+export const withoutPictures = (text: string): string =>
+  /\][([:]/.test(text) ? text.replaceAll("![", "[") : text;
+
+/** Whether an account with this driver pays for the model by use, or is the owner's own server. */
+export function isOpenToGuests(driver: string | undefined, model: string): boolean {
+  // Pi names a model after its service, and falls back on one of its own choice without a name.
+  const service = model.slice(0, Math.max(model.indexOf("/"), 0));
+  return driver === "pi" && service !== "" && !PI_SERVICES.has(service);
 }
+
+/** Whether guests may reach the agent without the owner: on OpenRouter and on own servers. */
+export const guestsMayReach = (
+  accounts: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>,
+  { instanceId, model }: ModelSelection,
+): boolean =>
+  isOpenToGuests(accounts.find((account) => account.instanceId === instanceId)?.driver, model);

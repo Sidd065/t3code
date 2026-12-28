@@ -1,7 +1,7 @@
 /**
- * T3 Code's guest service, once for each guest of a link. It finds one thread, with this guest's
- * messages alone and without what the link does not show. Every request of the guest reads through
- * here, so nothing else on the machine is within reach.
+ * T3 Code's guest service, once for each guest of a link. It finds one thread, as far as the link
+ * shows it. Every request of the guest reads through here, so nothing else on the machine is
+ * within reach.
  */
 import type { ForkGuest, ForkShareRights } from "@t3tools/contracts/fork/shares";
 import type {
@@ -20,11 +20,14 @@ import * as PayloadSigner from "../auth/PayloadSigner.ts";
 import { base64UrlEncode } from "../auth/utils.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
+import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import type { Visit } from "./ForkShares.ts";
-import * as messagesOnly from "./messagesOnly.ts";
+import * as ForkShares from "./ForkShares.ts";
+import * as guestIds from "./guestIds.ts";
+import * as guestRecords from "./guestRecords.ts";
+import { isBlank, messagesOnly } from "./messagesOnly.ts";
 import * as waitActions from "./waitActions.ts";
 
 type Threads = Orchestrator.OrchestratorV2["Service"];
@@ -40,6 +43,10 @@ type Calls = Pick<
   | "getThreadHistoryPage"
   | "getThreadEventSequence"
 >;
+type SubmitCommand = Extract<
+  Parameters<Threads["dispatch"]>[0],
+  { readonly type: "thread.guest-message.submit" }
+>;
 type ThreadEvent = Extract<
   OrchestrationV2DomainEvent,
   { readonly payload: OrchestrationV2AppThread }
@@ -48,19 +55,8 @@ type ThreadEvent = Extract<
 /** The one address that the service compares with itself. */
 const HOST = "guests";
 
-const same = <A>(record: A): A => record;
-const everything: Omit<typeof messagesOnly, "isBlank"> = {
-  threadRecord: same,
-  records: same,
-  turnItem: same,
-  visibleRow: same,
-  projection: same,
-  historyPage: same,
-  eventRecord: same,
-};
-
 /** What T3 Code's service signs for the cookie of a guest. */
-const claimsOf = ({ threadId, id: shareId }: Visit["link"]) =>
+const claimsOf = ({ threadId, id: shareId }: ForkShares.Visit["link"]) =>
   base64UrlEncode(JSON.stringify({ kind: "session", threadId, shareId }));
 
 const changesThread = (event: OrchestrationV2DomainEvent): event is ThreadEvent =>
@@ -76,6 +72,7 @@ export interface GuestWorld {
 
 export const make = Effect.gen(function* () {
   const context = yield* Effect.context<Layer.Services<typeof GuestShareService.layer>>();
+  const shares = yield* ForkShares.ForkShares;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -83,9 +80,11 @@ export const make = Effect.gen(function* () {
   const signer = yield* PayloadSigner.make("guest-share-signing-key");
   const actions = yield* waitActions.make;
 
-  return Effect.fn("guestWorld.make")(function* ({ link, guest }: Visit) {
+  return Effect.fn("guestWorld.make")(function* (visit: ForkShares.Visit) {
+    const { link, guest } = visit;
     const { threadId } = link;
-    const shown = link.shows === "messages" ? messagesOnly : everything;
+    const isShort = link.shows === "messages";
+    const shown = guestRecords.make(isShort ? messagesOnly : guestRecords.everything, guest.id);
     let present: OrchestrationV2AppThread | undefined;
 
     /** Nobody can write to an archived thread, and a thread can move to an account that is only for its owner. */
@@ -102,7 +101,7 @@ export const make = Effect.gen(function* () {
 
     const threadOf = (thread: OrchestrationV2AppThread): OrchestrationV2AppThread => {
       present = thread;
-      return shown.threadRecord({
+      return shown.thread({
         ...thread,
         archivedAt: null,
         guestShare: {
@@ -130,13 +129,12 @@ export const make = Effect.gen(function* () {
           const news = { thread: { ...payload, updatedAt: null }, archivedAt, modelSelection };
           const isNews = !Equal.equals(last, news);
           last = news;
-          if (event.type === "thread.deleted") return { ...event, payload };
-          return isNews ? { ...event, type: "thread.metadata-updated", payload } : null;
+          const outline = shown.outline(event);
+          if (event.type === "thread.deleted") return { ...outline, payload };
+          return isNews ? { ...outline, type: "thread.metadata-updated", payload } : null;
         }
-        const passes = shown.eventRecord(event);
-        if (passes?.type !== "turn-item.updated" || !messagesOnly.isBlank(passes.payload)) {
-          return passes;
-        }
+        const passes = shown.event(event);
+        if (passes?.type !== "turn-item.updated" || !isBlank(passes.payload)) return passes;
         const { id, status } = passes.payload;
         if (blanks.get(id) === status) return null;
         blanks.set(id, status);
@@ -144,36 +142,42 @@ export const make = Effect.gen(function* () {
       };
     };
 
+    const submit = Effect.fnUntraced(function* (command: SubmitCommand) {
+      const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+      const isDirect = (yield* rightsIn(thread)) === "direct";
+      const author: ForkGuest = { linkId: link.id, guestId: guest.id, name: guest.name };
+      const shareId = mailboxId(threadId);
+      const result = yield* orchestrator.dispatch({ ...command, threadId, shareId, guest: author });
+      if (isDirect) {
+        const { guestMessageId: id, attachments } = command;
+        // A message that cannot go now waits for the owner like any other.
+        yield* actions
+          .sendGuestMessage(threadId, { id, attachments }, "server")
+          .pipe(Effect.catch((cause) => Effect.logWarning("fork.guest-message-waits", { cause })));
+      }
+      return result;
+    });
+
     const calls: Calls = {
-      dispatch: Effect.fnUntraced(function* (command) {
-        if (command.type !== "thread.guest-message.submit") {
-          return yield* Effect.die(new Error(`A guest cannot do ${command.type}.`));
-        }
-        const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
-        const isDirect = (yield* rightsIn(thread)) === "direct";
-        const author: ForkGuest = { linkId: link.id, guestId: guest.id, name: guest.name };
-        const shareId = mailboxId(threadId);
-        const result = yield* orchestrator.dispatch({
-          ...command,
-          threadId,
-          shareId,
-          guest: author,
-        });
-        if (isDirect) {
-          const { guestMessageId: id, attachments } = command;
-          // A message that cannot go now waits for the owner like any other.
-          yield* actions
-            .sendGuestMessage(threadId, { id, attachments }, "server")
-            .pipe(
-              Effect.catch((cause) => Effect.logWarning("fork.guest-message-waits", { cause })),
-            );
-        }
-        return result;
-      }),
+      dispatch: (command) =>
+        command.type === "thread.guest-message.submit"
+          ? shares.whileLinked(visit, submit(command)).pipe(
+              Effect.catchTags({
+                GuestShareAccessError: () =>
+                  new Orchestrator.OrchestratorDispatchError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    cause: GUEST_FAILURE.inactive,
+                  }),
+              }),
+            )
+          : Effect.die(new Error(`A guest cannot do ${command.type}.`)),
+      // T3 Code's service only looks up files in these, and where a fork has its older turns.
       getThreadRecords: (_threadId, fields, filter) =>
-        Effect.map(orchestrator.getThreadRecords(threadId, fields, filter), (records) =>
-          shown.records({ ...records, thread: threadOf(records.thread) }),
-        ),
+        Effect.map(orchestrator.getThreadRecords(threadId, fields, filter), (records) => ({
+          ...records,
+          thread: { ...threadOf(records.thread), forkedFrom: records.thread.forkedFrom },
+        })),
       getThreadSnapshotWindow: (_threadId, options) =>
         Effect.map(
           orchestrator.getThreadSnapshotWindow(threadId, options),
@@ -196,12 +200,12 @@ export const make = Effect.gen(function* () {
         }),
       getTurnItem: ({ itemId }) =>
         Effect.map(orchestrator.getTurnItem({ threadId, itemId }), (item) =>
-          item === null ? null : shown.turnItem(item),
+          item === null ? null : shown.item(item),
         ),
       getTimelinePage: (_threadId, options) =>
         Effect.map(orchestrator.getTimelinePage(threadId, options), (page) => ({
           ...page,
-          items: page.items.map(shown.visibleRow),
+          items: shown.rows(page.items),
         })),
       getThreadHistoryPage: (_threadId, cursor) =>
         Effect.map(orchestrator.getThreadHistoryPage(threadId, cursor), shown.historyPage),
@@ -233,9 +237,11 @@ export const make = Effect.gen(function* () {
     const services = yield* Layer.build(Layer.fresh(GuestShareService.layer)).pipe(
       Effect.provideContext(own),
     );
+    const service = Context.get(services, GuestShareService.GuestShareService);
     const claims = claimsOf(link);
+    const secret = yield* Effect.orDie(signer.sign(`ids:${link.id}`));
     return {
-      service: Context.get(services, GuestShareService.GuestShareService),
+      service: isShort ? guestIds.withOtherIds(service, secret) : service,
       session: `${claims}.${yield* Effect.orDie(signer.sign(claims))}`,
       rights,
     } satisfies GuestWorld;

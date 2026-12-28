@@ -76,13 +76,23 @@ const CLAUDE: StoryProviderConfig = {
   backgroundTasksEndWithProcess: true,
 };
 const CODEX: StoryProviderConfig = { driver: "codex", continuationKey: "codex" };
+/** Pi with a server of the owner's own, which guests may reach. */
+const OWN: StoryProviderConfig = { driver: "pi", continuationKey: "own" };
 
-const ACCOUNTS = { first: CLAUDE, second: CLAUDE, codex: CODEX } as const;
+const ACCOUNTS = { first: CLAUDE, second: CLAUDE, codex: CODEX, own: OWN } as const;
 type AccountName = keyof typeof ACCOUNTS;
+
+const modelsOf = (name: AccountName) =>
+  ({
+    first: [MODEL, CLAUDE_MODEL],
+    second: [MODEL, CLAUDE_MODEL],
+    codex: [MODEL],
+    own: [`own-server/${MODEL}`],
+  })[name];
 
 export const selectionOf = (name: AccountName) => ({
   instanceId: ProviderInstanceId.make(name),
-  model: MODEL,
+  model: modelsOf(name)[0]!,
 });
 
 const snapshotOf = (name: AccountName): ServerProvider => ({
@@ -95,7 +105,7 @@ const snapshotOf = (name: AccountName): ServerProvider => ({
   status: "ready",
   auth: { status: "authenticated" },
   checkedAt: "1970-01-01T00:00:00.000Z",
-  models: (name === "codex" ? [MODEL] : [MODEL, CLAUDE_MODEL]).map((slug) => ({
+  models: modelsOf(name).map((slug) => ({
     slug,
     name: slug,
     isCustom: false,
@@ -105,14 +115,6 @@ const snapshotOf = (name: AccountName): ServerProvider => ({
   skills: [],
   continuation: { groupKey: ACCOUNTS[name].continuationKey ?? name },
 });
-
-/** Makes an account one of Pi with a server of the owner's own, which guests may reach. */
-export const OWN_SERVER: Partial<ServerProvider> = {
-  driver: ProviderDriverKind.make("pi"),
-  models: [
-    { slug: MODEL, name: MODEL, isCustom: false, capabilities: null, subProvider: "own-server" },
-  ],
-};
 
 export const weekOf = (week: {
   readonly usedPercent: number;
@@ -192,7 +194,7 @@ const decodeForPhone = Schema.decodeUnknownSync(Schema.fromJsonString(ForkPushMe
 
 type PhoneMessage = ForkPushMessage;
 type ShownMessage = Extract<PhoneMessage, { readonly type: "show" }>;
-/** What a phone shows, with the labels of what can be tapped. */
+/** What a phone shows, with the labels of what can be tapped, and "unlocked" where it must be. */
 type ExpectedMessage =
   | (Partial<Omit<ShownMessage, "type" | "at" | "buttons" | "reply" | "title" | "text">> & {
       readonly title?: string | RegExp;
@@ -201,12 +203,14 @@ type ExpectedMessage =
       readonly reply?: string | null;
     })
   | "clear"
+  | "clear guests"
   | "test";
 
 /** Google and the sign-ins of phones, as far as `ForkPush` sees them. */
 function makePhones() {
   const inbox = new Map<string, Array<PhoneMessage>>();
-  const last = new Map<string, ShownMessage>();
+  /** What each phone got to show, the latest first. */
+  const last = new Map<string, ReadonlyArray<ShownMessage>>();
   const signedOut = new Set<string>();
   const secrets = new Map<string, Uint8Array>();
   let google: "works" | "down" | "gone" = "works";
@@ -223,7 +227,7 @@ function makePhones() {
         const text = pushBox.open(PHONE_KEY, "to-phone", data.box ?? "");
         const message = decodeForPhone(text ?? "");
         inbox.set(token, [...(inbox.get(token) ?? []), message]);
-        if (message.type === "show") last.set(`${token}:${message.threadId}`, message);
+        if (message.type === "show") last.set(token, [message, ...(last.get(token) ?? [])]);
         return "sent";
       }),
     }),
@@ -262,7 +266,15 @@ function makePhones() {
       inbox.set(phone, []);
       return messages;
     },
-    shown: (phone: string, threadId: ThreadId) => last.get(`${phone}:${threadId}`),
+    shown: (phone: string, threadId: ThreadId, label: string | null) => {
+      const own = (last.get(phone) ?? []).filter((message) => message.threadId === threadId);
+      const newest = (about: ShownMessage["about"]) => own.find((shown) => shown.about === about);
+      return [newest(undefined), newest("guests")].find((shown) =>
+        label === null
+          ? shown?.about === undefined
+          : shown?.buttons.some((button) => button.label === label),
+      );
+    },
     box: (content: ForkPushPostContent, key = PHONE_KEY) =>
       pushBox.seal(key, "to-server", JSON.stringify(content)),
     nextId: () => `post-${(posted += 1)}`,
@@ -612,10 +624,14 @@ export function makeForkStory(name: string) {
             message.type === "show"
               ? {
                   ...message,
-                  buttons: message.buttons.map(({ label }) => label),
+                  buttons: message.buttons.map(({ label, needsUnlock }) =>
+                    needsUnlock === true ? `${label} (unlocked)` : label,
+                  ),
                   reply: message.reply?.label ?? null,
                 }
-              : message.type,
+              : message.type === "clear" && message.about === "guests"
+                ? "clear guests"
+                : message.type,
           );
           if (partial(expected, actual)) return;
           return yield* new StepFailed({
@@ -651,8 +667,8 @@ export function makeForkStory(name: string) {
       Story.run(
         `${name} answers ${summarize(what)}`,
         Effect.gen(function* () {
-          const shown = phones.shown(name, threadId);
-          if (shown === undefined) return yield* failed(`${name} shows nothing of ${threadId}`);
+          const shown = phones.shown(name, threadId, "tap" in what ? what.tap : null);
+          if (shown === undefined) return yield* failed(`${name} shows no such thing`);
           const action: ForkPushAction | undefined =
             "text" in what
               ? { type: "write", text: what.text }

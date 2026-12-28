@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { AUTO_ANSWER, AUTO_PLAN_APPROVAL } from "@t3tools/shared/fork/autoAnswer";
 
 import {
@@ -9,7 +10,6 @@ import {
   HOUR_MS,
   makeForkStory,
   opens,
-  OWN_SERVER,
   resumesOn,
   selectionOf,
   usedUp,
@@ -204,13 +204,12 @@ describe("Fork: threads do not wait for the owner without an end", () => {
   });
 
   it.effect("gives the agent what a guest wrote, but only on a server of the owner", () => {
-    const { story, pass, settings, act, waits, reports } = makeForkStory("go-on-guest");
-    const { codex } = story.providers;
+    const { story, pass, settings, act, waits } = makeForkStory("go-on-guest");
+    const agent = story.providers.own;
     const [own, plan] = [Thread.ref("own-server"), Thread.ref("plan-account")];
     const writes = (threadId: typeof own) => guestWrites(threadId, "Anna", "Does it work?");
     return story(
-      reports("codex", OWN_SERVER),
-      Story.when(Thread.create(own, { modelSelection: selectionOf("codex") })),
+      Story.when(Thread.create(own, { modelSelection: selectionOf("own") })),
       Story.when(Thread.create(plan)),
       writes(own),
       pass("1 day"),
@@ -227,12 +226,85 @@ describe("Fork: threads do not wait for the owner without an end", () => {
       ),
       act(own, { type: "hold" }, "guest:Ben: Please do not send this"),
       pass("10 minutes"),
-      Story.turnStarts(own, /^Message from guest Anna, through a link[^\n]+:\n\nDoes it work\?$/, {
-        provider: codex,
-      }),
+      Story.turnStarts(
+        own,
+        /^Message from guest "Anna", through a link[^\n]+:\n\nDoes it work\?$/,
+        {
+          provider: agent,
+        },
+      ),
       Story.emit(Provider.turnCompleted(own)),
       pass("1 day"),
       waits(own, { reason: "guestMessage", held: true, inMinutes: null }),
+    );
+  });
+
+  it.effect("asks the owner before a guest's failed turn goes to an account of theirs", () => {
+    const { story, pass, settings, rule, act, waits } = makeForkStory("go-on-guest-failed");
+    const { own, first } = story.providers;
+    const t = Thread.ref("guest-failed");
+    const [server, claude] = [selectionOf("own"), selectionOf("first")];
+    const standIn = { driver: ProviderDriverKind.make("claudeAgent"), model: claude.model };
+    const fails = (message: string, code: string) =>
+      Story.emit(Provider.turnFailed(t, { message, code }));
+    const goesOnAlone = Story.turnStarts(t, /stopped before it was done/, { provider: own });
+    return story(
+      settings({ waits: { guestMessage: 0, accountUsedUp: 0 } }),
+      Story.when(Thread.create(t, { modelSelection: server })),
+      rule(t, { whenAllUsedUp: { type: "goOn", standIn } }),
+      guestWrites(t, "Anna", "Does it work?"),
+      pass("1 second"),
+      Story.turnStarts(t, /Does it work\?$/, { provider: own }),
+      // On the same server it goes on by itself.
+      fails("Overloaded", "api_error_529"),
+      pass("30 seconds"),
+      goesOnAlone,
+      usedUp(t, 3 * HOUR_MS),
+      pass("1 hour"),
+      waits(t, {
+        reason: "accountUsedUp",
+        inMinutes: 120.5,
+        step: { type: "goOn", selection: server },
+        takeOver: claude,
+      }),
+      pass("121 minutes"),
+      goesOnAlone,
+      fails("Invalid key", "api_error_401"),
+      pass("50 minutes"),
+      waits(t, { reason: "accountSignedOut", guest: true, inMinutes: null, takeOver: claude }),
+      act(t, { type: "goOnNow" }),
+      Story.turnStarts(t, /Does it work\?/, { provider: first }),
+    );
+  });
+
+  it.effect("gives a guest's message back to the owner when the thread leaves its server", () => {
+    const { story, pass, settings, rule } = makeForkStory("go-on-guest-queued");
+    const { own, first } = story.providers;
+    const t = Thread.ref("guest-queued");
+    const { model } = selectionOf("first");
+    const standIn = { driver: ProviderDriverKind.make("claudeAgent"), model };
+    return story(
+      settings({ waits: { guestMessage: 0, accountUsedUp: 0 } }),
+      Story.when(Thread.create(t, { modelSelection: selectionOf("own") })),
+      rule(t, { whenAllUsedUp: { type: "goOn", standIn } }),
+      Story.when(Thread.send(t, "long work")),
+      Story.turnStarts(t, "long work", { provider: own }),
+      guestWrites(t, "Anna", "Does it work?"),
+      pass("1 second"),
+      Story.when(Thread.queue(t, "And the docs")),
+      Story.runs(t, ["running", "queued", "queued"]),
+      usedUp(t, 3 * HOUR_MS),
+      pass("1 second"),
+      Story.call(own.unloadThread, { threadId: t }),
+      Story.succeed(own.unloadThread),
+      Story.turnStarts(t, /^(?![^]*Does it work)[^]*long work/, { provider: first }),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /^(?![^]*Does it work)[^]*And the docs/, { provider: first }),
+      Story.runs(t, ["failed", "cancelled", "completed", "running"]),
+      Story.projection(t, ({ thread }) => {
+        const [message] = thread.guestShare?.messages ?? [];
+        assert.deepInclude(message, { text: "Does it work?", status: "pending" });
+      }),
     );
   });
 

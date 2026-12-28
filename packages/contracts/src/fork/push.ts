@@ -53,11 +53,15 @@ export type ForkPushAction = typeof ForkPushAction.Type;
 /** Android lets the owner switch each of them off, or give it a sound of its own. */
 export const ForkPushChannel = Schema.Literals(["needsYou", "stopped", "finished"]);
 
+/** What guests wrote has a place of its own beside the other news of the thread. */
+const ForkPushAbout = Schema.optionalKey(Schema.Literal("guests"));
+
 /** What a server sends to a phone, encrypted. */
 export const ForkPushMessage = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("show"),
     threadId: ThreadId,
+    about: ForkPushAbout,
     /** Google can change the order. The phone ignores what is older than its last message. */
     at: NonNegativeInt,
     alertId: TrimmedNonEmptyString,
@@ -66,14 +70,26 @@ export const ForkPushMessage = Schema.Union([
     text: Schema.String,
     /** A changed text, or one more thread that stopped for the same reason. */
     silent: Schema.Boolean,
-    buttons: Schema.Array(Schema.Struct({ label: Schema.String, action: ForkPushAction })),
+    buttons: Schema.Array(
+      Schema.Struct({
+        label: Schema.String,
+        action: ForkPushAction,
+        /** Whoever finds the locked phone can tap the others. */
+        needsUnlock: Schema.optionalKey(Schema.Literal(true)),
+      }),
+    ),
     /** The phone offers a text field, with these answers to pick from. */
     reply: Schema.NullOr(
       Schema.Struct({ label: Schema.String, choices: Schema.Array(Schema.String) }),
     ),
   }),
   /** Nothing about the thread is news any more. */
-  Schema.Struct({ type: Schema.Literal("clear"), threadId: ThreadId, at: NonNegativeInt }),
+  Schema.Struct({
+    type: Schema.Literal("clear"),
+    threadId: ThreadId,
+    about: ForkPushAbout,
+    at: NonNegativeInt,
+  }),
   Schema.Struct({ type: Schema.Literal("test") }),
 ]);
 export type ForkPushMessage = typeof ForkPushMessage.Type;

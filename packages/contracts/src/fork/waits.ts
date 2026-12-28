@@ -45,6 +45,8 @@ export const ForkWait = Schema.Struct({
   instanceFreeAt: Schema.optionalKey(IsoDateTime),
   /** The owner said to wait, so the setting for this kind of stop does not count. */
   held: Schema.optionalKey(Schema.Literal(true)),
+  /** A guest's message started the turn, so only the owner takes it to an account of theirs. */
+  guest: Schema.optionalKey(Schema.Literal(true)),
   /** What still runs in the background and ends when the thread leaves its account. */
   running: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Which try comes next, after this many errors in a row. */

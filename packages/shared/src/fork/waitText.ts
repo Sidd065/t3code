@@ -103,17 +103,26 @@ const endingText = (running: ReadonlyArray<string>) =>
       ? `${list(running)} still runs in the background and ends then.`
       : `${list(running)} still run in the background and end then.`;
 
+/** Why a thread does not go on by itself where one of the owner's own would. */
+function guestText({ guest, step, takeOver }: ForkWait, words: WaitWords): string {
+  const next = takeOver ?? (step?.type === "goOn" ? step.selection : undefined);
+  return guest === true && next !== undefined
+    ? `A guest's message started this turn, so it continues with ${words.selectionName(next)} only when you say so.`
+    : "";
+}
+
 function leavingText(wait: ForkWait, words: WaitWords): string {
-  const { goesOnAt, step, instanceId, instanceFreeAt, held, running = [] } = wait;
+  const { goesOnAt, step, instanceId, instanceFreeAt, held, takeOver, running = [] } = wait;
   const account = instanceId === undefined ? "The account" : words.accountName(instanceId);
   const free =
     instanceFreeAt === undefined ? "" : `${account} has room again ${words.at(instanceFreeAt)}.`;
   const staysHere = step?.type === "goOn" && step.selection.instanceId === instanceId;
   const next =
     step?.type !== "goOn" || goesOnAt === null
-      ? held === true
-        ? "Waits for you."
-        : "No other account has room, and nobody said when this one has room again."
+      ? guestText(wait, words) ||
+        (held === true || takeOver !== undefined
+          ? "Waits for you."
+          : "No other account has room, and nobody said when this one has room again.")
       : staysHere
         ? `Continues ${words.at(goesOnAt)}, when it has room again.`
         : `Continues with ${words.selectionName(step.selection)} ${words.at(goesOnAt)}.`;
@@ -134,7 +143,7 @@ function plainText(wait: ForkWait, words: WaitWords): WaitText {
         title: `${account} is signed out`,
         detail:
           at === null
-            ? "Waits for a new sign-in."
+            ? guestText(wait, words) || "Waits for a new sign-in."
             : sentences(
                 `Continues with ${next} ${at}.`,
                 endingText(running),
@@ -180,7 +189,7 @@ function plainText(wait: ForkWait, words: WaitWords): WaitText {
       return {
         title: "An error stopped the agent",
         detail: sentences(
-          at === null ? "Waits for you." : `Tries again ${at}.`,
+          at === null ? guestText(wait, words) || "Waits for you." : `Tries again ${at}.`,
           wait.attempt !== undefined && wait.attempt > 1 && wait.failingSince !== undefined
             ? `${wait.attempt} errors since ${words.time(wait.failingSince)}.`
             : "",

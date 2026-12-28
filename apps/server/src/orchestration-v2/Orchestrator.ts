@@ -134,6 +134,7 @@ import {
 import { outputRequestProblem } from "./runOutput.ts";
 import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as ForkFollowUp from "../fork/ForkFollowUp.ts";
+import * as guestGate from "../fork/guestGate.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
@@ -2068,6 +2069,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
+  const guests = guestGate.make(providerAdapters);
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
@@ -3110,11 +3112,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       while (
         storedQueuedRun !== undefined &&
-        isStalePullRequestWatchWake(projection, storedQueuedRun)
+        (isStalePullRequestWatchWake(projection, storedQueuedRun) ||
+          (options?.queuedRunId === undefined &&
+            (yield* guests.keepsBack(
+              projection,
+              storedQueuedRun,
+              queuedRunModelSelection(projection, storedQueuedRun),
+            ))))
       ) {
-        yield* writeSystemEvents(
-          queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
-        );
+        const now = yield* DateTime.now;
+        yield* writeSystemEvents([
+          ...queuedRunCancellationEvents(projection, storedQueuedRun, now),
+          ...guestGate.backToOwner(projection, storedQueuedRun, now),
+        ]);
         projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = nextQueuedRun(projection);
       }
@@ -5423,7 +5433,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const now = yield* DateTime.now;
     const sentFrom = command.creationSource;
-    const decided = decideGuestMessageSend({ thread, guestMessageId, now, sentFrom });
+    const decided =
+      sentFrom === "server" && !(yield* guests.isOpen(thread.modelSelection))
+        ? Result.fail("A guest's message needs the owner on this account.")
+        : decideGuestMessageSend({ thread, guestMessageId, now, sentFrom });
     if (Result.isFailure(decided)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,

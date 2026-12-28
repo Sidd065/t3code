@@ -1,10 +1,10 @@
 /**
- * T3 Code's guest service, with the fork's links in front of its own. The guest page and its
- * requests stay as they are: each guest of a link gets an own instance of the service, which
- * finds nothing but what `guestWorld` lets through.
+ * T3 Code's guest service for the links of the fork. The guest page and its requests stay as they
+ * are: each guest of a link gets an own instance of the service, which finds nothing but what
+ * `guestWorld` lets through.
  */
+import { GuestShareCreateError } from "@t3tools/contracts/guestShare";
 import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as RcMap from "effect/RcMap";
@@ -13,6 +13,8 @@ import * as Stream from "effect/Stream";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as ForkDatabase from "./ForkDatabase.ts";
 import * as ForkShares from "./ForkShares.ts";
+import * as guestLimits from "./guestLimits.ts";
+import * as guestWords from "./guestWords.ts";
 import * as guestWorld from "./guestWorld.ts";
 
 type Service = GuestShareService.GuestShareService["Service"];
@@ -21,32 +23,21 @@ type Service = GuestShareService.GuestShareService["Service"];
 const KEPT_WITHOUT_A_PAGE = "10 minutes";
 const ENDED: GuestStreamEvent = { type: "ended" };
 
-const withRights =
-  (world: guestWorld.GuestWorld) =>
-  (event: GuestStreamEvent): Effect.Effect<GuestStreamEvent> =>
-    event.type === "view"
-      ? Effect.map(world.rights, (rights) => ({ ...event, view: { ...event.view, rights } }))
-      : Effect.succeed(event);
-
 const make = Effect.gen(function* () {
   const shares = yield* ForkShares.ForkShares;
+  const limits = yield* guestLimits.make;
   const makeWorld = yield* guestWorld.make;
-  const original = Context.get(
-    yield* Layer.build(Layer.fresh(GuestShareService.layer)),
-    GuestShareService.GuestShareService,
-  );
   const worlds = yield* RcMap.make({
     lookup: (token: string) => Effect.flatMap(shares.visitOf(token), makeWorld),
     idleTimeToLive: KEPT_WITHOUT_A_PAGE,
   });
 
-  /** A call of the guest's own service, or of T3 Code's when the link is one of its own. */
+  /** A call of the guest's own service, as long as the link lets the guest in. */
   const call = <Args extends ReadonlyArray<unknown>, A, E>(
     name: string,
     of: (service: Service) => (session: string, ...args: Args) => Effect.Effect<A, E>,
   ) =>
     Effect.fn(`ForkGuests.${name}`)(function* (token: string, ...args: Args) {
-      if (!ForkShares.isForkToken(token)) return yield* of(original)(token, ...args);
       yield* shares.visitOf(token);
       const ask = ({ service, session }: guestWorld.GuestWorld) => of(service)(session, ...args);
       return yield* Effect.scoped(Effect.flatMap(RcMap.get(worlds, token), ask));
@@ -55,15 +46,28 @@ const make = Effect.gen(function* () {
   const openOutput = call("openOutput", ({ commandOutput }) => commandOutput);
   const send = call("send", ({ submit }) => submit);
 
-  const stream: Service["stream"] = Effect.fn("ForkGuests.stream")(function* (token, options) {
-    const events = yield* openThread(token, options);
-    if (!ForkShares.isForkToken(token)) return events;
+  const visitOfWriter = Effect.fnUntraced(function* (token: string) {
     const visit = yield* shares.visitOf(token);
+    if (visit.link.rights !== "read") return visit;
+    return yield* new GuestShareService.GuestShareAccessError({ reason: "rejected" });
+  });
+
+  const stream: Service["stream"] = Effect.fn("ForkGuests.stream")(function* (token, options) {
+    const visit = yield* shares.visitOf(token);
+    yield* shares.mayOpen(visit);
+    const events = yield* openThread(token, options);
     const whilePresent = Effect.gen(function* () {
-      const world = yield* RcMap.get(worlds, token);
+      const { rights } = yield* RcMap.get(worlds, token);
       yield* shares.stay(visit);
       return events.pipe(
-        Stream.mapEffect(withRights(world)),
+        Stream.mapEffect((event): Effect.Effect<GuestStreamEvent> =>
+          event.type === "view"
+            ? Effect.map(rights, (present) => ({
+                ...event,
+                view: { ...event.view, rights: present },
+              }))
+            : Effect.succeed(event),
+        ),
         Stream.merge(Stream.fromEffect(Effect.as(shares.ended(visit), ENDED)), {
           haltStrategy: "either",
         }),
@@ -75,30 +79,31 @@ const make = Effect.gen(function* () {
   });
 
   return GuestShareService.GuestShareService.of({
-    create: original.create,
-    redeem: Effect.fn("ForkGuests.redeem")(function* (request) {
-      return yield* ForkShares.isForkToken(request.credential)
-        ? shares.join(request.credential, request.name)
-        : original.redeem(request);
+    // T3 Code's own guest links go through its cloud, which the fork does without.
+    create: Effect.fn("ForkGuests.create")(function* () {
+      return yield* new GuestShareCreateError({ reason: "disabled" });
+    }),
+    redeem: Effect.fn("ForkGuests.redeem")(function* ({ credential, name }) {
+      return yield* shares.join(credential, guestWords.plainName(name));
     }),
     check: call("check", ({ check }) => check),
+    enter: Effect.fn("ForkGuests.enter")(function* (token) {
+      yield* limits.enter(yield* visitOfWriter(token));
+    }),
     submit: Effect.fn("ForkGuests.submit")(function* (token, request, uploads) {
-      if (ForkShares.isForkToken(token)) {
-        const { link } = yield* shares.visitOf(token);
-        if (link.rights === "read") {
-          return yield* new GuestShareService.GuestShareAccessError({ reason: "rejected" });
-        }
-      }
-      yield* send(token, request, uploads);
+      const visit = yield* visitOfWriter(token);
+      if (uploads.length > 0) yield* limits.roomForFiles(visit);
+      const text = guestWords.plainText(request.text);
+      // A page that closes now must not take the files of a message that is already there.
+      yield* Effect.uninterruptible(send(token, { ...request, text }, uploads));
     }),
     stream,
     render: call("render", ({ render }) => render),
     item: call("item", ({ item }) => item),
     history: call("history", ({ history }) => history),
     commandOutput: Effect.fn("ForkGuests.commandOutput")(function* (token, itemId) {
-      const frames = yield* openOutput(token, itemId);
-      if (!ForkShares.isForkToken(token)) return frames;
       const visit = yield* shares.visitOf(token);
+      const frames = yield* openOutput(token, itemId);
       return Stream.interruptWhen(frames, shares.ended(visit));
     }),
     attachment: call("attachment", ({ attachment }) => attachment),

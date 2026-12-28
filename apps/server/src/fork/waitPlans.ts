@@ -35,6 +35,7 @@ import type { ForkDocumentWriteError } from "./ForkDocument.ts";
 import * as ForkSettings from "./ForkSettings.ts";
 import * as ForkThreadRules from "./ForkThreadRules.ts";
 import { type GoOnPlan, goOnPlan } from "./goOnPlan.ts";
+import { isForGuest } from "./guestMailbox.ts";
 import { isOwnContinuation } from "./ownContinuation.ts";
 import { executedRuns, type Stop, stopsInARow, whatHelps, workedBefore } from "./stops.ts";
 import * as waitActions from "./waitActions.ts";
@@ -408,7 +409,16 @@ export const make = Effect.gen(function* () {
       const session = selection === null ? null : endingSession(records, accounts, selection);
       return session !== null && (session.tasks.length > 0 || input.busy(run.id)) ? session : null;
     };
-    let plan = way.plan(way.leavesAt);
+    const forGuest = yield* isForGuest(projections.getThreadRecords, run);
+    const needsOwner = ({ selection }: GoOnPlan) =>
+      forGuest && selection !== null && !guestsMayReach(accounts, selection);
+    const planFrom = (leavesAt: number | null): GoOnPlan => {
+      const next = way.plan(leavesAt);
+      if (!needsOwner(next)) return next;
+      const stays = way.plan(null);
+      return needsOwner(stays) ? { ...stays, at: null } : stays;
+    };
+    let plan = planFrom(way.leavesAt);
     let running: ReadonlyArray<string> | undefined;
     let waitId = id;
     let reason: ForkWait["reason"] = way.reason;
@@ -422,7 +432,7 @@ export const make = Effect.gen(function* () {
         reason = "backgroundCommand";
       }
       running = session.tasks.length > 0 ? session.tasks : ["background work"];
-      plan = way.plan(
+      plan = planFrom(
         endsAt === null || way.leavesAt === null ? null : Math.max(way.leavesAt, endsAt),
       );
     }
@@ -459,6 +469,7 @@ export const make = Effect.gen(function* () {
           ...(plan.takeOver === null ? {} : { takeOver: plan.takeOver }),
           ...(plan.freeAt === null ? {} : { instanceFreeAt: iso(plan.freeAt) }),
           ...heldMark(input.held(waitId)),
+          ...(needsOwner(way.plan(way.leavesAt)) ? { guest: true } : {}),
           ...(running === undefined ? {} : { running }),
           ...(passes ? { attempt: row.length, failingSince: iso(first.at) } : {}),
           ...(passes || move !== undefined ? {} : { othersFollow: true }),

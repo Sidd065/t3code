@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import { isForGuest } from "./guestMailbox.ts";
 
 const SECOND_MS = 1000;
 const HOUR_MS = 60 * 60 * SECOND_MS;
@@ -63,10 +64,11 @@ export type ThreadNews = {
       readonly goesOnAt: string | null;
     }
   | { readonly kind: "stop"; readonly wait: ForkWait }
-  | { readonly kind: "failure"; readonly text: string }
+  /** `forGuest` is a turn that a guest started, not the owner. */
+  | { readonly kind: "failure"; readonly text: string; readonly forGuest: boolean }
   /** The agent went on without an answer, and can still get one. */
   | { readonly kind: "late"; readonly questions: Questions }
-  | { readonly kind: "finished"; readonly markdown: string }
+  | { readonly kind: "finished"; readonly markdown: string; readonly forGuest: boolean }
 );
 
 const STOPS: ReadonlySet<ForkWaitReason> = new Set([
@@ -82,10 +84,8 @@ const HERE = EnvironmentId.make("here");
 const millis = DateTime.toEpochMillis;
 const requestNewsId = (requestId: string) => `request:${requestId}`;
 const lateNewsId = (requestId: string) => `late:${requestId}`;
-const GUESTS = "guests:";
 /** Named after the newest message, so that each one is news. */
-export const guestNewsId = (guestMessageId: string) => `${GUESTS}${guestMessageId}`;
-export const isGuestNews = (newsId: string): boolean => newsId.startsWith(GUESTS);
+export const guestNewsId = (guestMessageId: string) => `guests:${guestMessageId}`;
 
 /** The request that the thread's news is about. */
 export const requestOfNews = (newsId: string): string | null =>
@@ -223,9 +223,13 @@ export const make = Effect.gen(function* () {
     const since = millis(latestRunCompletedAt);
     if (wasVisitedAfter(thread, since)) return null;
     const base = { thread, readyAt: since + RESULT_READY_MS, staleAt: since + DAY_MS };
+    const { runs } = yield* threads.getThreadRecords(thread.id, ["runs"], { runIds: [runId] });
+    const forGuest =
+      runs[0] !== undefined && (yield* isForGuest(threads.getThreadRecords, runs[0]));
     if (phase === "failed") {
       const text = thread.lastError ?? "An error stopped the agent.";
-      return { ...base, id: `failed:${runId}`, kind: "failure", text } satisfies ThreadNews;
+      const id = `failed:${runId}`;
+      return { ...base, id, kind: "failure", text, forGuest } satisfies ThreadNews;
     }
     if (thread.hasActionableProposedPlan) {
       const { plans } = yield* threads.getThreadRecords(thread.id, ["plans"]);
@@ -245,7 +249,8 @@ export const make = Effect.gen(function* () {
       messageRoles: ["assistant"],
     });
     const markdown = messages.findLast(({ text }) => text.trim() !== "")?.text ?? "";
-    return { ...base, id: `finished:${runId}`, kind: "finished", markdown } satisfies ThreadNews;
+    const id = `finished:${runId}`;
+    return { ...base, id, kind: "finished", markdown, forGuest } satisfies ThreadNews;
   });
 
   /** A question of a phone's notification that the agent answered by itself in the meantime. */
@@ -271,33 +276,46 @@ export const make = Effect.gen(function* () {
     } satisfies ThreadNews;
   });
 
-  /** `told` names the news that phones have of the thread. */
-  const newsOf = Effect.fn("pushNews.newsOf")(function* (
-    threadId: ThreadId,
+  const agentNews = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
     waits: ReadonlyArray<ForkWait>,
     told: ReadonlyArray<string>,
   ) {
-    const thread = yield* threads.getThreadShell(threadId);
-    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return null;
-    if (isSnoozed(thread, millis(yield* DateTime.now))) return null;
     const stop = waits.find(({ reason }) => STOPS.has(reason));
     if (thread.lineage.relationshipToParent === "subagent") {
-      if (isProviderNativeSubagentThread(thread)) return null;
       // Its parent hears its questions and its result, and answers most of them.
       if (subagentUserWait(thread) !== null) {
         return (yield* requestNews(thread, waits)) ?? taskNews(thread);
       }
-      const written = yield* guestNews(thread, waits);
-      return written ?? (stop === undefined ? null : stopNews(thread, stop));
+      return stop === undefined ? null : stopNews(thread, stop);
     }
-    const needed =
-      (yield* requestNews(thread, waits)) ?? taskNews(thread) ?? (yield* guestNews(thread, waits));
+    const needed = (yield* requestNews(thread, waits)) ?? taskNews(thread);
     if (needed !== null) return needed;
     if (stop !== undefined) return stopNews(thread, stop);
     const result = yield* resultNews(thread, waits);
     if (result !== null) return result;
     const asked = told.map(requestOfNews).find((requestId) => requestId !== null);
     return asked === undefined || asked === null ? null : yield* lateNews(thread, asked);
+  });
+
+  /**
+   * What the thread says, and what its guests wrote. The two stand side by side on a phone, so
+   * that no guest can hide the one with the other. `told` names what phones have of the first.
+   */
+  const newsOf = Effect.fn("pushNews.newsOf")(function* (
+    threadId: ThreadId,
+    waits: ReadonlyArray<ForkWait>,
+    told: ReadonlyArray<string>,
+  ) {
+    const nothing = { agent: null, guests: null };
+    const thread = yield* threads.getThreadShell(threadId);
+    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) return nothing;
+    if (isSnoozed(thread, millis(yield* DateTime.now))) return nothing;
+    if (isProviderNativeSubagentThread(thread)) return nothing;
+    return {
+      agent: yield* agentNews(thread, waits, told),
+      guests: yield* guestNews(thread, waits),
+    };
   });
 
   return { newsOf, questionsOf } as const;

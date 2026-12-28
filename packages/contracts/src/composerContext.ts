@@ -14,6 +14,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { ForkGuest } from "./fork/shares.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
@@ -324,6 +325,8 @@ export const GuestMessageAttribution = Schema.Struct({
   text: Schema.String.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
   /** The link the guest used. Only that link's guest may load the message's files. */
   shareId: Schema.optional(GuestShareId),
+  /** Which guest it was, when the message came through a link of the fork. */
+  from: Schema.optional(ForkGuest),
 });
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 

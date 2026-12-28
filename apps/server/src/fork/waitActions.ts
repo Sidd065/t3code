@@ -4,6 +4,7 @@ import {
   type GuestMessageId,
   MessageId,
   type ProviderSessionId,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
@@ -271,9 +272,23 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  /** Takes a message out of the queue before the agent gets it. */
+  const cancelQueued = Effect.fn("waitActions.cancelQueued")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    yield* threads.dispatch({
+      type: "queued-run.cancel",
+      commandId: yield* commandId(`cancel-queued:${runId}`),
+      threadId,
+      runId,
+    });
+  });
+
   return {
     sendGuestMessage,
     dismissGuestMessage,
+    cancelQueued,
     answer,
     decide,
     goOn,

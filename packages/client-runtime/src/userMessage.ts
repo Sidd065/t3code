@@ -19,6 +19,7 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { withoutPictures } from "@t3tools/shared/fork/shares";
 import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -159,7 +160,7 @@ export function resolveUserMessagePresentation(message: {
   const guest = message.context?.guest;
   if (guest !== undefined) {
     return {
-      text: guest.text,
+      text: withoutPictures(guest.text),
       attribution: "guest",
       scheduledTaskId: undefined,
       guestName: guest.name,

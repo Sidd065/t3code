@@ -18,7 +18,8 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
-import { guestIntroduction, mailboxFor, ofSameGuest } from "../fork/guestMailbox.ts";
+import { mailboxFor, ofSameGuest, ofSameLink } from "../fork/guestMailbox.ts";
+import { guestIntroduction } from "../fork/guestWords.ts";
 
 export type GuestShareCommand = Extract<
   OrchestrationV2ServerCommand,
@@ -167,7 +168,8 @@ export function decideGuestShareCommand(input: {
         return Result.fail(GUEST_FAILURE.busy);
       }
       const attachments = command.attachments ?? [];
-      const pendingBytes = [...pendingAttachments(share), ...attachments].reduce(
+      const ownShare = { ...share, messages: share.messages.filter(ofSameLink(command.guest)) };
+      const pendingBytes = [...pendingAttachments(ownShare), ...attachments].reduce(
         (total, attachment) => total + attachment.sizeBytes,
         0,
       );
@@ -237,7 +239,13 @@ export function decideGuestMessageSend(input: {
   return Result.map(resolveMessage(share, input.guestMessageId, "sent"), (next) => ({
     thread: { ...input.thread, guestShare: next, updatedAt: input.now },
     text: `${guestIntroduction(name, input.sentFrom)}\n\n${guestText}`,
-    guest: { guestMessageId: input.guestMessageId, name, text: guestText, shareId: share.id },
+    guest: {
+      guestMessageId: input.guestMessageId,
+      name,
+      text: guestText,
+      shareId: share.id,
+      ...(message?.guest === undefined ? {} : { from: message.guest }),
+    },
   }));
 }
 

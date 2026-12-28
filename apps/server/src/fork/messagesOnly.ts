@@ -1,6 +1,6 @@
 /**
- * What a guest gets of a thread when the link shows only its messages. It names what may pass, so
- * whatever else T3 Code stores, now or later, stays hidden.
+ * What a guest gets when the link shows only the messages. It names what may pass, so whatever
+ * else T3 Code stores, now or later, stays hidden.
  */
 import { CheckpointId, CheckpointScopeId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
@@ -9,31 +9,27 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Run,
-  OrchestrationV2ThreadHistoryPage,
-  OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import * as Struct from "effect/Struct";
+
+import type { Shown } from "./guestRecords.ts";
 
 type Context = OrchestrationMessageContext | undefined;
 
 /** The page writes "Agent" where it names the model otherwise. */
-const NO_ACCOUNT = ProviderInstanceId.make("agent");
+export const NO_ACCOUNT = ProviderInstanceId.make("agent");
 const NO_MODEL: ModelSelection = { instanceId: NO_ACCOUNT, model: "Agent" };
 
-export const threadRecord = (thread: OrchestrationV2AppThread): OrchestrationV2AppThread => ({
+const threadRecord = (thread: OrchestrationV2AppThread): OrchestrationV2AppThread => ({
   ...Struct.pick(thread, [
     "createdBy",
     "creationSource",
     "id",
     "title",
-    "runtimeMode",
-    "interactionMode",
-    "forkedFrom",
     "createdAt",
     "updatedAt",
     "archivedAt",
@@ -43,8 +39,11 @@ export const threadRecord = (thread: OrchestrationV2AppThread): OrchestrationV2A
   projectId: ProjectId.make("shared"),
   providerInstanceId: NO_ACCOUNT,
   modelSelection: NO_MODEL,
+  runtimeMode: "full-access",
+  interactionMode: "default",
   branch: null,
   worktreePath: null,
+  forkedFrom: null,
   activeProviderThreadId: null,
   lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: thread.id },
   settledOverride: null,
@@ -90,10 +89,18 @@ function textWithFiles(
   return names.length === 0 ? text : `${text}\n\n(Attached: ${names.join(", ")})`.trimStart();
 }
 
-const guestOf = (context: Context) =>
-  context?.guest === undefined
-    ? {}
-    : { context: { version: context.version, guest: context.guest, records: [] } };
+const guestOf = (context: Context) => {
+  if (context?.guest === undefined) return {};
+  const guest = Struct.pick(context.guest, ["guestMessageId", "name", "text"]);
+  return { context: { version: context.version, guest, records: [] } };
+};
+
+/** Some providers note their own news as messages of the user. */
+const isNote = ({
+  createdBy,
+  creationSource,
+}: Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource">) =>
+  createdBy === "agent" && creationSource === "provider";
 
 /** Null: nobody said it, such as a report of finished work. */
 function messageRecord(
@@ -103,6 +110,7 @@ function messageRecord(
   if (role === "system" || notification !== undefined || delegatedCompletion !== undefined) {
     return null;
   }
+  if (role === "user" && isNote(message)) return null;
   return {
     ...Struct.pick(message, [
       "createdBy",
@@ -125,34 +133,56 @@ function messageRecord(
   };
 }
 
+const AT_WORK: ReadonlyArray<OrchestrationV2TurnItem["status"]> = ["pending", "running", "waiting"];
+const NO_CHECKPOINT = CheckpointId.make("none");
+const NO_SCOPE = CheckpointScopeId.make("none");
+const NO_TIME = DateTime.makeUnsafe(0);
+
 const rowOf = (item: OrchestrationV2TurnItem) => ({
-  ...Struct.pick(item, [
-    "id",
-    "threadId",
-    "runId",
-    "nodeId",
-    "parentItemId",
-    "ordinal",
-    "status",
-    "startedAt",
-    "completedAt",
-    "updatedAt",
-  ]),
+  ...Struct.pick(item, ["id", "threadId", "runId", "nodeId", "parentItemId", "ordinal"]),
   providerThreadId: null,
   providerTurnId: null,
   nativeItemRef: null,
   title: null,
 });
 
-const NO_CHECKPOINT = CheckpointId.make("none");
-const NO_SCOPE = CheckpointScopeId.make("none");
-const AT_WORK: ReadonlyArray<OrchestrationV2TurnItem["status"]> = ["pending", "running", "waiting"];
+/** The rest keeps its place, which pages of older turns count. */
+const blank = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem =>
+  // The page says "Thinking" for the first, and nothing for the second.
+  AT_WORK.includes(item.status)
+    ? {
+        ...rowOf(item),
+        ...Struct.pick(item, ["startedAt", "updatedAt"]),
+        type: "reasoning",
+        text: "",
+        streaming: false,
+        status: "running",
+        completedAt: null,
+      }
+    : {
+        ...rowOf(item),
+        type: "checkpoint",
+        checkpointId: NO_CHECKPOINT,
+        scopeId: NO_SCOPE,
+        files: [],
+        status: "completed",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: NO_TIME,
+      };
 
-/** What was said passes. The rest keeps its place, which pages of older turns count, as a blank. */
-export function turnItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
-  const row = rowOf(item);
+export const isBlank = (item: OrchestrationV2TurnItem): boolean =>
+  (item.type === "reasoning" && item.text === "") ||
+  (item.type === "checkpoint" && item.checkpointId === NO_CHECKPOINT);
+
+function turnItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  const row = {
+    ...rowOf(item),
+    ...Struct.pick(item, ["status", "startedAt", "completedAt", "updatedAt"]),
+  };
   switch (item.type) {
     case "user_message":
+      if (isNote(item)) return blank(item);
       return {
         ...row,
         ...Struct.pick(item, [
@@ -188,102 +218,33 @@ export function turnItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem
     }
     case "proposed_plan":
       return { ...row, ...Struct.pick(item, ["type", "planId", "markdown", "streaming"]) };
-    case "user_input_request":
+    case "user_input_request": {
+      const answer = item.questionAnswer;
+      const files = Object.entries(answer?.attachmentsByQuestionId ?? {});
       return {
         ...row,
-        ...Struct.pick(item, ["type", "requestId", "questions", "questionAnswer", "responseMode"]),
+        ...Struct.pick(item, ["type", "requestId", "questions", "responseMode"]),
+        ...(answer === undefined
+          ? {}
+          : {
+              questionAnswer: {
+                ...Struct.pick(answer, ["requestId", "questionTextById", "answers"]),
+                attachmentsByQuestionId: Object.fromEntries(
+                  files.map(([id, attached]) => [id, attached.filter(mayPass(undefined))]),
+                ),
+              },
+            }),
       };
-    default:
-      // The page says "Thinking" for the first, and nothing for the second.
-      return AT_WORK.includes(item.status)
-        ? { ...row, type: "reasoning", text: "", streaming: false }
-        : {
-            ...row,
-            type: "checkpoint",
-            checkpointId: NO_CHECKPOINT,
-            scopeId: NO_SCOPE,
-            files: [],
-          };
-  }
-}
-
-export const isBlank = (item: OrchestrationV2TurnItem): boolean =>
-  (item.type === "reasoning" && item.text === "") ||
-  (item.type === "checkpoint" && item.checkpointId === NO_CHECKPOINT);
-
-export const visibleRow = (
-  row: OrchestrationV2ProjectedTurnItem,
-): OrchestrationV2ProjectedTurnItem => ({
-  ...Struct.pick(row, ["position", "visibility", "sourceThreadId", "sourceItemId"]),
-  item: turnItem(row.item),
-});
-
-const messageRecords = (
-  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
-): ReadonlyArray<OrchestrationV2ConversationMessage> =>
-  messages.map(messageRecord).filter((message) => message !== null);
-
-/** The service asks for no other lists. One that it misses here fails the request. */
-export function records<R extends Pick<OrchestrationV2ThreadProjection, "thread">>(all: R): R {
-  const { thread, messages }: Partial<OrchestrationV2ThreadProjection> = all;
-  return {
-    thread: thread === undefined ? undefined : threadRecord(thread),
-    ...(messages === undefined ? {} : { messages: messageRecords(messages) }),
-  } as R;
-}
-
-export const projection = (
-  full: OrchestrationV2ThreadProjection,
-): OrchestrationV2ThreadProjection => ({
-  thread: threadRecord(full.thread),
-  runs: full.runs.map(runRecord),
-  attempts: [],
-  nodes: [],
-  subagents: [],
-  providerSessions: [],
-  providerThreads: [],
-  providerTurns: [],
-  runtimeRequests: [],
-  messages: messageRecords(full.messages),
-  plans: [],
-  turnItems: full.turnItems.map(turnItem),
-  checkpointScopes: [],
-  checkpoints: [],
-  contextHandoffs: [],
-  contextTransfers: [],
-  visibleTurnItems: full.visibleTurnItems.map(visibleRow),
-  updatedAt: full.updatedAt,
-});
-
-export const historyPage = (
-  page: OrchestrationV2ThreadHistoryPage,
-): OrchestrationV2ThreadHistoryPage => ({
-  ...Struct.pick(page, [
-    "snapshotSequence",
-    "nextCursor",
-    "hasMoreHistory",
-    "deferredTurn",
-    "detached",
-    "hasEarlierUserMessage",
-  ]),
-  items: page.items.map(visibleRow),
-  ...(page.messages === undefined ? {} : { messages: messageRecords(page.messages) }),
-});
-
-/** Null: the guest does not get it. The events of the thread itself are for the caller. */
-export function eventRecord(event: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent | null {
-  const base = Struct.pick(event, ["id", "threadId", "runId", "nodeId", "occurredAt"]);
-  switch (event.type) {
-    case "run.created":
-    case "run.updated":
-      return { ...base, type: event.type, payload: runRecord(event.payload) };
-    case "turn-item.updated":
-      return { ...base, type: event.type, payload: turnItem(event.payload) };
-    case "message.updated": {
-      const payload = messageRecord(event.payload);
-      return payload === null ? null : { ...base, type: event.type, payload };
     }
     default:
-      return null;
+      return blank(item);
   }
 }
+
+export const messagesOnly: Shown = {
+  thread: threadRecord,
+  run: runRecord,
+  message: messageRecord,
+  item: turnItem,
+  work: false,
+};

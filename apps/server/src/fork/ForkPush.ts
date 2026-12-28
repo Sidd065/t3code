@@ -85,9 +85,10 @@ export class ForkPush extends Context.Service<
   }
 >()("t3/fork/ForkPush") {}
 
-/** What a phone was told about a thread last. */
+/** What a phone was told last in one place. */
 interface Told {
   readonly deviceId: string;
+  readonly place: string;
   readonly newsId: string;
   /** A short name of the text that it shows. Empty: it shows nothing. */
   readonly digest: string;
@@ -113,9 +114,25 @@ const canBeNews = (event: OrchestrationV2DomainEvent) =>
 const keepSeconds = (staleAt: number, now: number) =>
   Math.min(Math.max(Math.round((staleAt - now) / SECOND_MS), 60), 28 * 24 * 60 * 60);
 
-/** The reason that several threads can stop for at once. */
-const reasonOf = (news: pushNews.ThreadNews) =>
-  news.kind === "stop" ? `${news.wait.reason}:${news.wait.instanceId ?? ""}` : null;
+/** What a phone rings for only once in a while, because it can come many times in a row. */
+function reasonOf(news: pushNews.ThreadNews): string | null {
+  switch (news.kind) {
+    // Several threads can stop for it at once.
+    case "stop":
+      return `${news.wait.reason}:${news.wait.instanceId ?? ""}`;
+    case "guests":
+      return `guests:${news.thread.id}`;
+    case "failure":
+      return news.forGuest ? `failed:${news.thread.id}` : null;
+    default:
+      return null;
+  }
+}
+
+type About = "agent" | "guests";
+/** Where `push_told` keeps what a phone was told. No id of a thread begins like the second. */
+const placeOf = (threadId: ThreadId, about: About) =>
+  about === "guests" ? `guests:${threadId}` : threadId;
 
 /** Whether the zone is one that this machine knows. */
 function isTimeZone(timeZone: string): boolean {
@@ -165,12 +182,13 @@ const make = Effect.gen(function* () {
   });
 
   const toldOf = (threadId: ThreadId) => sql<Told>`
-    SELECT device_id AS "deviceId", news_id AS "newsId", digest, at FROM push_told
-    WHERE thread_id = ${threadId}
+    SELECT device_id AS "deviceId", thread_id AS place, news_id AS "newsId", digest, at
+    FROM push_told
+    WHERE thread_id IN (${placeOf(threadId, "agent")}, ${placeOf(threadId, "guests")})
   `;
-  const remember = (threadId: ThreadId, { deviceId, newsId, digest, at }: Told) => sql`
+  const remember = ({ deviceId, place, newsId, digest, at }: Told) => sql`
     INSERT INTO push_told (device_id, thread_id, news_id, digest, at)
-    VALUES (${deviceId}, ${threadId}, ${newsId}, ${digest}, ${at})
+    VALUES (${deviceId}, ${place}, ${newsId}, ${digest}, ${at})
     ON CONFLICT (device_id, thread_id)
     DO UPDATE SET news_id = excluded.news_id, digest = excluded.digest, at = excluded.at
   `;
@@ -179,7 +197,7 @@ const make = Effect.gen(function* () {
     return yield* newsOf(
       threadId,
       own,
-      told.map(({ newsId }) => newsId),
+      told.flatMap(({ place, newsId }) => (place === threadId ? [newsId] : [])),
     );
   });
 
@@ -232,15 +250,18 @@ const make = Effect.gen(function* () {
     } satisfies WaitWords;
   });
 
-  /** Brings one phone in line with the thread's news. Answers when it needs another look. */
+  /** Brings one place of a phone in line with the news. Answers when it needs another look. */
   const tellPhone = Effect.fnUntraced(function* (
     threadId: ThreadId,
+    about: About,
     phone: pushPhones.Phone,
     told: Told | undefined,
     found: pushNews.ThreadNews | null,
   ) {
     const now = yield* nowMillis;
     const { deviceId } = phone;
+    const place = placeOf(threadId, about);
+    const target = { threadId, ...(about === "guests" ? { about } : {}) };
     const news = found?.kind === "finished" && !phone.finished ? null : found;
     const at = Math.max(now, (told?.at ?? 0) + 1);
     const isShown = told !== undefined && told.digest !== "";
@@ -248,15 +269,17 @@ const make = Effect.gen(function* () {
     const isStale = news !== null && news.staleAt <= now;
 
     if (news === null || news.readyAt > now || (isStale && !isTold)) {
-      if (isShown && !isTold) {
+      // One more message of a guest replaces the earlier ones in a moment.
+      const staysMeanwhile = news?.kind === "guests" && !isStale;
+      if (isShown && !isTold && !staysMeanwhile) {
         if (now < pausedUntil) return pausedUntil;
-        const message = { type: "clear", threadId, at } as const;
+        const message = { type: "clear", ...target, at } as const;
         yield* deliver(phone, message, { urgent: false, keepSeconds: DAY_MS / SECOND_MS });
-        yield* remember(threadId, { ...told, digest: "", at });
+        yield* remember({ ...told, digest: "", at });
       }
       if (news === null) return Infinity;
       if (!isStale) return news.readyAt;
-      yield* remember(threadId, { deviceId, newsId: news.id, digest: "", at });
+      yield* remember({ deviceId, place, newsId: news.id, digest: "", at });
       return Infinity;
     }
 
@@ -271,18 +294,20 @@ const make = Effect.gen(function* () {
 
     const reason = reasonOf(news);
     const reasonKey = `${deviceId}:${reason}`;
+    // After an answer to all earlier messages, the next one starts anew.
+    const isFirst = news.kind === "guests" && news.messages.length === 1;
     const soundedBefore =
-      reason !== null && now - (soundAt.get(reasonKey) ?? -Infinity) < SAME_REASON_MS;
-    // A guest's message took the place of what the thread said before, which comes back now.
-    const isBack =
-      told !== undefined && pushNews.isGuestNews(told.newsId) && news.readyAt <= told.at;
-    const silent = isTold || isBack || news.kind === "late" || soundedBefore;
-    const message = { type: "show", threadId, at, alertId: news.id, silent, ...text } as const;
+      reason !== null && !isFirst && now - (soundAt.get(reasonKey) ?? -Infinity) < SAME_REASON_MS;
+    // The newest message has an answer, and the earlier ones still wait.
+    const isBack = news.kind === "guests" && told !== undefined && news.readyAt <= told.at;
+    const isQuiet = news.kind === "late" || (news.kind === "finished" && news.forGuest);
+    const silent = isTold || isBack || isQuiet || soundedBefore;
+    const message = { type: "show", ...target, at, alertId: news.id, silent, ...text } as const;
     yield* deliver(phone, message, {
       urgent: !isTold,
       keepSeconds: keepSeconds(news.staleAt, now),
     });
-    yield* remember(threadId, { deviceId, newsId: news.id, digest, at });
+    yield* remember({ deviceId, place, newsId: news.id, digest, at });
     if (!silent && reason !== null) soundAt.set(reasonKey, now);
     return Infinity;
   });
@@ -293,8 +318,13 @@ const make = Effect.gen(function* () {
       const news = yield* newsFor(threadId, told);
       let next = Infinity;
       for (const phone of yield* phones.get) {
-        const before = told.find(({ deviceId }) => deviceId === phone.deviceId);
-        next = Math.min(next, yield* tellPhone(threadId, phone, before, news));
+        for (const about of ["agent", "guests"] as const) {
+          const place = placeOf(threadId, about);
+          const before = told.find(
+            (entry) => entry.deviceId === phone.deviceId && entry.place === place,
+          );
+          next = Math.min(next, yield* tellPhone(threadId, about, phone, before, news[about]));
+        }
       }
       if (next < Infinity) lookAt.set(threadId, next);
     },
@@ -383,9 +413,13 @@ const make = Effect.gen(function* () {
   const passOver = Effect.fnUntraced(function* (deviceId: string) {
     const now = yield* nowMillis;
     for (const { id: threadId } of yield* projections.listActiveShellIndex()) {
-      const news = yield* newsFor(threadId, []);
-      if (news === null || news.readyAt > now) continue;
-      yield* remember(threadId, { deviceId, newsId: news.id, digest: "", at: now });
+      const found = yield* newsFor(threadId, []);
+      for (const about of ["agent", "guests"] as const) {
+        const news = found[about];
+        if (news === null || news.readyAt > now) continue;
+        const place = placeOf(threadId, about);
+        yield* remember({ deviceId, place, newsId: news.id, digest: "", at: now });
+      }
     }
   });
 

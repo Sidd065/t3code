@@ -8,6 +8,7 @@ import {
   HOUR_MS,
   makeForkStory,
   resumesOn,
+  selectionOf,
   usedUp,
   works,
 } from "../testkit/ForkKit.ts";
@@ -150,26 +151,35 @@ describe("Fork: phones hear of what threads need", () => {
       gets("mine", { title: /^Finished/, silent: false }),
       guestWrites(t, "Anna", question),
       pass("4 seconds"),
-      gets("mine", "clear", {
+      gets("mine", {
+        about: "guests",
         title: /^Message from Anna · /,
         text: question,
         silent: false,
-        buttons: ["Send", "Dismiss"],
+        buttons: ["Send (unlocked)", "Dismiss"],
         reply: null,
       }),
-      guestWrites(t, "Ben", "x".repeat(2000)),
+      guestWrites(t, "Ben", "Yes?"),
       pass("4 seconds"),
-      // The owner cannot read all of it here, so it does not go to the agent from here.
-      gets("mine", "clear", { title: /^2 messages from guests · /, buttons: ["Dismiss all"] }),
+      // Who wrote what is only sure in the app, so nothing goes to the agent from here.
+      gets("mine", {
+        title: /^2 messages from guests · /,
+        silent: true,
+        buttons: ["Dismiss all"],
+      }),
       answers("mine", t, { tap: "Dismiss all" }),
       pass("1 second"),
-      gets("mine", { title: /^Finished/, silent: true }),
-      answers("mine", t, { text: "And now the docs" }),
-      Story.turnStarts(t, /And now the docs/),
-      Story.emit(Provider.turnCompleted(t)),
-      Story.when(Thread.visit(t)),
-      pass("6 seconds"),
-      gets("mine", "clear"),
+      gets("mine", "clear guests"),
+
+      // A phone shows nine lines of it.
+      ...["x".repeat(300), "Hello\n\n\n\n\n\n\n\n\nand this"].flatMap((text) => [
+        guestWrites(t, "Anna", text),
+        pass("4 seconds"),
+        gets("mine", { silent: false, buttons: ["Dismiss"] }),
+        answers("mine", t, { tap: "Dismiss" }),
+        pass("1 second"),
+        gets("mine", "clear guests"),
+      ]),
 
       guestWrites(t, "Anna", "First"),
       guestWrites(t, "Anna", "Second"),
@@ -180,7 +190,33 @@ describe("Fork: phones hear of what threads need", () => {
       Story.emit(Provider.turnCompleted(t)),
       Story.turnStarts(t, /Second$/),
       pass("1 second"),
-      gets("mine", "clear"),
+      gets("mine", "clear", "clear guests"),
+
+      // What a guest writes hides nothing that the thread has to say.
+      guestWrites(t, "Ben", "Hello"),
+      usedUp(t, 3 * HOUR_MS),
+      pass("4 seconds"),
+      gets("mine", { title: /^Stopped · / }, { about: "guests", title: /^Message from Ben/ }),
+      answers("mine", t, { tap: "Dismiss" }),
+      pass("1 second"),
+      gets("mine", "clear guests"),
+    );
+  });
+
+  it.effect("makes no sound for the end of a turn that a guest started", () => {
+    const { story, pass, phone, gets, settings } = makeForkStory("push-guest-turn");
+    const { own } = story.providers;
+    const t = Thread.ref("direct");
+    return story(
+      phone("mine"),
+      settings({ waits: { guestMessage: 0 } }),
+      Story.when(Thread.create(t, { modelSelection: selectionOf("own") })),
+      guestWrites(t, "Anna", "Does it work?"),
+      pass("1 second"),
+      Story.turnStarts(t, /Does it work/, { provider: own }),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("6 seconds"),
+      gets("mine", { title: /^Finished · /, silent: true }),
     );
   });
 

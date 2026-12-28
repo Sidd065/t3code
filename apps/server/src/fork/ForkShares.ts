@@ -10,7 +10,9 @@ import {
   ForkShareLink,
   type ForkShares as Shares,
 } from "@t3tools/contracts/fork/shares";
-import { guestsMayReach, rightsOfShareId, shareId } from "@t3tools/shared/fork/shares";
+import { GUEST_NAME_MAX_LENGTH } from "@t3tools/contracts/guestShare";
+import { guestsMayReach, shareId } from "@t3tools/shared/fork/shares";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -31,11 +33,17 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ForkDocument from "./ForkDocument.ts";
 import * as ForkTunnel from "./ForkTunnel.ts";
+import { GuestRefusal } from "./guestLimits.ts";
+import { waitingMessages } from "./guestMailbox.ts";
 import * as waitActions from "./waitActions.ts";
 
+const MINUTE_MS = 60_000;
 const LINKS_PER_THREAD = 20;
 /** Browsers that a link remembers. A new one takes the place of the one that was away longest. */
 const GUESTS_PER_LINK = 24;
+/** Until then a guest may only have a bad connection, and nobody takes its place. */
+const AWAY_AFTER_MS = 10 * MINUTE_MS;
+const PAGES_PER_GUEST = 8;
 const SIGNATURE_BYTES = 16;
 
 const REFUSALS = {
@@ -53,13 +61,6 @@ export class ForkShareError extends Schema.TaggedError<ForkShareError>()("ForkSh
 }) {
   override get message(): string {
     return REFUSALS[this.reason];
-  }
-}
-
-/** The guest reads the message as it is. */
-class LinkFullError extends GuestShareAccessError {
-  override get message(): string {
-    return "This link is open in too many browsers. Ask the owner for another one.";
   }
 }
 
@@ -90,16 +91,19 @@ export class ForkShares extends Context.Service<
       GuestShareAccessError
     >;
     readonly visitOf: (token: string) => Effect.Effect<Visit, GuestShareAccessError>;
+    /** Fails when the guest has too many pages open. */
+    readonly mayOpen: (visit: Visit) => Effect.Effect<void, GuestShareAccessError>;
     /** Counts the guest as present until the scope closes. */
     readonly stay: (visit: Visit) => Effect.Effect<void, never, Scope.Scope>;
+    /** Runs while the link still lets the guest in. Whoever revokes it waits for the end. */
+    readonly whileLinked: <A, E, R>(
+      visit: Visit,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | GuestShareAccessError, R>;
     /** Completes when the link no longer lets this guest in. */
     readonly ended: (visit: Visit) => Effect.Effect<void>;
   }
 >()("t3/fork/ForkShares") {}
-
-/** Whether a link or a cookie is one of the fork, not one of T3 Code. */
-export const isForkToken = (token: string): boolean =>
-  rightsOfShareId(token.split(".", 1)[0] ?? "") !== null;
 
 const Links = Schema.Array(ForkShareLink);
 type Links = typeof Links.Type;
@@ -112,19 +116,34 @@ const isLive = ({ expiresAt }: ForkShareLink, now: DateTime.Utc) =>
 const find = (links: Links, { link, guest }: Visit) =>
   links.find(({ id }) => id === link.id)?.guests.find(({ id }) => id === guest.id);
 
-/** The guests with one more. When all places are taken by open pages, nobody makes room. */
+/** The guests with one more, as far as there is a place. */
 function withGuest(
   guests: ForkShareLink["guests"],
   guest: ForkShareGuest,
   isOpen: (guestId: string) => boolean,
 ): ForkShareLink["guests"] {
   if (guests.length < GUESTS_PER_LINK) return [...guests, guest];
+  const awaySince = Date.parse(guest.joinedAt) - AWAY_AFTER_MS;
   const [awayLongest] = guests
-    .filter(({ id }) => !isOpen(id))
+    .filter(({ id, seenAt }) => !isOpen(id) && Date.parse(seenAt) <= awaySince)
     .sort((a, b) => Date.parse(a.seenAt) - Date.parse(b.seenAt));
   return awayLongest === undefined
     ? guests
     : [...guests.filter((other) => other !== awayLongest), guest];
+}
+
+/** The owner and the agent tell guests apart by name, so nobody can take the one of another. */
+function freeName(name: string, links: Links, threadId: ThreadId): string {
+  const guests = links.flatMap((link) => (link.threadId === threadId ? link.guests : []));
+  const taken = new Set(guests.map((guest) => guest.name.toLowerCase()));
+  let free = name;
+  for (let count = 2; taken.has(free.toLowerCase()); count += 1) {
+    const mark = ` (${count})`;
+    const short = name.slice(0, GUEST_NAME_MAX_LENGTH - mark.length);
+    // Half of an emoji is no sign.
+    free = `${short.replace(/[\uD800-\uDBFF]$/u, "").trimEnd()}${mark}`;
+  }
+  return free;
 }
 
 const make = Effect.gen(function* () {
@@ -135,6 +154,8 @@ const make = Effect.gen(function* () {
   const signer = yield* PayloadSigner.make("fork-share-signing-key");
   const actions = yield* waitActions.make;
   const document = yield* ForkDocument.open<Links>({ key: "shares", empty: [], decode, encode });
+  /** One message of a guest at a time in each thread. */
+  const locks = yield* KeyedLock.make<ThreadId>();
   const host = yield* SubscriptionRef.make(yield* ForkTunnel.guestHost);
   /** How many pages each guest has open now. */
   const open = yield* SubscriptionRef.make<ReadonlyMap<string, number>>(new Map());
@@ -189,6 +210,9 @@ const make = Effect.gen(function* () {
     SubscriptionRef.changes(host),
     SubscriptionRef.changes(open),
   ).pipe(
+    // Many guests can come and go at once, and every device of the owner gets the whole list.
+    Stream.buffer({ capacity: 1, strategy: "sliding" }),
+    Stream.throttle({ cost: () => 1, units: 1, duration: "1 second", strategy: "shape" }),
     Stream.mapEffect((present) => listed(...present)),
     Stream.changes,
   );
@@ -226,12 +250,17 @@ const make = Effect.gen(function* () {
     return { id: link.id, url: yield* urlOf(address, link.id) };
   });
 
-  const dismissMessages = Effect.fnUntraced(
+  const endMessages = Effect.fnUntraced(
     function* (threadId: ThreadId, linkIds: ReadonlySet<string>) {
-      const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
-      for (const { id, status, guest } of thread.guestShare?.messages ?? []) {
-        if (status !== "pending" || guest === undefined || !linkIds.has(guest.linkId)) continue;
-        yield* actions.dismissGuestMessage(threadId, id);
+      const waiting = yield* waitingMessages(orchestrator, threadId);
+      for (const message of waiting) {
+        if (!linkIds.has(message.guest.linkId)) continue;
+        const end =
+          "runId" in message
+            ? actions.cancelQueued(threadId, message.runId)
+            : actions.dismissGuestMessage(threadId, message.messageId);
+        // One that the owner answers or the agent gets at this moment is not waiting any more.
+        yield* Effect.ignore(end, { log: true });
       }
     },
     Effect.catch((cause) => Effect.logWarning("fork.guest-messages-kept", { cause })),
@@ -243,9 +272,11 @@ const make = Effect.gen(function* () {
       (yield* document.get).flatMap(({ id, threadId }) => (revoked.has(id) ? [threadId] : [])),
     );
     yield* document.modify((links) => links.filter(({ id }) => !revoked.has(id)));
-    yield* Effect.forEach(threadIds, (threadId) => dismissMessages(threadId, revoked), {
-      discard: true,
-    });
+    yield* Effect.forEach(
+      threadIds,
+      (threadId) => locks.withLock(threadId, endMessages(threadId, revoked)),
+      { discard: true },
+    );
   });
 
   const join = Effect.fn("ForkShares.join")(
@@ -255,19 +286,28 @@ const make = Effect.gen(function* () {
       if (!isGenuine || more !== undefined) return yield* invalid;
       const now = yield* DateTime.now;
       const at = DateTime.formatIso(now);
-      const guest: ForkShareGuest = { id: yield* randomId(9), name, joinedAt: at, seenAt: at };
+      const guestId = yield* randomId(9);
       const pages = yield* SubscriptionRef.get(open);
-      const links = yield* document.modify((before) =>
-        before.map((link) =>
-          link.id === id && isLive(link, now)
-            ? { ...link, guests: withGuest(link.guests, guest, (guestId) => pages.has(guestId)) }
-            : link,
-        ),
-      );
+      const links = yield* document.modify((before) => {
+        const link = before.find((other) => other.id === id);
+        if (link === undefined || !isLive(link, now)) return before;
+        const guest: ForkShareGuest = {
+          id: guestId,
+          name: freeName(name, before, link.threadId),
+          joinedAt: at,
+          seenAt: at,
+        };
+        const guests = withGuest(link.guests, guest, (other) => pages.has(other));
+        if (guests === link.guests) return before;
+        return before.map((other) => (other === link ? { ...link, guests } : other));
+      });
       const link = links.find((other) => other.id === id);
       if (link === undefined || !isLive(link, now)) return yield* inactive;
-      if (!link.guests.includes(guest)) return yield* new LinkFullError({ reason: "used" });
-      const visit = `${link.id}.${guest.id}`;
+      if (!link.guests.some((guest) => guest.id === guestId)) {
+        const words = "This link is open in too many browsers. Ask the owner for another one.";
+        return yield* new GuestRefusal({ reason: "used", words });
+      }
+      const visit = `${link.id}.${guestId}`;
       return { token: `${visit}.${yield* sign(`guest:${visit}`)}`, shareId: link.id };
     },
     Effect.catchTags({
@@ -294,22 +334,40 @@ const make = Effect.gen(function* () {
   const leave = Effect.fnUntraced(function* (visit: Visit) {
     const { link, guest } = visit;
     yield* countPage(guest.id, -1);
-    const seenAt = DateTime.formatIso(yield* DateTime.now);
+    const now = yield* DateTime.now;
+    const seenAt = DateTime.formatIso(now);
+    const isNews = (before: ForkShareGuest | undefined) =>
+      before !== undefined && DateTime.toEpochMillis(now) - Date.parse(before.seenAt) >= MINUTE_MS;
     const left = (other: ForkShareGuest) => (other.id === guest.id ? { ...other, seenAt } : other);
     yield* document
       .modify((links) =>
-        find(links, visit) === undefined
-          ? links
-          : links.map((other) =>
+        isNews(find(links, visit))
+          ? links.map((other) =>
               other.id === link.id ? { ...other, guests: other.guests.map(left) } : other,
-            ),
+            )
+          : links,
       )
       .pipe(Effect.ignore({ log: true }));
+  });
+
+  const mayOpen = Effect.fn("ForkShares.mayOpen")(function* ({ guest }: Visit) {
+    const pages = (yield* SubscriptionRef.get(open)).get(guest.id) ?? 0;
+    if (pages < PAGES_PER_GUEST) return;
+    const words = "This thread is open in too many tabs of this browser. Close one of them first.";
+    return yield* new GuestRefusal({ reason: "used", words });
   });
 
   const stay = Effect.fn("ForkShares.stay")(function* (visit: Visit) {
     yield* Effect.acquireRelease(countPage(visit.guest.id, 1), () => leave(visit));
   });
+
+  const whileLinked = <A, E, R>(visit: Visit, effect: Effect.Effect<A, E, R>) =>
+    locks.withLock(
+      visit.link.threadId,
+      Effect.flatMap(document.get, (links): Effect.Effect<A, E | GuestShareAccessError, R> =>
+        find(links, visit) === undefined ? Effect.fail(inactive) : effect,
+      ),
+    );
 
   const ended = Effect.fn("ForkShares.ended")(function* (visit: Visit) {
     yield* document.changes.pipe(
@@ -360,7 +418,17 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  return ForkShares.of({ changes, create, revoke, join, visitOf, stay, ended });
+  return ForkShares.of({
+    changes,
+    create,
+    revoke,
+    join,
+    visitOf,
+    mayOpen,
+    stay,
+    whileLinked,
+    ended,
+  });
 });
 
 export const layer = Layer.effect(ForkShares, make);

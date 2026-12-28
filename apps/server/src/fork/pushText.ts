@@ -16,6 +16,9 @@ const BUTTONS_MAX = 3;
 /** A longer label is cut on a phone, so it gets the number that it has in the text. */
 const LABEL_FITS = 14;
 const CHOICES_MAX = 8;
+/** Beside buttons, an opened notification has room for nine lines, of 45 letters on most phones. */
+const LINES_SHOWN = 8;
+const LINE_LENGTH = 35;
 
 type Shown = Extract<ForkPushMessage, { readonly type: "show" }>;
 export type PushText = Pick<Shown, "channel" | "title" | "text" | "buttons" | "reply">;
@@ -73,6 +76,18 @@ function questionButtons([question, second]: ReadonlyArray<Question>): Pick<
 
 type GuestNews = Extract<ThreadNews, { readonly kind: "guests" }>;
 
+/** Whether a phone shows all of the text. It cuts the rest off, with nothing but a mark. */
+function fitsOnPhone(text: string): boolean {
+  const lengths = text.split("\n").map(
+    (line) =>
+      // Emojis and the letters of East Asia are twice as wide.
+      line.replace(/[\u1100-\uFFFF]/g, "xx").length,
+  );
+  const count = (total: number, length: number) =>
+    total + Math.max(Math.ceil(length / LINE_LENGTH), 1);
+  return lengths.reduce(count, 0) <= LINES_SHOWN;
+}
+
 function guestText({ messages, goesOnAt }: GuestNews, words: WaitWords) {
   const nameOf = ({ guest }: GuestNews["messages"][number]) => guest?.name ?? "a guest";
   const [name = "", ...others] = new Set(messages.map(nameOf));
@@ -86,16 +101,22 @@ function guestText({ messages, goesOnAt }: GuestNews, words: WaitWords) {
     goesOnAt === null
       ? ""
       : `Without an answer, the agent gets ${isOne ? "it" : "the first one"} ${words.at(goesOnAt)}.`;
-  const answer = (send: boolean, label: string): Button => ({
+  const answer = (send: boolean, label: string) => ({
     label: isOne ? label : `${label} all`,
-    action: { type: "guests", send },
+    action: { type: "guests", send } as const,
   });
-  // A picture or a document cannot be checked in a notification.
-  const canSend = messages.every(({ attachments = [] }) => attachments.length === 0);
+  // The owner has to see all that they send, and who wrote it. A file only opens in the app.
+  const canSend =
+    others.length === 0 &&
+    messages.every(({ attachments = [] }) => attachments.length === 0) &&
+    fitsOnPhone(lines(...texts));
   return {
     kind: `${isOne ? "Message" : `${messages.length} messages`} from ${others.length === 0 ? name : "guests"}`,
     text: lines(...texts, foot),
-    buttons: [...(canSend ? [answer(true, "Send")] : []), answer(false, "Dismiss")],
+    buttons: [
+      ...(canSend ? [{ ...answer(true, "Send"), needsUnlock: true as const }] : []),
+      answer(false, "Dismiss"),
+    ],
   };
 }
 
@@ -212,8 +233,5 @@ export function pushText(news: ThreadNews, words: WaitWords): PushText {
   while (text.length > 50 && bytesOf({ title, text, ...rest }) > CONTENT_MAX_BYTES) {
     text = truncate(text, Math.floor(text.length * 0.8));
   }
-  if (text === fullText) return { title, text, ...rest };
-  // The owner reads all of what a guest wrote before it goes to the agent.
-  const isAnswer = ({ action }: Button) => action.type !== "guests" || !action.send;
-  return { title, text, ...others, buttons: buttons.filter(isAnswer) };
+  return { title, text, ...rest };
 }
