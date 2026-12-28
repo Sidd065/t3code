@@ -19,6 +19,7 @@ It follows T3 Code's stable releases, and is built for the daily work of one per
 - **The same draft on every device.** Begin a message on the desktop and finish it on the phone. Notes about a thread work the same way.
 - **Every conversation of a machine.** What you started with Claude Code or Codex in a terminal is a thread as well.
 - **Undo for deleted threads.** You can [restore a thread](#restore-a-deleted-thread) for 30 days.
+- **Files from every device.** [Create, rename, delete and upload files](#change-files) in a thread's file list, also from the phone. What you delete can be restored for 30 days.
 - **Links for others.** [Show a thread](#share-a-thread) to people without the app: only the messages or everything, read-only or with messages that wait for your yes. A link ends when you say, and you see who has it open.
 - **An address of your own.** A machine is reachable through your own Cloudflare tunnel, without an account anywhere else.
 - **Updates that wait.** A server installs a new release once nothing runs on it. If the new version does not start, it goes back to the old one with the database from before.
@@ -73,6 +74,14 @@ Deleting a thread stops its agent, closes the agent's open questions, ends the t
 Its worktree stays too, with everything in it that was not committed. If you want worktrees to go once their threads are deleted for good, turn on **Settings → Worktrees → Delete worktrees with deleted threads** in a browser or the desktop app. Worktrees with changes that are not committed are kept.
 
 A side chat that you delete by itself is gone at once. So are all threads of a project that you remove, also those in Recently deleted.
+
+### Change files
+
+Open the file list of a thread. Its **+** button creates and uploads. A right-click on a file or folder, or a long press on the phone, opens a menu with **Rename…** and **Delete**. In a browser and in the desktop app you can also drop files and folders on the list. The phone app saves files to its Downloads folder and shares them with other apps.
+
+- If the connection breaks, an upload continues by itself. If a name is taken, you choose: skip the file, keep both, or replace the old one.
+- What you delete or replace goes to the trash of that machine. Choose **Undo** right after it, or open **Settings → Recently deleted** within 30 days. Where a disk has no trash, the app asks before it deletes for good.
+- The phone uploads only while its app is running.
 
 ## Privacy
 

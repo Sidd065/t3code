@@ -106,20 +106,31 @@ T3 Code deletes a thread at once and for good. Here `ws.ts` hands what a person 
 - Only threads that stand in the list of `ForkTrash` are deleted for good by it, when their time is over or when somebody asks for that. Then the devices drop their unsent text and notes too (`ForkTexts`).
 - T3 Code's own deletion still applies to a side chat that is deleted by itself, to threads that T3 Code removes, and to all threads of a removed project, also the deleted ones. The questions before those say that it is final.
 
+## Files
+
+`ForkFiles` creates, renames, deletes and restores what the file list shows, and `ForkUploads` takes files in. When T3 Code changes its file list or its editor, these have to stay true:
+
+- Nothing is overwritten unasked. What a person deletes or replaces goes to the trash of the machine, laid out as freedesktop.org describes it, so a file manager shows it too. Only what stands in the list of `ForkFiles` goes from there for good, after 30 days or when somebody asks for that.
+- Nothing changes outside of a project, in Git's folder or in the app's own data, and a folder with a project in it stays (`filePlaces`).
+- An upload comes in pieces, because Cloudflare's tunnel takes at most 100 MB in one request. What has arrived stays when the connection breaks, and the file gets its name once it is complete.
+- In the web app the tabs of a renamed or deleted file follow (`fileTabs`). Text that T3 Code's editor has not saved yet stops the change, because the editor would write the old file again.
+- On the phone a sheet lies above the rest of the app, so our notices appear inside it as well (`FileNotices`).
+
 ## Where things are
 
-| What                                | Server                     | Shared by web and phone                                           | Web                  | Phone                        |
-| ----------------------------------- | -------------------------- | ----------------------------------------------------------------- | -------------------- | ---------------------------- |
-| Our calls and settings              | `ForkWs`, `ForkSettings`   | `packages/contracts/src/fork`, `client-runtime/src/fork/settings` | `WaitSettings`       | `WaitSettings`               |
-| Accounts, order, what is left       | `ForkAccounts`             | `accounts`, `accountViews`                                        | `AccountsPage`       | `AccountsRouteScreen`        |
-| Threads that stopped go on          | `ForkFollowUp`, `goOnPlan` |                                                                   | `useThreadNotices`   | `ThreadNotices`              |
-| Waiting times, unanswered questions | `ForkWaits`, `waitPlans`   | `answering`, `lateAnswer`                                         | `useThreadNotices`   | `ThreadNotices`              |
-| Unsent text and notes               | `ForkTexts`                | `textSync`, `notes`                                               | `ThreadNote`         | `ThreadNoteBar`              |
-| Conversations started elsewhere     | `ForkHistory`              |                                                                   |                      |                              |
-| Notifications                       | `ForkPush`, `ForkFirebase` | `push`                                                            |                      | `modules/fork-notifications` |
-| Updates                             | `ForkUpdates`              |                                                                   |                      | `modules/fork-updates`       |
-| Share links                         | `ForkShares`, `ForkGuests` | `shares`                                                          | `ShareDialog`        | `ShareSheet`                 |
-| Deleted threads                     | `ForkTrash`                | `trash`                                                           | `DeletedThreadsPage` | `DeletedThreadsRouteScreen`  |
-| Tunnel                              | `ForkTunnel`               | `machineUrls`                                                     |                      |                              |
+| What                                | Server                     | Shared by web and phone                                           | Web                             | Phone                            |
+| ----------------------------------- | -------------------------- | ----------------------------------------------------------------- | ------------------------------- | -------------------------------- |
+| Our calls and settings              | `ForkWs`, `ForkSettings`   | `packages/contracts/src/fork`, `client-runtime/src/fork/settings` | `WaitSettings`                  | `WaitSettings`                   |
+| Accounts, order, what is left       | `ForkAccounts`             | `accounts`, `accountViews`                                        | `AccountsPage`                  | `AccountsRouteScreen`            |
+| Threads that stopped go on          | `ForkFollowUp`, `goOnPlan` |                                                                   | `useThreadNotices`              | `ThreadNotices`                  |
+| Waiting times, unanswered questions | `ForkWaits`, `waitPlans`   | `answering`, `lateAnswer`                                         | `useThreadNotices`              | `ThreadNotices`                  |
+| Unsent text and notes               | `ForkTexts`                | `textSync`, `notes`                                               | `ThreadNote`                    | `ThreadNoteBar`                  |
+| Conversations started elsewhere     | `ForkHistory`              |                                                                   |                                 |                                  |
+| Notifications                       | `ForkPush`, `ForkFirebase` | `push`                                                            |                                 | `modules/fork-notifications`     |
+| Updates                             | `ForkUpdates`              |                                                                   |                                 | `modules/fork-updates`           |
+| Share links                         | `ForkShares`, `ForkGuests` | `shares`                                                          | `ShareDialog`                   | `ShareSheet`                     |
+| Deleted threads and files           | `ForkTrash`, `ForkFiles`   | `trash`                                                           | `RecentlyDeletedPage`           | `RecentlyDeletedRouteScreen`     |
+| Files and uploads                   | `ForkFiles`, `ForkUploads` | `fileActions`, `upload`                                           | `useFileChanges`, `FileDialogs` | `FileMenu`, `modules/fork-files` |
+| Tunnel                              | `ForkTunnel`               | `machineUrls`                                                     |                                 |                                  |
 
 Server files are in `apps/server/src/fork`. The stories in `apps/server/stories/*.fork.story.ts` show how the parts work together and are the best place to start reading.
