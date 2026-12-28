@@ -28,15 +28,13 @@ const LAYOUTS = {
     name: new RegExp(`^rollout-.*?-(${ID})(?:_${ID})?\\.jsonl(?:\\.zst)?$`, "i"),
   },
 } as const;
+const LAST_ID = new RegExp(`(${ID})\\.jsonl(?:\\.zst)?$`, "i");
+const CODEX_BASE = new RegExp(`"history_base":\\{"thread_id":"(${ID})"`, "i");
 
 /** Enough for a record's own fields. The texts in between are not read. */
 const END_BYTES = 64 * 1024;
 
-/** The present file of every conversation below an agent's home folder. */
-export const listTranscripts = Effect.fn("transcriptFiles.list")(function* (
-  driver: HistoryDriver,
-  homePath: string,
-) {
+const listFiles = Effect.fnUntraced(function* (driver: HistoryDriver, homePath: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { folder, depth, name } = LAYOUTS[driver];
@@ -50,18 +48,33 @@ export const listTranscripts = Effect.fn("transcriptFiles.list")(function* (
     );
     paths = below.flat();
   }
-  const newest = new Map<string, TranscriptFile>();
+  const files: Array<TranscriptFile> = [];
   for (const filePath of paths) {
     const nativeId = name.exec(path.basename(filePath))?.[1]?.toLowerCase();
     if (nativeId === undefined) continue;
     const info = Option.getOrUndefined(yield* Effect.option(fs.stat(filePath)));
     if (info?.type !== "File") continue;
     const mtimeMs = Option.match(info.mtime, { onNone: () => 0, onSome: (at) => at.getTime() });
-    const known = newest.get(nativeId);
-    if (known !== undefined && known.mtimeMs > mtimeMs) continue;
-    newest.set(nativeId, { driver, nativeId, filePath, size: Number(info.size), mtimeMs });
+    files.push({ driver, nativeId, filePath, size: Number(info.size), mtimeMs });
+  }
+  return files;
+});
+
+function newestOfEach(files: ReadonlyArray<TranscriptFile>) {
+  const newest = new Map<string, TranscriptFile>();
+  for (const file of files) {
+    if ((newest.get(file.nativeId)?.mtimeMs ?? 0) > file.mtimeMs) continue;
+    newest.set(file.nativeId, file);
   }
   return [...newest.values()];
+}
+
+/** The present file of every conversation below an agent's home folder. */
+export const listTranscripts = Effect.fn("transcriptFiles.list")(function* (
+  driver: HistoryDriver,
+  homePath: string,
+) {
+  return newestOfEach(yield* listFiles(driver, homePath));
 });
 
 const readStart = Effect.fnUntraced(function* (filePath: string) {
@@ -78,6 +91,39 @@ const readStart = Effect.fnUntraced(function* (filePath: string) {
     Stream.decodeText(),
     Stream.mkString,
   );
+});
+
+/**
+ * All files that Codex needs for these conversations. One that was rewound builds on its older file,
+ * and a fork on a file of the original. Leaves out what Codex would refuse to open: a conversation
+ * that began with another provider than OpenAI, and one without its older file.
+ */
+export const listCodexParts = Effect.fn("transcriptFiles.listCodexParts")(function* (
+  homePath: string,
+  nativeIds: ReadonlySet<string>,
+) {
+  const files = yield* listFiles("codex", homePath);
+  const byLastId = new Map(
+    files.map((file) => [LAST_ID.exec(file.filePath)?.[1]?.toLowerCase(), file]),
+  );
+  const chains = new Map<string, ReadonlySet<TranscriptFile>>();
+  for (const newest of newestOfEach(files)) {
+    if (!nativeIds.has(newest.nativeId)) continue;
+    let start = yield* readStart(newest.filePath);
+    if (!start.includes('"model_provider":"openai"')) continue;
+    const chain = new Set([newest]);
+    let base = CODEX_BASE.exec(start)?.[1]?.toLowerCase();
+    while (base !== undefined) {
+      const older = byLastId.get(base);
+      if (older === undefined || chain.has(older)) break;
+      chain.add(older);
+      start = yield* readStart(older.filePath);
+      base = CODEX_BASE.exec(start)?.[1]?.toLowerCase();
+    }
+    if (base === undefined) chains.set(newest.nativeId, chain);
+  }
+  const parts = new Set([...chains.values()].flatMap((chain) => [...chain]));
+  return [...parts].map((file) => ({ ...file, isOwn: chains.has(file.nativeId) }));
 });
 
 /**

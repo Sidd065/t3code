@@ -43,6 +43,11 @@ const NOW = Date.parse("2026-12-20T12:00:00.000Z");
 const CHAT = "0b7c52c6-2f6e-4f43-9a57-6b1c5a1f6b01";
 const minutesAgo = (minutes: number) => NOW - minutes * 60_000;
 
+const FORK = "01a2853e-0000-7000-8000-000000000002";
+const FORK_REWOUND = "01a2853e-0000-7000-8000-000000000003";
+const ORIGINAL = "01a2853e-0000-7000-8000-000000000004";
+const FROM_ELSEWHERE = "01a2853e-0000-7000-8000-000000000005";
+
 interface Said {
   readonly role: "user" | "assistant";
   readonly text: string;
@@ -62,6 +67,39 @@ const transcript = (cwd: string, said: ReadonlyArray<Said>) =>
       }),
     )
     .join("\n");
+
+/** What Codex writes. `base` is the file it builds on, with its id. */
+const rollout = (
+  id: string,
+  cwd: string,
+  texts: ReadonlyArray<string>,
+  options: {
+    readonly provider?: string;
+    readonly base?: { readonly id: string; readonly file: string };
+  } = {},
+) =>
+  [
+    {
+      type: "session_meta",
+      payload: {
+        id,
+        cwd,
+        originator: "agentc",
+        source: "vscode",
+        model_provider: options.provider ?? "openai",
+        history_mode: "paginated",
+        ...(options.base && {
+          history_base: {
+            thread_id: options.base.id,
+            end_byte_offset: Buffer.byteLength(options.base.file),
+          },
+        }),
+      },
+    },
+    ...texts.map((message) => ({ type: "event_msg", payload: { type: "user_message", message } })),
+  ]
+    .map((record) => `${JSON.stringify(record)}\n`)
+    .join("");
 
 /** A machine with a home folder of its own, on which the server can start more than once. */
 const machine = Effect.gen(function* () {
@@ -287,5 +325,53 @@ it.effect("takes over what only agentc knew, once", () =>
     expect(yield* messagesOf(threadId)).toEqual(conversation);
     const left = yield* again.texts.changes(null).pipe(Stream.take(1), Stream.runCollect);
     expect([...left].flat().map(({ kind }) => kind)).toEqual(["unsent"]);
+  }).pipe(Effect.scoped, Effect.provide(layerFiles)),
+);
+
+it.effect("takes over a fork of Codex with every file it builds on", () =>
+  Effect.gen(function* () {
+    const { folder, save, start, projections, messagesOf } = yield* machine;
+    const original = rollout(ORIGINAL, folder, ["Look around"]);
+    const fork = rollout(FORK, folder, ["Build it"], { base: { id: ORIGINAL, file: original } });
+    const files = {
+      [ORIGINAL]: original,
+      [FORK]: fork,
+      [`${FORK}_${FORK_REWOUND}`]: rollout(FORK, folder, ["Build it better"], {
+        base: {
+          id: FORK,
+          file: rollout(FORK, folder, [], { base: { id: ORIGINAL, file: original } }),
+        },
+      }),
+      [FROM_ELSEWHERE]: rollout(FROM_ELSEWHERE, folder, ["Hello"], { provider: "somebody" }),
+    };
+    for (const [index, [name, contents]] of Object.entries(files).entries()) {
+      const at = minutesAgo(50 - index);
+      yield* save(
+        `.local/state/agentc/codex-home/sessions/2026/12/20/rollout-2026-12-20T11-00-0${index}-${name}.jsonl`,
+        contents,
+        at,
+      );
+    }
+    for (const id of [FORK, FROM_ELSEWHERE]) {
+      const times = { createdAt: minutesAgo(50), updatedAt: minutesAgo(40) };
+      const meta = { id, cwd: folder, agent: "codex", wantModel: "gpt-5", title: "", ...times };
+      const items = [{ kind: "user", ts: minutesAgo(45), text: "What agentc knew" }];
+      yield* save(
+        `.local/state/agentc/sessions/${id}.json`,
+        JSON.stringify({ meta, items: id === FORK ? [] : items }),
+        minutesAgo(40),
+      );
+    }
+
+    yield* start;
+    expect((yield* projections.listActiveShellIndex()).length).toBe(2);
+    expect(yield* messagesOf(ThreadId.make(`import:codex:${FORK}`))).toEqual([
+      "user: Look around",
+      "user: Build it better",
+    ]);
+    // Codex could not open this one, so it gets the text.
+    expect(yield* messagesOf(ThreadId.make(`import:codex:${FROM_ELSEWHERE}`))).toEqual([
+      "user: What agentc knew",
+    ]);
   }).pipe(Effect.scoped, Effect.provide(layerFiles)),
 );

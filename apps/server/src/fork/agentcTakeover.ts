@@ -27,7 +27,7 @@ import * as ForkDocument from "./ForkDocument.ts";
 import * as ForkTexts from "./ForkTexts.ts";
 import type { PickOldThreadModel } from "./oldThreadModel.ts";
 import type { ThreadPlaces } from "./threadPlaces.ts";
-import { listTranscripts } from "./transcriptFiles.ts";
+import { listCodexParts } from "./transcriptFiles.ts";
 
 /** The clocks of agentc's list and of the agent's file differ by the time a message took to start. */
 const SAME_TIME_MS = 60_000;
@@ -117,12 +117,18 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
     const home = (yield* history.homes).get("codex")?.[0]?.homePath;
     if (home === undefined) return;
     const ids = new Set(
-      threads.flatMap(({ driver, nativeId }) => (driver === "codex" ? [nativeId] : [])),
+      threads.flatMap(({ driver, nativeId }) =>
+        driver === "codex" && nativeId !== null ? [nativeId] : [],
+      ),
     );
     const from = path.join(stateDir, "codex-home");
-    for (const { nativeId, filePath, mtimeMs } of yield* listTranscripts("codex", from)) {
-      const to = path.join(home, path.relative(from, filePath));
-      if (!ids.has(nativeId) || (yield* fs.exists(to))) continue;
+    for (const { isOwn, filePath, mtimeMs } of yield* listCodexParts(from, ids)) {
+      // Codex also looks for the original of a fork in its archive, where it is no thread.
+      const name = isOwn
+        ? path.relative(from, filePath)
+        : path.join("archived_sessions", path.basename(filePath));
+      const to = path.join(home, name);
+      if (yield* fs.exists(to)) continue;
       yield* fs.makeDirectory(path.dirname(to), { recursive: true });
       yield* fs.copyFile(filePath, to);
       yield* fs.utimes(to, mtimeMs / 1000, mtimeMs / 1000);
