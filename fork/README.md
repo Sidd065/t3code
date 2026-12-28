@@ -116,6 +116,16 @@ T3 Code deletes a thread at once and for good. Here `ws.ts` hands what a person 
 - In the web app the tabs of a renamed or deleted file follow (`fileTabs`). Text that T3 Code's editor has not saved yet stops the change, because the editor would write the old file again.
 - On the phone a sheet lies above the rest of the app, so our notices appear inside it as well (`FileNotices`).
 
+## Messages to a machine that is away
+
+In a browser and in the desktop app, Enter holds a message while its machine is away, and `heldMessages` sends it later. The phone has T3 Code's own outbox. When T3 Code changes its composer, these have to stay true:
+
+- What stands in the field is what goes out. The message is held with digests of its text, attachments, model and workspace, and any difference ends the hold.
+- It looks and ends like T3 Code's own held send (`preparingComposerImages.ts`), which waits for pictures.
+- `sendHeldMessage` repeats what `useComposerSend` does between Enter and the server. Compare the two when that part changes.
+- It keeps its command id in every try, so that a lost answer makes no second message.
+- It leaves only after the machine told its unsent texts, because another device can have sent the same one.
+
 ## Where things are
 
 | What                                | Server                     | Shared by web and phone                                           | Web                             | Phone                            |
@@ -125,6 +135,7 @@ T3 Code deletes a thread at once and for good. Here `ws.ts` hands what a person 
 | Threads that stopped go on          | `ForkFollowUp`, `goOnPlan` |                                                                   | `useThreadNotices`              | `ThreadNotices`                  |
 | Waiting times, unanswered questions | `ForkWaits`, `waitPlans`   | `answering`, `lateAnswer`                                         | `useThreadNotices`              | `ThreadNotices`                  |
 | Unsent text and notes               | `ForkTexts`                | `textSync`, `notes`                                               | `ThreadNote`                    | `ThreadNoteBar`                  |
+| Messages to a machine that is away  |                            | `heldMessages`                                                    | `sendHeldMessage`               |                                  |
 | Conversations started elsewhere     | `ForkHistory`              |                                                                   |                                 |                                  |
 | Notifications                       | `ForkPush`, `ForkFirebase` | `push`                                                            |                                 | `modules/fork-notifications`     |
 | Updates                             | `ForkUpdates`              |                                                                   |                                 | `modules/fork-updates`           |

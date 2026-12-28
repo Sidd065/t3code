@@ -17,6 +17,7 @@ It follows T3 Code's stable releases, and is built for the daily work of one per
 - **Work does not stop while you are away.** An agent asks something, an account runs out, a sign-in breaks: for each of these you set how long it waits for you, up to "never go on without me". After that time the work continues by itself.
 - **Notifications you can answer.** On Android, also with the app closed.
 - **The same draft on every device.** Begin a message on the desktop and finish it on the phone. Notes about a thread work the same way.
+- **Messages to a machine that is away.** [Press Enter anyway](#write-to-a-machine-that-is-away). The message goes out by itself once the machine is back.
 - **Every conversation of a machine.** What you started with Claude Code or Codex in a terminal is a thread as well.
 - **Undo for deleted threads.** You can [restore a thread](#restore-a-deleted-thread) for 30 days.
 - **Files from every device.** [Create, rename, delete and upload files](#change-files) in a thread's file list, also from the phone. What you delete can be restored for 30 days.
@@ -64,6 +65,14 @@ This needs a machine with an address, see above. Open the thread's menu, choose 
 - A link ends at the time you chose, or when you revoke it. While the thread is archived, guests can only read. When you delete the thread its links stop working, and they work again if you restore it.
 
 T3 Code's page about guest links does not apply here.
+
+### Write to a machine that is away
+
+Press Enter as usual. In a browser and in the desktop app the text stays in its field, a clock marks the thread in the list, and the message goes out by itself once the app reaches the machine again, also after a restart of the app. This works for new threads too, and with pictures and files. The phone app puts such a message into the thread at once and marks it until it is sent.
+
+- To take the message back, press **Esc** or choose **Cancel**. A change of the text, the model or the permissions takes it back as well, and Enter makes it wait again.
+- If it waited for more than a day, or if the machine refuses it, it stays in its field and a notice says why.
+- Answers to questions, approvals, side chats and messages to several models at once need a connection.
 
 ### Restore a deleted thread
 
