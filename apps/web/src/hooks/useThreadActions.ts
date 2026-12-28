@@ -561,6 +561,7 @@ export function useThreadActions() {
   ) => {
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
+    const comesBack = canComeBack(target);
     const liveResolved = resolveThreadTarget(target);
     const archivedThread = liveResolved === null ? readArchivedThreadShell(target) : null;
     const resolved =
@@ -584,6 +585,11 @@ export function useThreadActions() {
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       });
+      if (result._tag === "Success" && comesBack) {
+        expireThreadUndos(target, [...LIST_PLACEMENT_UNDO_KINDS, "archive"]);
+        refreshArchivedThreadsForEnvironment(target.environmentId);
+        return result;
+      }
       if (result._tag === "Success") {
         for (const ref of [
           target,
@@ -734,7 +740,7 @@ export function useThreadActions() {
     let canDeleteWorktree = false;
     if (
       orphanedWorktreePath !== null &&
-      !canComeBack(threadRef) &&
+      !comesBack &&
       threadProject !== null &&
       !isScratchProject(threadProject, environmentConfig?.scratchWorkspaceRoot) &&
       localApi
@@ -770,7 +776,7 @@ export function useThreadActions() {
     }
 
     // Not awaited: a thread's commands run in order, and the delete hides the row at once.
-    if (thread.runtime !== null) {
+    if (thread.runtime !== null && !comesBack) {
       void stopThreadSession({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId },
@@ -805,30 +811,32 @@ export function useThreadActions() {
     }
     expireThreadUndos(threadRef, [...LIST_PLACEMENT_UNDO_KINDS, "archive"]);
     refreshArchivedThreadsForEnvironment(threadRef.environmentId);
-    releaseComposerDraftUploads(threadRef);
-    clearComposerDraftForThread(threadRef);
-    // The server deletes the thread's side chats with it.
-    const cleanedSideChats = new Set<ThreadId>();
-    for (const entry of entries) {
-      if (
-        entry.lineage.sideChat !== true ||
-        entry.lineage.parentThreadId !== threadRef.threadId ||
-        cleanedSideChats.has(entry.id)
-      ) {
-        continue;
+    if (!comesBack) {
+      releaseComposerDraftUploads(threadRef);
+      clearComposerDraftForThread(threadRef);
+      // The server deletes the thread's side chats with it.
+      const cleanedSideChats = new Set<ThreadId>();
+      for (const entry of entries) {
+        if (
+          entry.lineage.sideChat !== true ||
+          entry.lineage.parentThreadId !== threadRef.threadId ||
+          cleanedSideChats.has(entry.id)
+        ) {
+          continue;
+        }
+        cleanedSideChats.add(entry.id);
+        const sideChatRef = scopeThreadRef(threadRef.environmentId, entry.id);
+        releaseComposerDraftUploads(sideChatRef);
+        clearComposerDraftForThread(sideChatRef);
+        removeThreadDetailsExpanded(sideChatRef);
       }
-      cleanedSideChats.add(entry.id);
-      const sideChatRef = scopeThreadRef(threadRef.environmentId, entry.id);
-      releaseComposerDraftUploads(sideChatRef);
-      clearComposerDraftForThread(sideChatRef);
-      removeThreadDetailsExpanded(sideChatRef);
+      clearProjectDraftThreadById(
+        scopeProjectRef(threadRef.environmentId, thread.projectId),
+        threadRef,
+      );
+      clearTerminalUiState(threadRef);
+      clearDeletedThreadPanelState(threadRef);
     }
-    clearProjectDraftThreadById(
-      scopeProjectRef(threadRef.environmentId, thread.projectId),
-      threadRef,
-    );
-    clearTerminalUiState(threadRef);
-    clearDeletedThreadPanelState(threadRef);
 
     if (shouldNavigateToFallback && !navigatedDuringDelete) {
       const fallbackThread = fallbackThreadId

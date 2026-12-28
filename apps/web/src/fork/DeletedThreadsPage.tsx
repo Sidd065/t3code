@@ -39,6 +39,7 @@ import { useProject, waitForThreadShell } from "../state/entities";
 import { useAtomCommand } from "../state/use-atom-command";
 import { textDirection } from "../textDirection";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { dropDraft } from "./deletedThreads";
 import { DELETED_THREADS } from "./settingsSearch";
 import { forkMachines, useActOnMachines } from "./state";
 import { useNowMinuteMs } from "./useNowMinuteMs";
@@ -51,12 +52,14 @@ function useDeleteForGood() {
     const { title, message } = deleteForGoodQuestion(machines.flatMap((it) => it.deleted ?? []));
     const isSure = await requestConfirmDialog(`${title}\n${message}`, { variant: "destructive" });
     if (isSure !== true) return;
-    await actOn(machines, ({ environmentId, deleted }) =>
-      deleteForGood({
-        environmentId,
-        input: { threadIds: (deleted ?? []).map(({ threadId }) => threadId) },
-      }),
-    );
+    await actOn(machines, async ({ environmentId, deleted }) => {
+      const threadIds = (deleted ?? []).map(({ threadId }) => threadId);
+      const result = await deleteForGood({ environmentId, input: { threadIds } });
+      if (result._tag === "Success") {
+        for (const threadId of threadIds) dropDraft({ environmentId, threadId });
+      }
+      return result;
+    });
   };
 }
 

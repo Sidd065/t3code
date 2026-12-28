@@ -44,7 +44,7 @@ import {
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";
-import { deletionText, useOfferRestore } from "../../fork/deletedThreads";
+import { canComeBack, deletionText, useOfferRestore } from "../../fork/deletedThreads";
 
 function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environmentId"]) {
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
@@ -203,6 +203,7 @@ function useThreadActionExecutor(
       }
       if (action === "unsettle") ThreadUndo.invalidate("settle", key);
       onStarted?.();
+      const comesBack = canComeBack(thread);
       const result = await withThreadDismissal(
         key,
         async () =>
@@ -242,7 +243,7 @@ function useThreadActionExecutor(
       if (action === "archive" || action === "unarchive" || action === "delete") {
         refreshArchivedThreadsForEnvironment(thread.environmentId);
       }
-      if (action === "delete") clearComposerDraft(key);
+      if (action === "delete" && !comesBack) clearComposerDraft(key);
       if (action === "delete") offerRestore([thread], sequence);
       onCompleted?.(action, thread);
       return true;
@@ -1705,6 +1706,7 @@ export function useThreadListActions(): {
             await Promise.all(
               permitted.map(async (thread) => {
                 const key = scopedThreadKey(thread.environmentId, thread.id);
+                const comesBack = canComeBack(thread);
                 const result = await deleteMutation({
                   environmentId: thread.environmentId,
                   input: { threadId: thread.id },
@@ -1714,7 +1716,7 @@ export function useThreadListActions(): {
                   return;
                 }
                 for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
-                clearComposerDraft(key);
+                if (!comesBack) clearComposerDraft(key);
                 refreshedEnvironments.add(thread.environmentId);
                 deletedKeys.add(key);
               }),

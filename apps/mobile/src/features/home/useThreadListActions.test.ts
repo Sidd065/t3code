@@ -134,6 +134,7 @@ vi.mock("../../state/use-atom-command", () => ({
 }));
 vi.mock("../../state/use-thread-outbox", () => ({ queuedThreadKeysAtom: "queued-thread-keys" }));
 vi.mock("../../fork/deletedThreads", () => ({
+  canComeBack: () => false,
   deletionText: () => null,
   useOfferRestore: () => () => {},
 }));

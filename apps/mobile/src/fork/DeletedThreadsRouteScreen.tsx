@@ -30,8 +30,10 @@ import { Toast } from "../components/ui/Toast";
 import { SettingsScreen } from "../features/settings/components/SettingsScreen";
 import { useOpenThread } from "../features/threads/thread-inspector-navigation";
 import { useDeadlinePassed, useNowMinuteMs } from "../lib/clock";
+import { scopedThreadKey } from "../lib/scopedEntities";
 import { useProject, useThreadShell } from "../state/entities";
 import { useAtomCommand } from "../state/use-atom-command";
+import { clearComposerDraft } from "../state/use-composer-drafts";
 import { useRestoreThreads } from "./deletedThreads";
 import { Hint } from "./Hint";
 import { forkMachines } from "./machines";
@@ -55,12 +57,14 @@ function useDeleteForGood() {
       confirmText: "Delete",
       destructive: true,
       onConfirm: () =>
-        void actOn(machines, ({ environmentId, deleted }) =>
-          deleteForGood({
-            environmentId,
-            input: { threadIds: (deleted ?? []).map(({ threadId }) => threadId) },
-          }),
-        ),
+        void actOn(machines, async ({ environmentId, deleted }) => {
+          const threadIds = (deleted ?? []).map(({ threadId }) => threadId);
+          const result = await deleteForGood({ environmentId, input: { threadIds } });
+          if (result._tag === "Success") {
+            for (const id of threadIds) clearComposerDraft(scopedThreadKey(environmentId, id));
+          }
+          return result;
+        }),
     });
 }
 

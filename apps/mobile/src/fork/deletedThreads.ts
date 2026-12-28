@@ -1,6 +1,13 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { deletionNote, NOT_RESTORED } from "@t3tools/client-runtime/fork/trash";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  deletionNote,
+  NOT_RESTORED,
+  projectRemovalQuestion,
+} from "@t3tools/client-runtime/fork/trash";
+import {
+  type EnvironmentThreadShell,
+  threadRuntimeIsActive,
+} from "@t3tools/client-runtime/state/models";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -13,10 +20,12 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { forkMachines } from "./machines";
 import { useActOnMachines } from "./state";
 
-/** Side chats and helpers exist only inside their thread, so their deletion is final. */
-const canComeBack = ({ environmentId, lineage }: EnvironmentThreadShell) =>
-  isListedThreadLineage(lineage) &&
+const keepsDeleted = (environmentId: EnvironmentId) =>
   appAtomRegistry.get(forkMachines.keepsDeletedAtom(environmentId));
+
+/** Side chats and helpers exist only inside their thread, so their deletion is final. */
+export const canComeBack = ({ environmentId, lineage }: EnvironmentThreadShell) =>
+  isListedThreadLineage(lineage) && keepsDeleted(environmentId);
 
 /** What happens to deleted threads, or null where T3 Code is right that it is final. */
 export function deletionText(threads: ReadonlyArray<EnvironmentThreadShell>) {
@@ -24,9 +33,23 @@ export function deletionText(threads: ReadonlyArray<EnvironmentThreadShell>) {
   const links = threads.flatMap(({ environmentId, id }) =>
     appAtomRegistry.get(forkMachines.threadLinksAtom({ environmentId, threadId: id })),
   );
-  const names = threads.map(({ title }) => `“${title}”`);
-  return deletionNote({ count: threads.length, links: links.length, name: names[0] });
+  return deletionNote({
+    count: threads.length,
+    works: threads.some(({ runtime }) => threadRuntimeIsActive(runtime)),
+    links: links.length,
+    name: threads.map(({ title }) => `“${title}”`)[0],
+  });
 }
+
+/** T3 Code's question before projects are removed, and what becomes of their deleted threads. */
+export const askForProjects = (
+  question: string,
+  projects: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+) =>
+  projectRemovalQuestion(
+    question,
+    projects.some(({ environmentId }) => keepsDeleted(environmentId)),
+  );
 
 /** Brings threads back, says where that failed, and whether it worked everywhere. */
 export function useRestoreThreads() {

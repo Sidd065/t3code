@@ -24,6 +24,7 @@ import { useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { askForProjects } from "../../fork/deletedThreads";
 import { projectEnvironment } from "../../state/projects";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentShell } from "../../state/shell";
@@ -262,7 +263,7 @@ function ProjectOverviewContent(props: {
     );
     Dialog.confirm({
       title: plan.targetKind === "checkout" ? gt`Remove checkout` : gt`Remove project`,
-      message: plan.confirmationMessage,
+      message: askForProjects(plan.confirmationMessage, members),
       confirmText: plan.targetKind === "checkout" ? gt`Remove checkout` : gt`Remove project`,
       destructive: true,
       onCancel: finishRemoval,

@@ -10,26 +10,36 @@ export const TRASH_LEVEL = 3;
 /** What the question before a deletion says, where T3 Code says that it is final. */
 export function deletionNote({
   count,
+  works,
   links,
   name = "It",
 }: {
   readonly count: number;
+  readonly works: boolean;
   /** How many share links lead to these threads. */
   readonly links: number;
   readonly name?: string;
 }) {
-  const [stays, rests] =
+  const [stays, stops, rests] =
     count === 1
       ? [
           `${name} goes to Recently deleted, where you can restore it for ${FORK_TRASH_DAYS} days.`,
+          "What its agent is doing now is stopped.",
           `Its share ${links === 1 ? "link stops" : "links stop"} working until you restore it.`,
         ]
       : [
           `They go to Recently deleted, where you can restore them for ${FORK_TRASH_DAYS} days.`,
+          "What their agents are doing now is stopped.",
           "Their share links stop working until you restore them.",
         ];
-  return links === 0 ? stays : `${stays} ${rests}`;
+  return [stays, ...(works ? [stops] : []), ...(links === 0 ? [] : [rests])].join(" ");
 }
+
+/** T3 Code's question before a project is removed names its threads, and the archived ones. */
+export const projectRemovalQuestion = (question: string, keepsDeleted: boolean) =>
+  keepsDeleted
+    ? `${question}\nIts threads in Recently deleted are deleted for good too.`
+    : question;
 
 export const DELETED_THREADS_LIST = {
   title: "Recently deleted",
