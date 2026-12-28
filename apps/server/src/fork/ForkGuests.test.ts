@@ -366,6 +366,7 @@ it.effect("a link for messages shows what was said, and nothing else", () =>
     }
     assert.include(seen, "(Attached: report.pdf)");
     assert.notInclude(seen, "hidden");
+    assert.notInclude(seen, CODEX.model);
 
     const refused = yield* Effect.all([
       reasonOf(guests.commandOutput(token, "item:command")),
@@ -446,12 +447,15 @@ it.effect("the rights of a link decide who sends a message", () =>
     // On a plan that only its owner may use, no guest reaches the agent alone.
     const moved = yield* makeThread("moved", OWN_SERVER);
     const early = yield* joinLink(moved, { rights: "direct" });
+    const page = yield* openPage(early.token);
+    yield* page.until(viewWhere(({ rights }) => rights === "direct"));
     yield* dispatch({
       type: "thread.model-selection.set",
       commandId: commandId(),
       threadId: moved,
       modelSelection: CODEX,
     });
+    yield* page.until(viewWhere(({ rights }) => rights === "ask"));
     yield* submit(early, "Do it");
     const [message] = yield* waitingMessages(moved);
     assert.deepInclude(message, { text: "Do it", status: "pending" });

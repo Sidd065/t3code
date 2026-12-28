@@ -56,6 +56,13 @@ export class ForkShareError extends Schema.TaggedError<ForkShareError>()("ForkSh
   }
 }
 
+/** The guest reads the message as it is. */
+class LinkFullError extends GuestShareAccessError {
+  override get message(): string {
+    return "This link is open in too many browsers. Ask the owner for another one.";
+  }
+}
+
 /** A guest whose link works at present. */
 export interface Visit {
   readonly link: ForkShareLink;
@@ -259,7 +266,7 @@ const make = Effect.gen(function* () {
       );
       const link = links.find((other) => other.id === id);
       if (link === undefined || !isLive(link, now)) return yield* inactive;
-      if (!link.guests.includes(guest)) return yield* new GuestShareAccessError({ reason: "used" });
+      if (!link.guests.includes(guest)) return yield* new LinkFullError({ reason: "used" });
       const visit = `${link.id}.${guest.id}`;
       return { token: `${visit}.${yield* sign(`guest:${visit}`)}`, shareId: link.id };
     },

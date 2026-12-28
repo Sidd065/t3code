@@ -2,9 +2,10 @@
  * What a guest gets of a thread when the link shows only its messages. It names what may pass, so
  * whatever else T3 Code stores, now or later, stays hidden.
  */
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { CheckpointId, CheckpointScopeId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
@@ -15,9 +16,14 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Struct from "effect/Struct";
 
 type Context = OrchestrationMessageContext | undefined;
+
+/** The page writes "Agent" where it names the model otherwise. */
+const NO_ACCOUNT = ProviderInstanceId.make("agent");
+const NO_MODEL: ModelSelection = { instanceId: NO_ACCOUNT, model: "Agent" };
 
 export const threadRecord = (thread: OrchestrationV2AppThread): OrchestrationV2AppThread => ({
   ...Struct.pick(thread, [
@@ -25,8 +31,6 @@ export const threadRecord = (thread: OrchestrationV2AppThread): OrchestrationV2A
     "creationSource",
     "id",
     "title",
-    "providerInstanceId",
-    "modelSelection",
     "runtimeMode",
     "interactionMode",
     "forkedFrom",
@@ -37,6 +41,8 @@ export const threadRecord = (thread: OrchestrationV2AppThread): OrchestrationV2A
     "deletedAt",
   ]),
   projectId: ProjectId.make("shared"),
+  providerInstanceId: NO_ACCOUNT,
+  modelSelection: NO_MODEL,
   branch: null,
   worktreePath: null,
   activeProviderThreadId: null,
@@ -51,8 +57,6 @@ const runRecord = (run: OrchestrationV2Run): OrchestrationV2Run => ({
     "id",
     "threadId",
     "ordinal",
-    "providerInstanceId",
-    "modelSelection",
     "userMessageId",
     "rootNodeId",
     "activeAttemptId",
@@ -64,6 +68,8 @@ const runRecord = (run: OrchestrationV2Run): OrchestrationV2Run => ({
     "completedAt",
     "workStartedAt",
   ]),
+  providerInstanceId: NO_ACCOUNT,
+  modelSelection: NO_MODEL,
   providerThreadId: null,
   checkpointId: null,
   contextHandoffId: null,
@@ -138,6 +144,10 @@ const rowOf = (item: OrchestrationV2TurnItem) => ({
   title: null,
 });
 
+const NO_CHECKPOINT = CheckpointId.make("none");
+const NO_SCOPE = CheckpointScopeId.make("none");
+const AT_WORK: ReadonlyArray<OrchestrationV2TurnItem["status"]> = ["pending", "running", "waiting"];
+
 /** What was said passes. The rest keeps its place, which pages of older turns count, as a blank. */
 export function turnItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   const row = rowOf(item);
@@ -184,12 +194,22 @@ export function turnItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem
         ...Struct.pick(item, ["type", "requestId", "questions", "questionAnswer", "responseMode"]),
       };
     default:
-      return { ...row, type: "reasoning", text: "", streaming: false };
+      // The page says "Thinking" for the first, and nothing for the second.
+      return AT_WORK.includes(item.status)
+        ? { ...row, type: "reasoning", text: "", streaming: false }
+        : {
+            ...row,
+            type: "checkpoint",
+            checkpointId: NO_CHECKPOINT,
+            scopeId: NO_SCOPE,
+            files: [],
+          };
   }
 }
 
 export const isBlank = (item: OrchestrationV2TurnItem): boolean =>
-  item.type === "reasoning" && item.text === "";
+  (item.type === "reasoning" && item.text === "") ||
+  (item.type === "checkpoint" && item.checkpointId === NO_CHECKPOINT);
 
 export const visibleRow = (
   row: OrchestrationV2ProjectedTurnItem,

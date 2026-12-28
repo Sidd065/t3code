@@ -3,7 +3,7 @@
  * messages alone and without what the link does not show. Every request of the guest reads through
  * here, so nothing else on the machine is within reach.
  */
-import type { ForkGuest } from "@t3tools/contracts/fork/shares";
+import type { ForkGuest, ForkShareRights } from "@t3tools/contracts/fork/shares";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
@@ -70,8 +70,8 @@ export interface GuestWorld {
   readonly service: GuestShareService.GuestShareService["Service"];
   /** What the guest shows T3 Code's service in place of its own cookie. */
   readonly session: string;
-  /** Nobody can write to an archived thread. */
-  readonly isArchived: () => boolean;
+  /** What the guest can do at present. */
+  readonly rights: Effect.Effect<ForkShareRights>;
 }
 
 export const make = Effect.gen(function* () {
@@ -86,10 +86,22 @@ export const make = Effect.gen(function* () {
   return Effect.fn("guestWorld.make")(function* ({ link, guest }: Visit) {
     const { threadId } = link;
     const shown = link.shows === "messages" ? messagesOnly : everything;
-    let isArchived = false;
+    let present: OrchestrationV2AppThread | undefined;
+
+    /** Nobody can write to an archived thread, and a thread can move to an account that is only for its owner. */
+    const rightsIn = (thread: OrchestrationV2AppThread) =>
+      Effect.map(registry.getProviders, (accounts): ForkShareRights => {
+        if (thread.archivedAt !== null) return "read";
+        return link.rights === "direct" && !guestsMayReach(accounts, thread.modelSelection)
+          ? "ask"
+          : link.rights;
+      });
+    const rights = Effect.suspend(() =>
+      present === undefined ? Effect.succeed(link.rights) : rightsIn(present),
+    );
 
     const threadOf = (thread: OrchestrationV2AppThread): OrchestrationV2AppThread => {
-      isArchived = thread.archivedAt !== null;
+      present = thread;
       return shown.threadRecord({
         ...thread,
         archivedAt: null,
@@ -108,19 +120,16 @@ export const make = Effect.gen(function* () {
 
     /** The events of one open page. It gets no news twice, such as what other guests wrote. */
     const makeEventFilter = () => {
-      let last: OrchestrationV2AppThread | undefined;
-      let wasArchived = false;
+      let last: unknown;
       const blanks = new Map<string, string>();
       return (event: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent | null => {
         if (changesThread(event)) {
           const payload = threadOf(event.payload);
-          const { updatedAt } = payload;
-          const isNews =
-            last === undefined ||
-            isArchived !== wasArchived ||
-            !Equal.equals({ ...last, updatedAt }, payload);
-          last = payload;
-          wasArchived = isArchived;
+          const { archivedAt, modelSelection } = event.payload;
+          // The guest's rights follow from the other two, also where the thread does not show them.
+          const news = { thread: { ...payload, updatedAt: null }, archivedAt, modelSelection };
+          const isNews = !Equal.equals(last, news);
+          last = news;
           if (event.type === "thread.deleted") return { ...event, payload };
           return isNews ? { ...event, type: "thread.metadata-updated", payload } : null;
         }
@@ -141,9 +150,7 @@ export const make = Effect.gen(function* () {
           return yield* Effect.die(new Error(`A guest cannot do ${command.type}.`));
         }
         const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
-        const isDirect =
-          link.rights === "direct" &&
-          guestsMayReach(yield* registry.getProviders, thread.modelSelection);
+        const isDirect = (yield* rightsIn(thread)) === "direct";
         const author: ForkGuest = { linkId: link.id, guestId: guest.id, name: guest.name };
         const shareId = mailboxId(threadId);
         const result = yield* orchestrator.dispatch({
@@ -230,7 +237,7 @@ export const make = Effect.gen(function* () {
     return {
       service: Context.get(services, GuestShareService.GuestShareService),
       session: `${claims}.${yield* Effect.orDie(signer.sign(claims))}`,
-      isArchived: () => isArchived,
+      rights,
     } satisfies GuestWorld;
   });
 });

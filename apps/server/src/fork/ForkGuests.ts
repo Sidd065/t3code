@@ -21,6 +21,13 @@ type Service = GuestShareService.GuestShareService["Service"];
 const KEPT_WITHOUT_A_PAGE = "10 minutes";
 const ENDED: GuestStreamEvent = { type: "ended" };
 
+const withRights =
+  (world: guestWorld.GuestWorld) =>
+  (event: GuestStreamEvent): Effect.Effect<GuestStreamEvent> =>
+    event.type === "view"
+      ? Effect.map(world.rights, (rights) => ({ ...event, view: { ...event.view, rights } }))
+      : Effect.succeed(event);
+
 const make = Effect.gen(function* () {
   const shares = yield* ForkShares.ForkShares;
   const makeWorld = yield* guestWorld.make;
@@ -53,13 +60,10 @@ const make = Effect.gen(function* () {
     if (!ForkShares.isForkToken(token)) return events;
     const visit = yield* shares.visitOf(token);
     const whilePresent = Effect.gen(function* () {
-      const { isArchived } = yield* RcMap.get(worlds, token);
+      const world = yield* RcMap.get(worlds, token);
       yield* shares.stay(visit);
-      const rights = () => (isArchived() ? "read" : visit.link.rights);
       return events.pipe(
-        Stream.map((event) =>
-          event.type === "view" ? { ...event, view: { ...event.view, rights: rights() } } : event,
-        ),
+        Stream.mapEffect(withRights(world)),
         Stream.merge(Stream.fromEffect(Effect.as(shares.ended(visit), ENDED)), {
           haltStrategy: "either",
         }),
