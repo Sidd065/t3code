@@ -2,6 +2,7 @@
 import {
   AuthSessionId,
   EnvironmentId,
+  EventId,
   GuestMessageId,
   GuestShareId,
   ScheduledTaskId,
@@ -50,6 +51,8 @@ import * as ForkTrash from "../src/fork/ForkTrash.ts";
 import * as ForkWaits from "../src/fork/ForkWaits.ts";
 import * as pushBox from "../src/fork/pushBox.ts";
 import { ClaudeProviderCapabilities } from "../src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
@@ -429,8 +432,9 @@ export function makeForkStory(name: string) {
       ),
     );
 
-  let waitedFor: (threadId: ThreadId) => Effect.Effect<void, StepFailed> = () =>
-    Effect.fail(failed("The server does not run."));
+  type OnThread = (threadId: ThreadId) => Effect.Effect<void, StepFailed>;
+  let waitedFor: OnThread = () => Effect.fail(failed("The server does not run."));
+  let takenOver: OnThread = waitedFor;
   const heard = new Map<ThreadId, string | undefined>();
   /** What the owner heard about each thread that they deleted. */
   const deletions = new Map<ThreadId, "kept" | "refused" | "no answer">();
@@ -450,6 +454,27 @@ export function makeForkStory(name: string) {
             Effect.tap(({ run }) => Effect.sync(() => heard.set(threadId, run?.status))),
             Effect.forkIn(outer),
           );
+      },
+      Effect.mapError(({ message }) => failed(message)),
+      Effect.provideContext(server),
+    );
+    takenOver = Effect.fnUntraced(
+      function* (threadId) {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const { thread } = yield* projections.getThreadRecords(threadId, []);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`taken-over:${threadId}`),
+              type: "thread.metadata-updated",
+              threadId,
+              providerInstanceId: thread.providerInstanceId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...thread, historyOrigin: "v1_import" },
+            },
+          ],
+        });
       },
       Effect.mapError(({ message }) => failed(message)),
       Effect.provideContext(server),
@@ -516,6 +541,12 @@ export function makeForkStory(name: string) {
         Effect.sync(() => {
           hasBackgroundWork = true;
         }),
+      ),
+    /** The thread shows a conversation that an agent had elsewhere. */
+    tookOver: (threadId: ThreadId): Steps =>
+      Story.run(
+        `${threadId} has an old conversation`,
+        Effect.suspend(() => takenOver(threadId)),
       ),
     /** What runs in the background of the thread from now on. */
     background: (threadId: ThreadId, ...commands: ReadonlyArray<string>): Steps => [

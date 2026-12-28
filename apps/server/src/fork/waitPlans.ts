@@ -188,6 +188,8 @@ interface Way {
   readonly leavesAt: number | null;
   /** The plan with another such time, because something else has to end first. */
   readonly plan: (leavesAt: number | null) => GoOnPlan;
+  /** The thread leaves without a question, so the other threads still ask theirs. */
+  readonly unasked?: boolean;
 }
 
 export const make = Effect.gen(function* () {
@@ -333,13 +335,15 @@ export const make = Effect.gen(function* () {
       ? runs.find(({ id }) => id === first.run.manualContinuationOfRunId)?.providerInstanceId
       : undefined;
     // The thread left another account a moment ago, or its first message was refused. Nothing is
-    // lost by a change then, so it does not wait.
-    const isNew = executedRuns(runs).at(-1)?.id === first.run.id;
+    // lost by a change then, so it does not wait. A conversation from outside has its past already.
+    const isNew =
+      thread.historyOrigin !== "v1_import" && executedRuns(runs).at(-1)?.id === first.run.id;
     const cameAlong = cameFrom !== undefined && cameFrom !== instanceId;
     const movesOn = due !== null && (isNew || cameAlong) && !workedBefore(first);
     return {
       reason,
       leavesAt: isExpected ? input.since : held ? null : followed || movesOn ? stop.at : due,
+      unasked: movesOn,
       plan: (leavesAt) =>
         goOnPlan({
           ...choice,
@@ -493,7 +497,7 @@ export const make = Effect.gen(function* () {
           ...(needsOwner(rested(way.leavesAt)) ? { guest: true } : {}),
           ...(running === undefined ? {} : { running }),
           ...(passes ? { attempt: row.length, failingSince: iso(first.at) } : {}),
-          ...(passes || move !== undefined ? {} : { othersFollow: true }),
+          ...(passes || move !== undefined || way.unasked === true ? {} : { othersFollow: true }),
           goOn,
         },
       ],

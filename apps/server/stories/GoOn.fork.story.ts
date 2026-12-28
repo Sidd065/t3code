@@ -199,6 +199,28 @@ describe("Fork: threads that stopped go on by themselves", () => {
     );
   });
 
+  it.effect("changes the account of a new thread at once, and asks for an old conversation", () => {
+    const { story, pass, tookOver, waits } = makeForkStory("go-on-first-message");
+    const { first, second } = story.providers;
+    const [old, fresh] = [Thread.ref("old"), Thread.ref("fresh")];
+    const refused = (t: ThreadId): ReadonlyArray<Steps> => [
+      Story.when(Thread.send(t, "the next step")),
+      Story.turnStarts(t, "the next step", { provider: first }),
+      usedUp(t, 3 * HOUR_MS),
+      pass("1 second"),
+    ];
+    return story(
+      Story.when(Thread.create(old)),
+      tookOver(old),
+      ...refused(old),
+      waits(old, { reason: "accountUsedUp", inMinutes: 10 }),
+      Story.when(Thread.create(fresh)),
+      ...refused(fresh),
+      resumesOn(fresh, second),
+      Story.runs(old, ["failed"]),
+    );
+  });
+
   it.effect("holds a wait, and goes on when the owner says so", () => {
     const { story, pass, act, waits } = makeForkStory("go-on-hold");
     const { second } = story.providers;
