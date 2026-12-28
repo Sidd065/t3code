@@ -43,21 +43,37 @@ export function useWriteToMachines() {
   };
 }
 
-/** The same for something that is done to a thread, which is on one machine. */
-export function useWriteToMachine(environmentId: EnvironmentId) {
+/** The same for what is done to threads, where T3 Code's words about settings do not fit. */
+export function useActOnMachines(failureTitle: string) {
   const m = useMessages();
-  return async (write: () => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>) => {
-    const machines = appAtomRegistry
-      .get(forkMachines.machinesAtom)
-      .filter((machine) => machine.environmentId === environmentId);
-    const [failure] = (await writeToEnvironments(machines, write)).failed;
-    if (failure === undefined) return true;
+  return async <Machine extends MatrixEnvironment>(
+    machines: ReadonlyArray<Machine>,
+    act: (machine: Machine) => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>,
+  ) => {
+    const { failed } = await writeToEnvironments(machines, act);
+    if (failed.length === 0) return true;
     toastManager.add({
       type: "error",
-      title: "That did not work",
-      description: failure.reason(m),
+      title: failureTitle,
+      description: failed
+        .map(({ environment, reason }) =>
+          machines.length === 1 ? reason(m) : `${environment.label}: ${reason(m)}`,
+        )
+        .join("\n"),
     });
     return false;
+  };
+}
+
+/** The same for a thread, which is on one machine. */
+export function useWriteToMachine(environmentId: EnvironmentId) {
+  const actOn = useActOnMachines("That did not work");
+  return (write: () => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>) => {
+    const machines = appAtomRegistry.get(forkMachines.machinesAtom);
+    return actOn(
+      machines.filter((machine) => machine.environmentId === environmentId),
+      write,
+    );
   };
 }
 

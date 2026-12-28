@@ -11,6 +11,8 @@ import {
   deletedTerms,
   deletedThreads,
   deleteForGoodQuestion,
+  NOT_DELETED,
+  NOT_RESTORED,
   restoredTo,
 } from "@t3tools/client-runtime/fork/trash";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
@@ -38,18 +40,18 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { textDirection } from "../textDirection";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { DELETED_THREADS } from "./settingsSearch";
-import { forkMachines, useWriteToMachines } from "./state";
+import { forkMachines, useActOnMachines } from "./state";
 import { useNowMinuteMs } from "./useNowMinuteMs";
 
 /** Asks first, because nothing brings these threads back. */
 function useDeleteForGood() {
-  const writeTo = useWriteToMachines();
+  const actOn = useActOnMachines(NOT_DELETED);
   const deleteForGood = useAtomCommand(forkMachines.deleteForGood, { reportFailure: false });
   return async (machines: ReadonlyArray<TrashMachine>) => {
     const { title, message } = deleteForGoodQuestion(machines.flatMap((it) => it.deleted ?? []));
     const isSure = await requestConfirmDialog(`${title}\n${message}`, { variant: "destructive" });
     if (isSure !== true) return;
-    await writeTo(machines, ({ environmentId, deleted }) =>
+    await actOn(machines, ({ environmentId, deleted }) =>
       deleteForGood({
         environmentId,
         input: { threadIds: (deleted ?? []).map(({ threadId }) => threadId) },
@@ -74,14 +76,14 @@ function DeletedThread({
   const m = useMessages();
   const navigate = useNavigate();
   const project = useProject(scopeProjectRef(environmentId, projectId));
-  const writeTo = useWriteToMachines();
+  const actOn = useActOnMachines(NOT_RESTORED);
   const restore = useAtomCommand(forkMachines.restoreDeleted, { reportFailure: false });
   const deleteForGood = useDeleteForGood();
   const [isBusy, setIsBusy] = useState(false);
 
   const bringBack = async () => {
     const ref = scopeThreadRef(environmentId, threadId);
-    const isBack = await writeTo([machine], () =>
+    const isBack = await actOn([machine], () =>
       restore({ environmentId, input: { threadIds: [threadId] } }),
     );
     if (!isBack) return;
@@ -163,6 +165,7 @@ export function DeletedThreadsPage() {
   const list = deletedThreads(machines);
   const offline = machines.filter(({ online }) => !online);
   const isLoading = machines.some(({ online, deleted }) => online && deleted === null);
+  const isUnknown = offline.length > 0 && offline.length === machines.length;
   const { title, detail, empty } = DELETED_THREADS_LIST;
   return (
     <SettingsPageContainer>
@@ -197,7 +200,7 @@ export function DeletedThreadsPage() {
         </SettingsSection>
       ) : isLoading ? (
         <SettingsLoadingNotice />
-      ) : (
+      ) : isUnknown ? null : (
         <PageEmptyState
           icon={<Trash2Icon />}
           title={empty.title}

@@ -24,8 +24,11 @@ export function canComeBack(thread: ScopedThreadRef) {
 }
 
 /** What happens to deleted threads, or null where T3 Code is right that it is final. */
-export const deletionText = (threads: ReadonlyArray<ScopedThreadRef>) =>
-  threads.every(canComeBack) ? deletionNote(threads.length) : null;
+export function deletionText(threads: ReadonlyArray<ScopedThreadRef>) {
+  if (!threads.every(canComeBack)) return null;
+  const links = threads.flatMap((it) => appAtomRegistry.get(forkMachines.threadLinksAtom(it)));
+  return deletionNote({ count: threads.length, links: links.length });
+}
 
 /** Offers Undo after a deletion, as T3 Code does after it archives a thread. */
 export function useUndoableDeletion<

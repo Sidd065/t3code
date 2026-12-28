@@ -5,6 +5,7 @@ import { Platform, View } from "react-native";
 import { part, plural, useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Toast } from "../../components/ui/Toast";
+import { deletedNotice } from "@t3tools/client-runtime/fork/trash";
 import {
   useDeviceType,
   useDuoBottomBarInset,
@@ -167,7 +168,7 @@ export function ThreadUndoNotice(props: {
         />
       ) : (
         <Toast
-          message={undoMessage}
+          message={notice.action === "Deleted" ? deletedNotice(noticeCount) : undoMessage}
           action={{
             label: gt`Undo`,
             onPress: () => {

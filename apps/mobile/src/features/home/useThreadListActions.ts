@@ -44,6 +44,7 @@ import {
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 import { useStableCallback } from "../../lib/useStableCallback";
+import { deletionText, useOfferRestore } from "../../fork/deletedThreads";
 
 function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environmentId"]) {
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
@@ -156,6 +157,7 @@ function useThreadActionExecutor(
   const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
   const unsettleMutation = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
   const latestPendingActions = useRef(new Map<string, { readonly action: ThreadListAction }>());
+  const offerRestore = useOfferRestore();
 
   const executeAction = async (
     action: ThreadListAction,
@@ -175,6 +177,7 @@ function useThreadActionExecutor(
 
     const pending = { action };
     latestPendingActions.current.set(key, pending);
+    const sequence = ThreadUndo.nextSequence();
     selectionHaptic();
     const succeeded = await (async () => {
       if (
@@ -240,6 +243,7 @@ function useThreadActionExecutor(
         refreshArchivedThreadsForEnvironment(thread.environmentId);
       }
       if (action === "delete") clearComposerDraft(key);
+      if (action === "delete") offerRestore([thread], sequence);
       onCompleted?.(action, thread);
       return true;
     })();
@@ -258,9 +262,11 @@ function confirmThreadDeletion(
 ) {
   if (!checkThreadOperationPermission(m, thread, actionFailureTitle(m, "delete"))) return;
   const title = m(msg("Delete thread?"));
-  const message = m(
-    msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
-  );
+  const message =
+    deletionText([thread]) ??
+    m(
+      msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
+    );
   Dialog.confirm({
     title,
     message,
@@ -335,6 +341,7 @@ export function useThreadListActions(): {
   const snoozeInFlightThreadKeys = useRef(new Set<string>());
   const titleRegenerationInFlightThreadKeys = useRef(new Set<string>());
   const bulkDeleteInFlight = useRef(false);
+  const offerRestore = useOfferRestore();
 
   const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
   const runUndoPlan = async (
@@ -1655,7 +1662,8 @@ export function useThreadListActions(): {
               )}`,
             ),
       message:
-        only !== null
+        deletionText(targets) ??
+        (only !== null
           ? m(
               msg`“${{ title: only.title }}” will be permanently deleted, including its terminal history.`,
             )
@@ -1667,7 +1675,7 @@ export function useThreadListActions(): {
                   other: part`These ${{ count }} threads will be permanently deleted, including their terminal history.`,
                 },
               )}`,
-            ),
+            )),
       confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
       destructive: true,
       onCancel: () => {
@@ -1691,6 +1699,7 @@ export function useThreadListActions(): {
             permitted.push(thread);
           }
           if (permitted.length > 0) selectionHaptic();
+          const sequence = ThreadUndo.nextSequence();
           const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
           if (permitted.length > 0) {
             await Promise.all(
@@ -1731,6 +1740,10 @@ export function useThreadListActions(): {
               failures[0]!,
             );
           }
+          offerRestore(
+            permitted.filter((it) => deletedKeys.has(scopedThreadKey(it.environmentId, it.id))),
+            sequence,
+          );
           if (deletedKeys.size > 0) onDeleted?.(deletedKeys);
         })().finally(() => {
           confirmRunning = false;

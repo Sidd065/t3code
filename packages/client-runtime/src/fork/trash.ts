@@ -8,10 +8,28 @@ import { timeLeft } from "./timeLeft.ts";
 export const TRASH_LEVEL = 3;
 
 /** What the question before a deletion says, where T3 Code says that it is final. */
-export const deletionNote = (count: number) =>
-  count === 1
-    ? `It goes to Recently deleted, where you can restore it for ${FORK_TRASH_DAYS} days.`
-    : `They go to Recently deleted, where you can restore them for ${FORK_TRASH_DAYS} days.`;
+export function deletionNote({
+  count,
+  links,
+  name = "It",
+}: {
+  readonly count: number;
+  /** How many share links lead to these threads. */
+  readonly links: number;
+  readonly name?: string;
+}) {
+  const [stays, rests] =
+    count === 1
+      ? [
+          `${name} goes to Recently deleted, where you can restore it for ${FORK_TRASH_DAYS} days.`,
+          `Its share ${links === 1 ? "link stops" : "links stop"} working until you restore it.`,
+        ]
+      : [
+          `They go to Recently deleted, where you can restore them for ${FORK_TRASH_DAYS} days.`,
+          "Their share links stop working until you restore them.",
+        ];
+  return links === 0 ? stays : `${stays} ${rests}`;
+}
 
 export const DELETED_THREADS_LIST = {
   title: "Recently deleted",
@@ -25,8 +43,15 @@ export const DELETED_THREADS_LIST = {
 const threads = (count: number) => `${count} ${count === 1 ? "thread" : "threads"}`;
 
 export const deletedText = ({ count }: { readonly count: number }) => `Deleted ${threads(count)}`;
+/** The same as short as the phone says it of one thread. */
+export const deletedNotice = (count: number) =>
+  count === 1 ? "Deleted thread" : deletedText({ count });
 export const restoredText = ({ count }: { readonly count: number }) => `Restored ${threads(count)}`;
-export const NOT_RESTORED = "The thread was not restored";
+export const NOT_RESTORED = "Not restored";
+export const NOT_DELETED = "Not deleted";
+/** Follows what the phone says of an archived thread, because it cannot tell the two apart. */
+export const IF_IT_WAS_DELETED =
+  "If it was deleted, restore it from Recently deleted in the settings.";
 
 /** Where a restored thread is now. */
 export const restoredTo = ({ title, wasArchived }: ForkDeletedThread) =>
