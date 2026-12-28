@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { GuestShareId, IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ForkShareRights } from "./fork/shares.ts";
 import { ThreadGuestMessage } from "./guestShare.ts";
 import { OrchestrationV2ThreadStreamItem } from "./orchestrationV2.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
@@ -26,6 +27,8 @@ export const GuestShareView = Schema.Struct({
   expiresAt: IsoDateTime,
   messages: Schema.Array(ThreadGuestMessage),
   model: GuestThreadModel,
+  /** What the guest may do with a link of the fork. */
+  rights: Schema.optional(ForkShareRights),
 });
 export type GuestShareView = typeof GuestShareView.Type;
 

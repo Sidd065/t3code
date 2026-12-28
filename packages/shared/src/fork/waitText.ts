@@ -33,7 +33,12 @@ export const WAIT_SETTINGS = {
     title: "Permission to approve",
     outcome: "Only in threads without full access. Then it counts as refused.",
   },
-} as const satisfies Partial<Record<ForkWaitCategory, object>>;
+  guestMessage: {
+    title: "Message of a guest",
+    outcome:
+      "Then the agent gets it, if the thread runs on OpenRouter or on a server of your own. In other threads it waits for you.",
+  },
+} as const satisfies Record<ForkWaitCategory, object>;
 
 /** "At once", "After 10 min", "After 2 hours", "After 1 day" or "Never". */
 export function waitTimeText(minutes: ForkWaitMinutes): string {

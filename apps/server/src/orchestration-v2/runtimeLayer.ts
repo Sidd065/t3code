@@ -1,5 +1,4 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
-import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
@@ -76,6 +75,7 @@ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as ForkFollowUp from "../fork/ForkFollowUp.ts";
+import * as ForkGuests from "../fork/ForkGuests.ts";
 import * as ForkRuntime from "../fork/ForkRuntime.ts";
 import * as HistorySources from "../fork/historySources.ts";
 
@@ -461,7 +461,9 @@ export const layerProduction = Layer.mergeAll(
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
-  GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
+  ForkGuests.layer.pipe(
+    Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
+  ),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
   ),

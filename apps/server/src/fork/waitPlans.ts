@@ -19,6 +19,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import { offersModel, roomFor } from "@t3tools/shared/fork/accounts";
+import { guestsMayReach } from "@t3tools/shared/fork/shares";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -253,6 +254,34 @@ export const make = Effect.gen(function* () {
       });
     }
     return { waits, chores } satisfies ThreadPlan;
+  });
+
+  /** What guests wrote, as far as it may reach the agent without the owner. */
+  const planGuests = Effect.fnUntraced(function* (
+    thread: OrchestrationV2AppThread,
+    { held }: PlanInput,
+  ) {
+    const waiting = thread.guestShare?.messages.filter(({ status }) => status === "pending") ?? [];
+    if (waiting.length === 0) return [];
+    if (!guestsMayReach(yield* accountsOf(thread.projectId), thread.modelSelection)) return [];
+    const waits: Array<PlannedWait> = [];
+    for (const message of waiting) {
+      const { submittedAt: since } = message;
+      const due = yield* dueAt("guestMessage", Date.parse(since));
+      if (due === null || (yield* isForgotten(DateTime.makeUnsafe(since)))) continue;
+      const id = `guest:${message.id}`;
+      waits.push({
+        id,
+        threadId: thread.id,
+        reason: "guestMessage",
+        since,
+        goesOnAt: held(id) ? null : iso(due),
+        step: { type: "allow" },
+        ...heldMark(held(id)),
+        goOn: (_selection, by) => actions.sendGuestMessage(thread.id, message, by),
+      });
+    }
+    return waits;
   });
 
   /** The way off an account that is used up or signed out. */
@@ -725,7 +754,7 @@ export const make = Effect.gen(function* () {
     });
     const next: ThreadPlan = yield* step();
     return {
-      waits: [...requests.waits, ...next.waits],
+      waits: [...requests.waits, ...next.waits, ...(yield* planGuests(thread, input))],
       chores: [...requests.chores, ...next.chores, ...(yield* reportOf(next))],
     } satisfies ThreadPlan;
   });

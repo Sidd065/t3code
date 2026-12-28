@@ -12,10 +12,13 @@ import {
 } from "@t3tools/contracts/guestShare";
 import type {
   OrchestrationV2AppThread,
+  OrchestrationV2CreationSource,
   OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
+
+import { guestIntroduction, mailboxFor, ofSameGuest } from "../fork/guestMailbox.ts";
 
 export type GuestShareCommand = Extract<
   OrchestrationV2ServerCommand,
@@ -145,6 +148,7 @@ export function decideGuestShareCommand(input: {
       return withShare({ ...share, guestName: command.guestName });
     }
     case "thread.guest-message.submit": {
+      const share = mailboxFor(thread.guestShare ?? null, command, now);
       if (
         thread.archivedAt !== null ||
         thread.deletedAt !== null ||
@@ -156,8 +160,9 @@ export function decideGuestShareCommand(input: {
         return Result.fail(GUEST_FAILURE.inactive);
       }
       if (
-        share.messages.filter((message) => message.status === "pending").length >=
-        GUEST_PENDING_MESSAGE_LIMIT
+        share.messages
+          .filter(ofSameGuest(command.guest))
+          .filter((message) => message.status === "pending").length >= GUEST_PENDING_MESSAGE_LIMIT
       ) {
         return Result.fail(GUEST_FAILURE.busy);
       }
@@ -179,6 +184,7 @@ export function decideGuestShareCommand(input: {
             status: "pending",
             submittedAt: DateTime.formatIso(now),
             ...(attachments.length === 0 ? {} : { attachments }),
+            ...(command.guest === undefined ? {} : { guest: command.guest }),
           },
         ]),
       };
@@ -214,6 +220,7 @@ export function decideGuestMessageSend(input: {
   readonly thread: OrchestrationV2AppThread;
   readonly guestMessageId: GuestMessageId;
   readonly now: DateTime.Utc;
+  readonly sentFrom?: OrchestrationV2CreationSource;
 }): Result.Result<
   {
     readonly thread: OrchestrationV2AppThread;
@@ -225,11 +232,11 @@ export function decideGuestMessageSend(input: {
   const share = input.thread.guestShare ?? null;
   if (share === null) return Result.fail("This thread has no guest link.");
   const message = share.messages.find((candidate) => candidate.id === input.guestMessageId);
-  const name = share.guestName ?? "Guest";
+  const name = message?.guest?.name ?? share.guestName ?? "Guest";
   const guestText = message?.text ?? "";
   return Result.map(resolveMessage(share, input.guestMessageId, "sent"), (next) => ({
     thread: { ...input.thread, guestShare: next, updatedAt: input.now },
-    text: `Message from guest ${name}, sent by the owner:\n\n${guestText}`,
+    text: `${guestIntroduction(name, input.sentFrom)}\n\n${guestText}`,
     guest: { guestMessageId: input.guestMessageId, name, text: guestText, shareId: share.id },
   }));
 }

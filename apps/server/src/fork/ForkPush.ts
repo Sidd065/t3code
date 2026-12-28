@@ -273,7 +273,10 @@ const make = Effect.gen(function* () {
     const reasonKey = `${deviceId}:${reason}`;
     const soundedBefore =
       reason !== null && now - (soundAt.get(reasonKey) ?? -Infinity) < SAME_REASON_MS;
-    const silent = isTold || news.kind === "late" || soundedBefore;
+    // A guest's message took the place of what the thread said before, which comes back now.
+    const isBack =
+      told !== undefined && pushNews.isGuestNews(told.newsId) && news.readyAt <= told.at;
+    const silent = isTold || isBack || news.kind === "late" || soundedBefore;
     const message = { type: "show", threadId, at, alertId: news.id, silent, ...text } as const;
     yield* deliver(phone, message, {
       urgent: !isTold,

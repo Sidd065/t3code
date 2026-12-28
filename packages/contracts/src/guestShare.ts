@@ -9,6 +9,7 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import { ForkGuest } from "./fork/shares.ts";
 
 /**
  * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
@@ -37,6 +38,8 @@ export const ThreadGuestMessage = Schema.Struct({
   submittedAt: IsoDateTime,
   /** The thread's attachments, deleted if the message is dismissed. Absent on older messages. */
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  /** Who wrote it, when it came through a link of the fork. Many of them share one thread. */
+  guest: Schema.optional(ForkGuest),
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 

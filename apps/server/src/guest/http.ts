@@ -10,7 +10,6 @@ import {
   GUEST_SHARE_PARAM,
   GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
   GUEST_MESSAGE_MAX_ATTACHMENTS,
-  GUEST_SHARE_TTL_MS,
   GuestRedeemRequest,
   GuestSubmitRequest,
   guestSessionCookieName,
@@ -125,7 +124,8 @@ const redeemRoute = HttpRouter.add(
             secure: true,
             sameSite: "strict",
             path: GUEST_ROUTE_PREFIX,
-            maxAge: Duration.millis(GUEST_SHARE_TTL_MS),
+            // The server checks the end of the share, and a link of the fork can have none.
+            maxAge: Duration.days(400),
           }),
         ),
       ),

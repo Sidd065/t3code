@@ -71,6 +71,34 @@ function questionButtons([question, second]: ReadonlyArray<Question>): Pick<
   return { buttons: shown, reply: allowCustomAnswer === false ? null : REPLY };
 }
 
+type GuestNews = Extract<ThreadNews, { readonly kind: "guests" }>;
+
+function guestText({ messages, goesOnAt }: GuestNews, words: WaitWords) {
+  const nameOf = ({ guest }: GuestNews["messages"][number]) => guest?.name ?? "a guest";
+  const [name = "", ...others] = new Set(messages.map(nameOf));
+  const isOne = messages.length === 1;
+  const texts = messages.map((message) => {
+    const files = (message.attachments ?? []).map((file) => file.name).join(", ");
+    const text = lines(message.text, files && `(Attached: ${files})`);
+    return others.length === 0 ? text : `${nameOf(message)}: ${text}`;
+  });
+  const foot =
+    goesOnAt === null
+      ? ""
+      : `Without an answer, the agent gets ${isOne ? "it" : "the first one"} ${words.at(goesOnAt)}.`;
+  const answer = (send: boolean, label: string): Button => ({
+    label: isOne ? label : `${label} all`,
+    action: { type: "guests", send },
+  });
+  // A picture or a document cannot be checked in a notification.
+  const canSend = messages.every(({ attachments = [] }) => attachments.length === 0);
+  return {
+    kind: `${isOne ? "Message" : `${messages.length} messages`} from ${others.length === 0 ? name : "guests"}`,
+    text: lines(...texts, foot),
+    buttons: [...(canSend ? [answer(true, "Send")] : []), answer(false, "Dismiss")],
+  };
+}
+
 function decide(decision: "accept" | "decline", label: string): Button {
   return { label, action: { type: "decide", decision } };
 }
@@ -123,6 +151,10 @@ function write(news: ThreadNews, words: WaitWords): PushText {
         reply: REPLY,
       };
     }
+    case "guests": {
+      const { kind, text, buttons } = guestText(news, words);
+      return { channel: "needsYou", title: titled(kind), text, buttons, reply: null };
+    }
     case "stop": {
       const { wait } = news;
       const { title, detail } = waitText(wait, words);
@@ -172,12 +204,16 @@ const bytesOf = (text: PushText) => Buffer.byteLength(JSON.stringify(text));
 
 /** The words of the news, short enough for Google and for Android. */
 export function pushText(news: ThreadNews, words: WaitWords): PushText {
-  const { title: fullTitle, text: fullText, ...rest } = write(news, words);
+  const { title: fullTitle, text: fullText, buttons, ...others } = write(news, words);
+  const rest = { ...others, buttons };
   const title = truncate(fullTitle, 150);
   let text = truncate(fullText, TEXT_MAX);
   // A script such as Hindi takes three bytes for each letter.
   while (text.length > 50 && bytesOf({ title, text, ...rest }) > CONTENT_MAX_BYTES) {
     text = truncate(text, Math.floor(text.length * 0.8));
   }
-  return { title, text, ...rest };
+  if (text === fullText) return { title, text, ...rest };
+  // The owner reads all of what a guest wrote before it goes to the agent.
+  const isAnswer = ({ action }: Button) => action.type !== "guests" || !action.send;
+  return { title, text, ...others, buttons: buttons.filter(isAnswer) };
 }

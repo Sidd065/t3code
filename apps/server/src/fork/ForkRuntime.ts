@@ -12,6 +12,7 @@ import * as ForkFirebase from "./ForkFirebase.ts";
 import * as ForkHistory from "./ForkHistory.ts";
 import * as ForkPush from "./ForkPush.ts";
 import * as ForkSettings from "./ForkSettings.ts";
+import * as ForkShares from "./ForkShares.ts";
 import * as ForkTexts from "./ForkTexts.ts";
 import * as ForkThreadRules from "./ForkThreadRules.ts";
 import * as ForkWaits from "./ForkWaits.ts";
@@ -20,6 +21,7 @@ export type ForkServices =
   | ForkAccounts.ForkAccounts
   | ForkPush.ForkPush
   | ForkSettings.ForkSettings
+  | ForkShares.ForkShares
   | ForkTexts.ForkTexts
   | ForkThreadRules.ForkThreadRules
   | ForkWaits.ForkWaits;
@@ -41,6 +43,8 @@ export const layer = Layer.merge(
   Layer.effect(ForkRuntime, Effect.context<ForkServices>()),
   ForkHistory.layer,
 ).pipe(
-  Layer.provide(ForkPush.layer.pipe(Layer.provideMerge(layerServices))),
+  Layer.provide(
+    Layer.merge(ForkPush.layer, ForkShares.layer).pipe(Layer.provideMerge(layerServices)),
+  ),
   Layer.provide(Layer.merge(ForkDatabase.layer, ForkFirebase.layer)),
 );

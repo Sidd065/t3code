@@ -10,6 +10,7 @@ import * as ForkAccounts from "./ForkAccounts.ts";
 import * as ForkPush from "./ForkPush.ts";
 import * as ForkRuntime from "./ForkRuntime.ts";
 import * as ForkSettings from "./ForkSettings.ts";
+import * as ForkShares from "./ForkShares.ts";
 import * as ForkTexts from "./ForkTexts.ts";
 import * as ForkThreadRules from "./ForkThreadRules.ts";
 import * as ForkWaits from "./ForkWaits.ts";
@@ -105,6 +106,21 @@ export const layer = (sessionId: AuthSessionId) =>
           run(
             FORK_WS_METHODS.pushRegister,
             Effect.flatMap(ForkPush.ForkPush, ({ register }) => register(sessionId, phone)),
+          ),
+        [FORK_WS_METHODS.sharesSubscribe]: () =>
+          stream(
+            FORK_WS_METHODS.sharesSubscribe,
+            Effect.map(ForkShares.ForkShares, ({ changes }) => changes),
+          ),
+        [FORK_WS_METHODS.sharesCreate]: (input) =>
+          run(
+            FORK_WS_METHODS.sharesCreate,
+            Effect.flatMap(ForkShares.ForkShares, ({ create }) => create(input)),
+          ),
+        [FORK_WS_METHODS.sharesRevoke]: ({ ids }) =>
+          run(
+            FORK_WS_METHODS.sharesRevoke,
+            Effect.flatMap(ForkShares.ForkShares, ({ revoke }) => revoke(ids)),
           ),
       });
     }),

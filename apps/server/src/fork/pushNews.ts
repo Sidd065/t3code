@@ -9,6 +9,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ForkWait, ForkWaitReason } from "@t3tools/contracts/fork/waits";
+import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
@@ -54,6 +55,13 @@ export type ThreadNews = {
   /** Something that only the app can show, such as a form or a sign-in. */
   | { readonly kind: "card"; readonly text: string }
   | { readonly kind: "plan"; readonly markdown: string; readonly goesOnAt: string | null }
+  | {
+      readonly kind: "guests";
+      /** All that waits for the owner, the oldest first. */
+      readonly messages: ReadonlyArray<ThreadGuestMessage>;
+      /** When the agent gets the first of them without the owner. */
+      readonly goesOnAt: string | null;
+    }
   | { readonly kind: "stop"; readonly wait: ForkWait }
   | { readonly kind: "failure"; readonly text: string }
   /** The agent went on without an answer, and can still get one. */
@@ -74,6 +82,10 @@ const HERE = EnvironmentId.make("here");
 const millis = DateTime.toEpochMillis;
 const requestNewsId = (requestId: string) => `request:${requestId}`;
 const lateNewsId = (requestId: string) => `late:${requestId}`;
+const GUESTS = "guests:";
+/** Named after the newest message, so that each one is news. */
+export const guestNewsId = (guestMessageId: string) => `${GUESTS}${guestMessageId}`;
+export const isGuestNews = (newsId: string): boolean => newsId.startsWith(GUESTS);
 
 /** The request that the thread's news is about. */
 export const requestOfNews = (newsId: string): string | null =>
@@ -155,6 +167,30 @@ export const make = Effect.gen(function* () {
       text: description?.trim() || "The agent waits for you.",
     };
   };
+
+  const guestNews = Effect.fnUntraced(function* (
+    thread: OrchestrationV2ThreadShell,
+    waits: ReadonlyArray<ForkWait>,
+  ) {
+    if ((thread.pendingGuestMessageCount ?? 0) === 0) return null;
+    const { guestShare } = (yield* threads.getThreadRecords(thread.id, [])).thread;
+    const messages = guestShare?.messages.filter(({ status }) => status === "pending") ?? [];
+    const newest = messages.at(-1);
+    if (newest === undefined) return null;
+    const since = Date.parse(newest.submittedAt);
+    const goesOnAt = waits.flatMap((wait) =>
+      wait.reason === "guestMessage" && wait.goesOnAt !== null ? [wait.goesOnAt] : [],
+    );
+    return {
+      thread,
+      id: guestNewsId(newest.id),
+      readyAt: since + STOP_READY_MS,
+      staleAt: since + 7 * DAY_MS,
+      kind: "guests",
+      messages,
+      goesOnAt: goesOnAt.sort()[0] ?? null,
+    } satisfies ThreadNews;
+  });
 
   const stopNews = (thread: OrchestrationV2ThreadShell, wait: ForkWait): ThreadNews | null => {
     if (wait.held === true) return null;
@@ -251,9 +287,11 @@ export const make = Effect.gen(function* () {
       if (subagentUserWait(thread) !== null) {
         return (yield* requestNews(thread, waits)) ?? taskNews(thread);
       }
-      return stop === undefined ? null : stopNews(thread, stop);
+      const written = yield* guestNews(thread, waits);
+      return written ?? (stop === undefined ? null : stopNews(thread, stop));
     }
-    const needed = (yield* requestNews(thread, waits)) ?? taskNews(thread);
+    const needed =
+      (yield* requestNews(thread, waits)) ?? taskNews(thread) ?? (yield* guestNews(thread, waits));
     if (needed !== null) return needed;
     if (stop !== undefined) return stopNews(thread, stop);
     const result = yield* resultNews(thread, waits);

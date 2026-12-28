@@ -1,10 +1,12 @@
 /** What a thread does when it goes on by itself. Each is a command that a person has in the app too. */
 import {
   CommandId,
+  type GuestMessageId,
   MessageId,
   type ProviderSessionId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2AppThread,
@@ -236,7 +238,42 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  /** Gives the agent what a guest wrote. It learns who the guest is, and who sends the message. */
+  const sendGuestMessage = Effect.fn("waitActions.sendGuestMessage")(function* (
+    threadId: ThreadId,
+    { id: guestMessageId, attachments = [] }: Pick<ThreadGuestMessage, "id" | "attachments">,
+    by: "owner" | "server",
+  ) {
+    const id = yield* tryId(`guest:${guestMessageId}`);
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`command:${id}`),
+      messageId: MessageId.make(`message:${id}`),
+      threadId,
+      guestMessageId,
+      text: "",
+      attachments,
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: by === "owner" ? "mobile" : "server",
+    });
+  });
+
+  const dismissGuestMessage = Effect.fn("waitActions.dismissGuestMessage")(function* (
+    threadId: ThreadId,
+    guestMessageId: GuestMessageId,
+  ) {
+    yield* threads.dispatch({
+      type: "thread.guest-message.dismiss",
+      commandId: yield* commandId(`dismiss:${guestMessageId}`),
+      threadId,
+      guestMessageId,
+    });
+  });
+
   return {
+    sendGuestMessage,
+    dismissGuestMessage,
     answer,
     decide,
     goOn,

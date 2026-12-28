@@ -10,7 +10,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ForkWaits from "./ForkWaits.ts";
 import type * as pushNews from "./pushNews.ts";
-import { requestOfNews } from "./pushNews.ts";
+import { guestNewsId, requestOfNews } from "./pushNews.ts";
 import { numberedOption } from "./pushText.ts";
 import * as waitActions from "./waitActions.ts";
 
@@ -157,10 +157,25 @@ export const make = Effect.fn("pushAnswers.make")(function* (
     yield* actions.implementPlan(thread, plan, "owner");
   });
 
+  /** Only what the notification showed. Later messages have an alert of their own. */
+  const answerGuests = Effect.fnUntraced(function* ({ threadId, alertId }: Act, send: boolean) {
+    const { thread } = yield* threads.getThreadRecords(threadId, []);
+    const messages = thread.guestShare?.messages ?? [];
+    const newest = messages.findIndex(({ id }) => alertId === guestNewsId(id));
+    const waiting = messages.slice(0, newest + 1).filter(({ status }) => status === "pending");
+    if (waiting.length === 0) return yield* refused("This does not wait for you any more.");
+    for (const message of waiting) {
+      yield* send
+        ? actions.sendGuestMessage(threadId, message, "owner")
+        : actions.dismissGuestMessage(threadId, message.id);
+    }
+  });
+
   const run = Effect.fnUntraced(function* (input: Act) {
     const { threadId, alertId, id, action } = input;
     if (action.type === "wait") return yield* waits.act(action.wait);
     if (action.type === "implementPlan") return yield* implementPlan(input);
+    if (action.type === "guests") return yield* answerGuests(input, action.send);
     const requestId = requestOfNews(alertId);
     if (requestId === null) {
       return yield* action.type === "write"

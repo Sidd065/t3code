@@ -2,7 +2,15 @@ import { describe, it } from "@effect/vitest";
 import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import { lateAnswerText } from "@t3tools/shared/fork/autoAnswer";
 
-import { asks, HOUR_MS, makeForkStory, resumesOn, usedUp, works } from "../testkit/ForkKit.ts";
+import {
+  asks,
+  guestWrites,
+  HOUR_MS,
+  makeForkStory,
+  resumesOn,
+  usedUp,
+  works,
+} from "../testkit/ForkKit.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Fork: phones hear of what threads need", () => {
@@ -127,6 +135,52 @@ describe("Fork: phones hear of what threads need", () => {
       Story.when(Thread.markUnread(t)),
       pass("10 seconds"),
       gets("mine"),
+    );
+  });
+
+  it.effect("shows what guests wrote, and sends it on with one tap", () => {
+    const { story, pass, phone, gets, answers } = makeForkStory("push-guests");
+    const t = Thread.ref("shared");
+    const question = "Does it work offline?";
+    return story(
+      phone("mine"),
+      works(t),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("6 seconds"),
+      gets("mine", { title: /^Finished/, silent: false }),
+      guestWrites(t, "Anna", question),
+      pass("4 seconds"),
+      gets("mine", "clear", {
+        title: /^Message from Anna · /,
+        text: question,
+        silent: false,
+        buttons: ["Send", "Dismiss"],
+        reply: null,
+      }),
+      guestWrites(t, "Ben", "x".repeat(2000)),
+      pass("4 seconds"),
+      // The owner cannot read all of it here, so it does not go to the agent from here.
+      gets("mine", "clear", { title: /^2 messages from guests · /, buttons: ["Dismiss all"] }),
+      answers("mine", t, { tap: "Dismiss all" }),
+      pass("1 second"),
+      gets("mine", { title: /^Finished/, silent: true }),
+      answers("mine", t, { text: "And now the docs" }),
+      Story.turnStarts(t, /And now the docs/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.visit(t)),
+      pass("6 seconds"),
+      gets("mine", "clear"),
+
+      guestWrites(t, "Anna", "First"),
+      guestWrites(t, "Anna", "Second"),
+      pass("4 seconds"),
+      gets("mine", { title: /^2 messages from Anna · /, text: "First\nSecond" }),
+      answers("mine", t, { tap: "Send all" }),
+      Story.turnStarts(t, "Message from guest Anna, sent by the owner:\n\nFirst"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /Second$/),
+      pass("1 second"),
+      gets("mine", "clear"),
     );
   });
 

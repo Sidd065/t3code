@@ -1,7 +1,8 @@
 /**
  * Makes this server reachable through a Cloudflare tunnel of one's own: its token is in the file
  * tunnel.token beside service.env. T3 Code runs the tunnel like one of T3 Connect. It watches the
- * connection, starts it again and knows its address.
+ * connection, starts it again and knows its address. The word `guests=<host name>` in that file
+ * names a second address, which share links lead to.
  */
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
@@ -25,18 +26,33 @@ const TOKEN_FILE = "tunnel.token";
 /** Tells it from a tunnel of T3 Connect. */
 const TUNNEL_NAME = "own";
 
+const GUESTS = "guests=";
+
+const readTunnelFile = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const file = path.join(baseDir, TOKEN_FILE);
+  const text = (yield* fs.exists(file)) ? yield* fs.readFileString(file) : "";
+  const words = text.split(/\s+/).filter((word) => word !== "");
+  return {
+    // Cloudflare shows the token at the end of a command, which may be copied as a whole.
+    token: words.filter((word) => !word.startsWith(GUESTS)).at(-1) ?? null,
+    guestHost: words.find((word) => word.startsWith(GUESTS))?.slice(GUESTS.length) || null,
+  };
+});
+
+/** The host name that is for guests only, or null when the file names none. */
+export const guestHost = Effect.map(readTunnelFile, (file) => file.guestHost).pipe(
+  Effect.orElseSucceed(() => null),
+);
+
 /** Call before T3 Code starts the tunnel it has stored. */
 export const prepareOwnTunnel = Effect.fn("ForkTunnel.prepareOwnTunnel")(
   function* (localOrigin: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
-    const { baseDir } = yield* ServerConfig.ServerConfig;
-    const file = path.join(baseDir, TOKEN_FILE);
-    const text = (yield* fs.exists(file)) ? yield* fs.readFileString(file) : "";
-    // Cloudflare shows the token at the end of a command, which may be copied as a whole.
-    const token = text.trim().split(/\s+/).at(-1);
-    if (!token) {
+    const { token } = yield* readTunnelFile;
+    if (token === null) {
       const stored = Option.flatMap(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG), (bytes) =>
         decodeRuntimeConfig(new TextDecoder().decode(bytes)),
       );

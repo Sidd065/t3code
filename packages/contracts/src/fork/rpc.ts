@@ -7,6 +7,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import {
+  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
@@ -22,6 +23,12 @@ import {
 } from "./accounts.ts";
 import { ForkPushPhone, ForkPushRegisterResult } from "./push.ts";
 import { ForkSettings, ForkSettingsPatch } from "./settings.ts";
+import {
+  ForkShareCreateInput,
+  ForkShareCreateResult,
+  ForkShareRevokeInput,
+  ForkShares,
+} from "./shares.ts";
 import { ForkText, ForkTextsSubscribeInput, ForkTextWriteInput } from "./texts.ts";
 import { ForkWait, ForkWaitActInput } from "./waits.ts";
 
@@ -29,7 +36,7 @@ import { ForkWait, ForkWaitActInput } from "./waits.ts";
  * What a client can call on a server, as `capabilities.fork`. It goes up when a call is added that
  * a screen depends on, so that a newer client hides the screen of an older server.
  */
-export const FORK_FEATURE_LEVEL = 1;
+export const FORK_FEATURE_LEVEL = 2;
 
 export const FORK_WS_METHODS = {
   settingsSubscribe: "fork.settings.subscribe",
@@ -44,6 +51,9 @@ export const FORK_WS_METHODS = {
   textsSubscribe: "fork.texts.subscribe",
   textsWrite: "fork.texts.write",
   pushRegister: "fork.push.register",
+  sharesSubscribe: "fork.shares.subscribe",
+  sharesCreate: "fork.shares.create",
+  sharesRevoke: "fork.shares.revoke",
 } as const;
 
 /** The calls that stream, which a client subscribes to. */
@@ -52,7 +62,8 @@ export type ForkSubscriptionRpcTag =
   | typeof FORK_WS_METHODS.accountsSubscribe
   | typeof FORK_WS_METHODS.threadsSubscribe
   | typeof FORK_WS_METHODS.waitsSubscribe
-  | typeof FORK_WS_METHODS.textsSubscribe;
+  | typeof FORK_WS_METHODS.textsSubscribe
+  | typeof FORK_WS_METHODS.sharesSubscribe;
 
 /** The server could not read or write what a call of the fork needs. Its log has the cause. */
 export class ForkRequestError extends Schema.TaggedError<ForkRequestError>()("ForkRequestError", {
@@ -138,6 +149,24 @@ const WsForkPushRegisterRpc = Rpc.make(FORK_WS_METHODS.pushRegister, {
   error: forkError,
 });
 
+const WsForkSharesSubscribeRpc = Rpc.make(FORK_WS_METHODS.sharesSubscribe, {
+  payload: Schema.Struct({}),
+  success: ForkShares,
+  error: forkError,
+  stream: true,
+});
+
+const WsForkSharesCreateRpc = Rpc.make(FORK_WS_METHODS.sharesCreate, {
+  payload: ForkShareCreateInput,
+  success: ForkShareCreateResult,
+  error: forkError,
+});
+
+const WsForkSharesRevokeRpc = Rpc.make(FORK_WS_METHODS.sharesRevoke, {
+  payload: ForkShareRevokeInput,
+  error: forkError,
+});
+
 export const ForkWsRpcGroup = RpcGroup.make(
   WsForkSettingsSubscribeRpc,
   WsForkSettingsUpdateRpc,
@@ -151,6 +180,9 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsForkTextsSubscribeRpc,
   WsForkTextsWriteRpc,
   WsForkPushRegisterRpc,
+  WsForkSharesSubscribeRpc,
+  WsForkSharesCreateRpc,
+  WsForkSharesRevokeRpc,
 );
 
 /** The fork's part of `CLIENT_GUARDED_RPC_SCOPES`: calls that a client offers only with the scope. */
@@ -162,6 +194,10 @@ export const FORK_CLIENT_GUARDED_RPC_SCOPES = {
   [FORK_WS_METHODS.waitsAct]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.textsWrite]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.pushRegister]: AuthOrchestrationOperateScope,
+  // Whoever sees the links can hand them on, so the list needs the same right as making them.
+  [FORK_WS_METHODS.sharesSubscribe]: AuthAccessWriteScope,
+  [FORK_WS_METHODS.sharesCreate]: AuthAccessWriteScope,
+  [FORK_WS_METHODS.sharesRevoke]: AuthAccessWriteScope,
 } as const;
 
 /** The fork's reading calls, which `RPC_REQUIRED_SCOPES` on the server adds. */

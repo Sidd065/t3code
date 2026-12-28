@@ -1,5 +1,11 @@
 /** Runs the fork's services beside a story's server, with accounts that the story controls. */
-import { AuthSessionId, EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  AuthSessionId,
+  EnvironmentId,
+  GuestMessageId,
+  GuestShareId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ForkThreadRulePatch, ForkThreadsMoveInput } from "@t3tools/contracts/fork/accounts";
 import {
   type ForkPushAction,
@@ -12,6 +18,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { mailboxId } from "@t3tools/shared/fork/shares";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
@@ -34,6 +41,7 @@ import * as ForkFollowUp from "../src/fork/ForkFollowUp.ts";
 import * as ForkPush from "../src/fork/ForkPush.ts";
 import * as ForkRuntime from "../src/fork/ForkRuntime.ts";
 import * as ForkSettings from "../src/fork/ForkSettings.ts";
+import type * as ForkShares from "../src/fork/ForkShares.ts";
 import * as ForkThreadRules from "../src/fork/ForkThreadRules.ts";
 import * as ForkWaits from "../src/fork/ForkWaits.ts";
 import * as pushBox from "../src/fork/pushBox.ts";
@@ -97,6 +105,14 @@ const snapshotOf = (name: AccountName): ServerProvider => ({
   skills: [],
   continuation: { groupKey: ACCOUNTS[name].continuationKey ?? name },
 });
+
+/** Makes an account one of Pi with a server of the owner's own, which guests may reach. */
+export const OWN_SERVER: Partial<ServerProvider> = {
+  driver: ProviderDriverKind.make("pi"),
+  models: [
+    { slug: MODEL, name: MODEL, isCustom: false, capabilities: null, subProvider: "own-server" },
+  ],
+};
 
 export const weekOf = (week: {
   readonly usedPercent: number;
@@ -260,6 +276,27 @@ export type ExpectedWait = Partial<Omit<ForkWait, "threadId" | "goesOnAt">> & {
 
 const failed = (message: string) => new StepFailed({ message });
 
+/** A guest writes through a link that needs the owner. */
+export const guestWrites = (threadId: ThreadId, name: string, text: string): Steps =>
+  Story.when({
+    _tag: "CommandBuilder",
+    label: `${name} writes ${summarize(text)}`,
+    threadId,
+    build: ({ nextCommandId }, id) =>
+      Effect.succeed({
+        type: "thread.guest-message.submit",
+        commandId: nextCommandId("guest"),
+        threadId: id,
+        shareId: mailboxId(id),
+        guestMessageId: GuestMessageId.make(`${name}: ${text}`),
+        text,
+        guest: { linkId: GuestShareId.make("link"), guestId: name, name },
+      }),
+  });
+
+/** The links need a tunnel, which a story does not have. */
+type Services = Exclude<ForkRuntime.ForkServices, ForkShares.ForkShares>;
+
 export function makeForkStory(name: string) {
   let hasBackgroundWork = false;
   const claude: StoryProviderConfig = {
@@ -323,12 +360,10 @@ export function makeForkStory(name: string) {
   const followUp = Effect.runSync(ForkFollowUp.make);
   const phones = makePhones();
 
-  let services: Context.Context<ForkRuntime.ForkServices> | undefined;
+  let services: Context.Context<Services> | undefined;
   let stop: Effect.Effect<void> = Effect.void;
   let start: Effect.Effect<void> = Effect.void;
-  const use = <A, E extends { readonly message: string }>(
-    effect: Effect.Effect<A, E, ForkRuntime.ForkServices>,
-  ) =>
+  const use = <A, E extends { readonly message: string }>(effect: Effect.Effect<A, E, Services>) =>
     Effect.suspend(() =>
       services === undefined
         ? Effect.fail(failed("The fork's services do not run."))
@@ -493,12 +528,13 @@ export function makeForkStory(name: string) {
           });
         }),
       ),
-    act: (threadId: ThreadId, action: ForkWaitActInput["action"]): Steps =>
+    /** On the only wait of the thread, unless `named` says which one. */
+    act: (threadId: ThreadId, action: ForkWaitActInput["action"], named?: string): Steps =>
       Story.run(
-        `${action.type} on the wait of ${threadId}`,
+        `${action.type} on ${named ?? `the wait of ${threadId}`}`,
         Effect.gen(function* () {
-          const { id } = yield* findWait(threadId);
-          yield* use(ForkWaits.ForkWaits.use(({ act }) => act({ waitId: id, action })));
+          const waitId = named ?? (yield* findWait(threadId)).id;
+          yield* use(ForkWaits.ForkWaits.use(({ act }) => act({ waitId, action })));
         }),
       ),
     settings: (patch: ForkSettingsPatch): Steps =>

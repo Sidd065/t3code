@@ -42,6 +42,8 @@ export const ForkPushAction = Schema.Union([
     decision: Schema.Literals(["accept", "decline"]),
   }),
   Schema.Struct({ type: Schema.Literal("implementPlan") }),
+  /** Sends or dismisses what guests wrote, up to the message that the alert is named after. */
+  Schema.Struct({ type: Schema.Literal("guests"), send: Schema.Boolean }),
   Schema.Struct({ type: Schema.Literal("wait"), wait: ForkWaitActInput }),
   /** What the owner typed. */
   Schema.Struct({ type: Schema.Literal("write"), text: TrimmedNonEmptyString }),

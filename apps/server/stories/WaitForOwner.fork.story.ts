@@ -5,10 +5,13 @@ import { AUTO_ANSWER, AUTO_PLAN_APPROVAL } from "@t3tools/shared/fork/autoAnswer
 import {
   asks,
   goesOn,
+  guestWrites,
   HOUR_MS,
   makeForkStory,
   opens,
+  OWN_SERVER,
   resumesOn,
+  selectionOf,
   usedUp,
   works,
 } from "../testkit/ForkKit.ts";
@@ -197,6 +200,39 @@ describe("Fork: threads do not wait for the owner without an end", () => {
       Story.emit(Provider.turnCompleted(t)),
       pass("5 hours"),
       Story.runs(t, ["completed", "completed"]),
+    );
+  });
+
+  it.effect("gives the agent what a guest wrote, but only on a server of the owner", () => {
+    const { story, pass, settings, act, waits, reports } = makeForkStory("go-on-guest");
+    const { codex } = story.providers;
+    const [own, plan] = [Thread.ref("own-server"), Thread.ref("plan-account")];
+    const writes = (threadId: typeof own) => guestWrites(threadId, "Anna", "Does it work?");
+    return story(
+      reports("codex", OWN_SERVER),
+      Story.when(Thread.create(own, { modelSelection: selectionOf("codex") })),
+      Story.when(Thread.create(plan)),
+      writes(own),
+      pass("1 day"),
+      waits(own),
+      settings({ waits: { guestMessage: 10 } }),
+      writes(plan),
+      guestWrites(own, "Ben", "Please do not send this"),
+      pass("1 second"),
+      waits(plan),
+      waits(
+        own,
+        { reason: "guestMessage", inMinutes: 10 },
+        { reason: "guestMessage", inMinutes: 10 },
+      ),
+      act(own, { type: "hold" }, "guest:Ben: Please do not send this"),
+      pass("10 minutes"),
+      Story.turnStarts(own, /^Message from guest Anna, through a link[^\n]+:\n\nDoes it work\?$/, {
+        provider: codex,
+      }),
+      Story.emit(Provider.turnCompleted(own)),
+      pass("1 day"),
+      waits(own, { reason: "guestMessage", held: true, inMinutes: null }),
     );
   });
 
