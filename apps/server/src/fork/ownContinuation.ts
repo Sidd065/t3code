@@ -5,3 +5,7 @@ const GO_ON_MESSAGE_PREFIX = "message:fork-go-on:";
 /** Whether the run is one with which a thread went on by itself. */
 export const isOwnContinuation = (run: OrchestrationV2Run): boolean =>
   run.manualContinuationOfRunId !== undefined && run.userMessageId.startsWith(GO_ON_MESSAGE_PREFIX);
+
+/** What the agent reads as its turn goes on. One that cannot resume a turn has to be asked to. */
+export const continuationNote = (detail: string | undefined, cannotResume: boolean): string =>
+  detail ?? (cannotResume ? "The turn before this one stopped before it was done." : "");

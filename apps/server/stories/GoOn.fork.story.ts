@@ -381,6 +381,33 @@ describe("Fork: threads that stopped go on by themselves", () => {
     );
   });
 
+  it.effect("asks an agent that cannot resume its turn to continue", () => {
+    const { story, pass } = makeForkStory("go-on-prompt");
+    const { codex } = story.providers;
+    const t = Thread.ref("prompt");
+    const overloaded = Story.emit(
+      Provider.turnFailed(t, { message: "503: Loading model", class: "provider_error" }),
+    );
+    return story(
+      Story.when(Thread.create(t, { modelSelection: selectionOf("codex") })),
+      Story.when(Thread.send(t, "long work")),
+      Story.turnStarts(t, "long work", { provider: codex }),
+      overloaded,
+      pass("30 seconds"),
+      Story.turnStarts(t, /stopped before it was done.*Continue where you left off/s, {
+        provider: codex,
+      }),
+      overloaded,
+      pass("1 minute"),
+      Story.turnStarts(t, /stopped before it was done.*Continue where you left off/s, {
+        provider: codex,
+      }),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("1 second"),
+      Story.runs(t, ["failed", "failed", "completed"]),
+    );
+  });
+
   it.effect("starts the messages that a restart held, once the cut-off turn is done", () => {
     const { story, pass, restart } = makeForkStory("go-on-held-queue");
     const { first } = story.providers;

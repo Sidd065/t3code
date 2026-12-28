@@ -51,6 +51,7 @@ import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
+import { continuationNote } from "../fork/ownContinuation.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -2129,7 +2130,12 @@ export const layer: Layer.Layer<
         stoppedPullRequestWatches.length === 0
           ? ""
           : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
-        manualResume ? (message.notification?.detail ?? "") : "",
+        manualResume
+          ? continuationNote(
+              message.notification?.detail,
+              session.resumeTurn === undefined && unsentResumeMessage === undefined,
+            )
+          : "",
         scheduledContext,
       ]
         .filter((part) => part !== "")
