@@ -35,6 +35,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 
+import { throughTunnelText } from "../../fork/networkAccess";
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
@@ -1070,7 +1071,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           : isLocalBackendNetworkAccessible
             ? gt`Remote access is already configured. Change network exposure where the server starts.`
             : currentAuthPolicy === "loopback-browser"
-              ? gt`Only this machine can connect. Restart with a non-loopback host for remote pairing.`
+              ? (throughTunnelText() ??
+                gt`Only this machine can connect. Restart with a non-loopback host for remote pairing.`)
               : gt`Network exposure information is unavailable.`
       }
       control={

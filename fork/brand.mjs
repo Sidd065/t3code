@@ -168,6 +168,36 @@ const EDITS = [
     ],
   ],
   [
+    "apps/web/src/components/settings/SettingsPanels.tsx",
+    [
+      '{isElectron ? (\n          <SettingsRow\n            {...setting("host-request-notifications")}',
+      '{false ? (\n          <SettingsRow\n            {...setting("host-request-notifications")}',
+    ],
+  ],
+  [
+    "apps/web/src/components/settings/settingsSearch.ts",
+    [
+      '  {\n    id: "host-request-notifications",\n    title: msg("T3 Connect join requests"),\n    to: "/settings/general",\n    desktopOnly: true,\n    searchTerms: [msg("Notifications"), msg("Add machine")],\n  },\n',
+      "",
+    ],
+  ],
+  [
+    "apps/web/src/components/settings/ConnectionsSettings.tsx",
+    [
+      "gt`Only this machine can connect, plus your own devices when T3 Connect is on.`",
+      '"Only this machine can connect."',
+    ],
+    ["such as T3 Connect or Tailscale HTTPS, keep", "such as Tailscale HTTPS, keep"],
+  ],
+  [
+    "apps/server/src/cli/pair.ts",
+    ["\\`, or connect this machine with T3 Connect: \\`${this.connectCommand}\\`.`", "\\`.`"],
+    [
+      "re-run with --tailscale or use T3 Connect.",
+      "re-run with --tailscale or give this machine a tunnel of its own.",
+    ],
+  ],
+  [
     "packages/client-runtime/src/webhookAddress.ts",
     [
       "Link this environment to T3 Connect for a public URL.",
@@ -242,7 +272,10 @@ const EDITS = [
   // What the apps say about themselves. T3 Code's store pages and legal texts are not about them.
   [
     "apps/web/src/components/settings/SettingsPanels.tsx",
-    ["{gt`Current version of the application.`}", `"${UNOFFICIAL}"`],
+    [
+      "{gt`Notices for dependencies, assets, and optional tools used by T3 Code.`}",
+      `"${UNOFFICIAL} The licenses of everything in it are here."`,
+    ],
     [
       "gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`",
       '"This version collects no usage data. See what it sends, and to whom."',
