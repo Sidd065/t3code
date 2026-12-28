@@ -43,6 +43,7 @@ import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server
 
 import * as ServerConfig from "../config.ts";
 import { HistorySources } from "../fork/historySources.ts";
+import { createRecordReader } from "../fork/recordReader.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { CLAUDE_COMPACTION_TITLE } from "../orchestration-v2/Adapters/claudePreparedCompaction.ts";
@@ -60,7 +61,8 @@ import {
   TranscriptJsonLimitError,
 } from "./AgentSessionJson.ts";
 
-const TRANSCRIPT_PREFIX_BYTES = 32 * 1024;
+// Every piece waits for its turn on a busy machine, so a large file needs large pieces.
+const TRANSCRIPT_PREFIX_BYTES = 1024 * 1024;
 
 const isTranscriptJsonLimitError = Schema.is(TranscriptJsonLimitError);
 
@@ -1686,7 +1688,7 @@ export const make = Effect.gen(function* () {
                 });
               }
             };
-            let reader = createTranscriptJsonReader(reserve, selectTranscriptPath);
+            let reader = createRecordReader(reserve, selectTranscriptPath);
             let decoder = new TextDecoder();
             let recordStarted = false;
 
@@ -1725,7 +1727,7 @@ export const make = Effect.gen(function* () {
                 }
               }
               recordBytes = 0;
-              reader = createTranscriptJsonReader(reserve, selectTranscriptPath);
+              reader = createRecordReader(reserve, selectTranscriptPath);
               decoder = new TextDecoder();
               recordStarted = false;
               return records.length <= MAX_IMPORT_RECORDS;

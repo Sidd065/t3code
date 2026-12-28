@@ -7,11 +7,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import type { ImportedHistoryMessage } from "../orchestration-v2/importedHistory.ts";
-import {
-  createTranscriptJsonReader,
-  createTranscriptJsonSelector,
-} from "../project/AgentSessionJson.ts";
+import { createTranscriptJsonSelector } from "../project/AgentSessionJson.ts";
 import { fromGuest } from "./conversationText.ts";
+import { createRecordReader } from "./recordReader.ts";
 
 export interface AgentcThread {
   readonly id: string;
@@ -168,7 +166,7 @@ function threadOf({ meta, items }: SavedThread): AgentcThread | null {
 
 export const readThread = Effect.fn("agentcThreads.readThread")(function* (filePath: string) {
   const fs = yield* FileSystem.FileSystem;
-  const reader = createTranscriptJsonReader(() => {}, selectSaved, { maxDepth: Infinity });
+  const reader = createRecordReader(() => {}, selectSaved, { maxDepth: Infinity });
   yield* fs.stream(filePath, { chunkSize: 1024 * 1024 }).pipe(
     Stream.decodeText(),
     Stream.runForEach((text) => Effect.sync(() => reader.write(text))),
