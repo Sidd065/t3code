@@ -31,6 +31,8 @@ import { listTranscripts } from "./transcriptFiles.ts";
 
 /** The clocks of agentc's list and of the agent's file differ by the time a message took to start. */
 const SAME_TIME_MS = 60_000;
+/** Its service is killed when it needs longer than that to stop. */
+const SAVES_WITHIN = "1 minute";
 
 const TakenOver = Schema.Struct({
   at: Schema.NullOr(IsoDateTime),
@@ -161,7 +163,7 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
         ...thread.sideQuestions,
       ]),
       notice: isGone
-        ? `The folder of this conversation is gone: ${folder}. It goes on in ${project.workspaceRoot}.`
+        ? `The folder of this conversation is gone: ${folder}. It continues in ${project.workspaceRoot}.`
         : null,
       known: stateOf(thread),
     });
@@ -189,6 +191,8 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
       yield* answers(socketPath).pipe(
         Effect.repeat({ while: (runs) => runs, schedule: Schedule.spaced("30 seconds") }),
       );
+      // It closes its socket first and saves its threads afterwards.
+      yield* Effect.sleep(SAVES_WITHIN);
     }
     const failed: Array<string> = [];
     const attempt = <A, E2, R2>(what: string, step: Effect.Effect<A, E2, R2>) =>

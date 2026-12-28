@@ -61,7 +61,7 @@ export const make = Effect.gen(function* () {
       commandId: yield* commandId(`end-session:${session.id}`),
       threadId,
       providerSessionId: session.id,
-      reason: "The thread goes on with another account.",
+      reason: "The thread continues with another account.",
     });
   });
 
