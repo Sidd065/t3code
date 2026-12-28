@@ -809,7 +809,7 @@ function GuestComposer({
         >
           <ComposerControlIcon icon={PaperclipIcon} />
         </ComposerControl>
-        <GuestModelLabel model={model} />
+        {model.driver === null ? null : <GuestModelLabel model={model} />}
         {error !== null ? (
           <p role="alert" className="min-w-0 flex-1 text-xs text-destructive">
             {error}
