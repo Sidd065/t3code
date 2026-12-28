@@ -4,13 +4,13 @@ import { atUpcomingTime, upcomingTime } from "@t3tools/shared/fork/upcomingTime"
 import { waitNames, type WaitWords } from "@t3tools/shared/fork/waitText";
 
 import { useClientSettings } from "../hooks/useSettings";
-import { useNowMinute } from "../hooks/useNowMinute";
 import { formatShortTimestamp } from "../timestampFormat";
+import { useNowMinuteMs } from "./useNowMinuteMs";
 
 /** Names a time that comes, alone and inside a sentence. */
 export function useTimeWords(): Pick<WaitWords, "time" | "at"> {
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const now = Date.parse(useNowMinute());
+  const now = useNowMinuteMs();
   const clock = { time: (iso: string) => formatShortTimestamp(iso, timestampFormat) };
   return {
     time: (iso) => upcomingTime(iso, now, clock),
