@@ -305,8 +305,10 @@ export function showContextMenuFallback<T extends string>(
     const previouslyFocusedElement =
       focusedElement !== null && "focus" in focusedElement ? (focusedElement as HTMLElement) : null;
     // The button that opened this menu reports it open and names it, like the app's other menus.
+    // On a row of the file tree the same attribute says whether its folder is open.
     const menuButton =
-      previouslyFocusedElement?.getAttribute("aria-haspopup") === "menu"
+      previouslyFocusedElement?.getAttribute("aria-haspopup") === "menu" &&
+      previouslyFocusedElement.getAttribute("role") !== "treeitem"
         ? previouslyFocusedElement
         : null;
     const menuStack: HTMLDivElement[] = [];
