@@ -227,7 +227,7 @@ import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
 import * as ForkHttp from "./fork/ForkHttp.ts";
-import { prepareOwnTunnel } from "./fork/ForkTunnel.ts";
+import { layerPagesStayAsTheyAre, prepareOwnTunnel } from "./fork/ForkTunnel.ts";
 import * as ForkUpdates from "./fork/ForkUpdates.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
@@ -1160,7 +1160,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.provide(ProviderMaintenanceRunner.layer),
   Layer.provide(layerCommandReadiness),
-  Layer.provide(ServerHttp.layerBrowserApiCors),
+  Layer.provide(Layer.merge(ServerHttp.layerBrowserApiCors, layerPagesStayAsTheyAre)),
   Layer.provide(ServerHttp.layerHttpCompression),
 );
 
