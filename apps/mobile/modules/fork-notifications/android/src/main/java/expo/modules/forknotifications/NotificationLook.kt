@@ -35,10 +35,10 @@ internal class NotificationLook(private val context: Context, private val state:
       "finished" -> Channel.FINISHED
       else -> Channel.NEEDS_YOU
     }
-    // The collapsed form has no room for it beside the title.
-    val expandedHeader = machine.name.takeIf { state.machines.size > 1 }
-    val title = message.getString("title")
-    val builder = base(channel, title, message.getString("text"), expandedHeader)
+    val text = message.getString("text")
+    // Android would put it beside the title, and cut the title off for it.
+    val place = if (state.machines.size > 1) "\nOn ${machine.name}" else ""
+    val builder = base(channel, message.getString("title"), text, "$text$place")
       .setWhen(message.getLong("at"))
       .setShowWhen(true)
       .setContentIntent(openThread(thread))
@@ -106,7 +106,7 @@ internal class NotificationLook(private val context: Context, private val state:
     channel: Channel,
     title: String,
     text: String,
-    expandedHeader: String? = null
+    expandedText: String = text
   ): NotificationCompat.Builder {
     if (Build.VERSION.SDK_INT >= 26) {
       manager.createNotificationChannels(
@@ -121,7 +121,7 @@ internal class NotificationLook(private val context: Context, private val state:
       .setColor(color ?: NotificationCompat.COLOR_DEFAULT)
       .setContentTitle(title)
       .setContentText(text)
-      .setStyle(NotificationCompat.BigTextStyle().bigText(text).setSummaryText(expandedHeader))
+      .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
       .setPriority(priority)
       .setDefaults(NotificationCompat.DEFAULT_ALL)
       .setAutoCancel(true)

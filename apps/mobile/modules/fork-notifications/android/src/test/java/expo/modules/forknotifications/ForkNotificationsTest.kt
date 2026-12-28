@@ -259,8 +259,8 @@ class ForkNotificationsTest {
     gets(question("ask"), from = second)
     gets(question("ask", "threadId" to "mine"))
     assertEquals(
-      listOf("Machine one", "Machine two"),
-      shown().map { "${it.extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)}" }.sorted()
+      listOf("Delete these?\nOn Machine one", "Delete these?\nOn Machine two"),
+      shown().map { "${it.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)}" }.sorted()
     )
 
     use(server)
