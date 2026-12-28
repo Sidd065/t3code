@@ -9,6 +9,7 @@ import type {
 } from "@t3tools/contracts/fork/shares";
 
 import type { ForkMachine, SharingMachine } from "./machines.ts";
+import { timeLeft } from "./timeLeft.ts";
 
 /** The feature level of a server that knows share links. */
 export const SHARES_LEVEL = 2;
@@ -67,14 +68,6 @@ export const SHARE_TIMES: ReadonlyArray<{
   { label: "Until you revoke it", minutes: null },
 ];
 
-/** "12m left", "23h left", "6d left", as T3 Code says it of its pairing links, in one line. */
-export function shareTimeLeft(expiresAt: string, now: number): string {
-  const minutes = Math.max(1, Math.round((Date.parse(expiresAt) - now) / 60_000));
-  const left = (count: number, unit: string) => `${Math.round(count)}${unit}\u00A0left`;
-  if (minutes < HOUR) return left(minutes, "m");
-  return minutes < 2 * DAY ? left(minutes / HOUR, "h") : left(minutes / DAY, "d");
-}
-
 export const shareName = ({ label }: ForkShare) => (label === "" ? "Link without a name" : label);
 
 /** What the link allows, and for how long. */
@@ -82,7 +75,7 @@ export const shareTerms = ({ rights, shows, expiresAt }: ForkShare, now: number)
   [
     SHARE_RIGHTS[rights].label,
     SHARE_SHOWS[shows].label,
-    expiresAt === null ? "No end" : shareTimeLeft(expiresAt, now),
+    expiresAt === null ? "No end" : timeLeft(expiresAt, now),
   ].join(" · ");
 
 /** Who has the thread open, or had it open last. */

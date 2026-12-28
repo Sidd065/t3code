@@ -1,5 +1,5 @@
 /** What a guest reads on a link of the fork. Null: what T3 Code says on its own links fits. */
-import { shareTimeLeft } from "@t3tools/client-runtime/fork/shares";
+import { timeLeft } from "@t3tools/client-runtime/fork/timeLeft";
 import type { ForkShareRights } from "@t3tools/contracts/fork/shares";
 import { rightsOfShareId, SHARE_WITHOUT_END } from "@t3tools/shared/fork/shares";
 
@@ -28,5 +28,5 @@ export const composerNote = (rights: ForkShareRights | undefined): string | null
 /** Empty for a link without an end. T3 Code's own ones last a day at most. */
 export function linkTimeLeft(expiresAt: string, now: number): string | null {
   if (expiresAt === SHARE_WITHOUT_END) return "";
-  return Date.parse(expiresAt) - now > DAY_MS ? shareTimeLeft(expiresAt, now) : null;
+  return Date.parse(expiresAt) - now > DAY_MS ? timeLeft(expiresAt, now) : null;
 }

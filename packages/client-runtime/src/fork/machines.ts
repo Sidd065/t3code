@@ -9,6 +9,7 @@ import type {
 import { FORK_WS_METHODS } from "@t3tools/contracts/fork/rpc";
 import type { ForkSettings } from "@t3tools/contracts/fork/settings";
 import type { ForkShare, ForkShares } from "@t3tools/contracts/fork/shares";
+import type { ForkDeletedThread } from "@t3tools/contracts/fork/trash";
 import type { ForkWait } from "@t3tools/contracts/fork/waits";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -16,7 +17,7 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { matrixEnvironmentIds } from "../environmentMatrix.ts";
+import { type MatrixEnvironment, matrixEnvironmentIds } from "../environmentMatrix.ts";
 import { createProvidersEnvironmentsAtom, type ProvidersEnvironment } from "../providersMatrix.ts";
 import { parseThreadKey, threadKey } from "../state/entities.ts";
 import {
@@ -30,6 +31,7 @@ import { accountNews } from "./accountNews.ts";
 import { answeringSignal } from "./answering.ts";
 import { settingsToCopy } from "./settings.ts";
 import { linksOfThread, SHARES_LEVEL } from "./shares.ts";
+import { TRASH_LEVEL } from "./trash.ts";
 
 export interface ForkMachine extends ProvidersEnvironment {
   /** Null while the machine is offline or not read yet, and on a server without the fork. */
@@ -40,6 +42,11 @@ export interface ForkMachine extends ProvidersEnvironment {
 export interface SharingMachine extends Pick<ForkMachine, "environmentId" | "label"> {
   /** Null while the machine is not connected, because its links are not known then. */
   readonly shares: ForkShares | null;
+}
+
+export interface TrashMachine extends MatrixEnvironment {
+  /** Null while the machine is not connected or not read yet. */
+  readonly deleted: ReadonlyArray<ForkDeletedThread> | null;
 }
 
 const NO_MARKS: ForkAccountMarks = {};
@@ -215,6 +222,29 @@ export function createForkMachineAtoms<R, E>(
         : [];
     }),
   ).pipe(Atom.withEquality(sameData), Atom.withLabel("fork:sharing-machines"));
+
+  const keepsDeletedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(levelAtom(environmentId)) >= TRASH_LEVEL).pipe(
+      Atom.withLabel(`fork:keeps-deleted:${environmentId}`),
+    ),
+  );
+  const deletedAtom = valueAtomFamily(
+    "deleted",
+    null,
+    createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:fork:deleted",
+      tag: FORK_WS_METHODS.trashSubscribe,
+    }),
+    keepsDeletedAtom,
+  );
+  /** Every machine that keeps deleted threads, or could, for all that is known without it. */
+  const trashMachinesAtom = Atom.make((get): ReadonlyArray<TrashMachine> =>
+    get(machinesAtom).flatMap(({ environmentId, label, machine, online }) => {
+      if (online && !get(keepsDeletedAtom(environmentId))) return [];
+      const deleted = online ? get(deletedAtom(environmentId)) : null;
+      return [{ environmentId, label, machine, online, deleted }];
+    }),
+  ).pipe(Atom.withEquality(sameData), Atom.withLabel("fork:trash-machines"));
   return {
     hasForkAtom,
     settingsAtom,
@@ -277,6 +307,18 @@ export function createForkMachineAtoms<R, E>(
     revokeShares: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:fork:shares:revoke",
       tag: FORK_WS_METHODS.sharesRevoke,
+      ...inTurn,
+    }),
+    keepsDeletedAtom,
+    trashMachinesAtom,
+    restoreDeleted: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:trash:restore",
+      tag: FORK_WS_METHODS.trashRestore,
+      ...inTurn,
+    }),
+    deleteForGood: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:trash:delete",
+      tag: FORK_WS_METHODS.trashDelete,
       ...inTurn,
     }),
   };

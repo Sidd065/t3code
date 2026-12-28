@@ -30,6 +30,7 @@ import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { canComeBack, deletionText, useUndoableDeletion } from "../fork/deletedThreads";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -370,9 +371,11 @@ export function useThreadActions() {
   const unarchiveThreadMutation = useOrchestrationCommand(threadEnvironment.unarchive, {
     reportFailure: false,
   });
-  const deleteThreadMutation = useOrchestrationCommand(threadEnvironment.delete, {
-    reportFailure: false,
-  });
+  const deleteThreadMutation = useUndoableDeletion(
+    useOrchestrationCommand(threadEnvironment.delete, {
+      reportFailure: false,
+    }),
+  );
   const settleThreadMutation = useOrchestrationCommand(
     threadEnvironment.settle,
     { reportFailure: false },
@@ -731,6 +734,7 @@ export function useThreadActions() {
     let canDeleteWorktree = false;
     if (
       orphanedWorktreePath !== null &&
+      !canComeBack(threadRef) &&
       threadProject !== null &&
       !isScratchProject(threadProject, environmentConfig?.scratchWorkspaceRoot) &&
       localApi
@@ -1276,7 +1280,8 @@ export function useThreadActions() {
             title === null
               ? m(msg('Delete thread "this thread"?'))
               : m(msg`Delete thread "${{ title }}"?`),
-            m(msg("This permanently clears conversation history for this thread.")),
+            deletionText([target]) ??
+              m(msg("This permanently clears conversation history for this thread.")),
           ].join("\n"),
           { variant: "destructive" },
         ),

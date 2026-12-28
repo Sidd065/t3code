@@ -50,6 +50,7 @@ import {
   readProjects,
   readThreadShell,
 } from "../state/entities";
+import { deletionText } from "../fork/deletedThreads";
 import { openMoveThreadsDialog } from "../fork/moveThreadsRequest";
 import { openNote } from "../fork/openNotes";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -431,7 +432,8 @@ export function useThreadActionMenu(input: {
               api.dialogs.confirm(
                 [
                   m(msg`Delete thread "${{ title: thread.title }}"?`),
-                  m(msg("This permanently clears conversation history for this thread.")),
+                  deletionText([threadRef]) ??
+                    m(msg("This permanently clears conversation history for this thread.")),
                 ].join("\n"),
                 { variant: "destructive" },
               ),

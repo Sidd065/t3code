@@ -9,6 +9,7 @@ import { create } from "zustand";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import type { MessageResolver } from "../i18n/messages";
+import { deletedText, restoredText } from "@t3tools/client-runtime/fork/trash";
 import { shortcutLabelForCommand } from "../keybindings";
 import { announce, cancelAnnouncement } from "../lib/announce";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -20,7 +21,7 @@ type UndoResult =
   | { readonly _tag: "Refused"; readonly message: string };
 
 type UndoOptions = {
-  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded";
+  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded" | "Deleted";
   undo: () => Promise<UndoResult>;
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
@@ -36,6 +37,7 @@ type UndoNotice = {
 export const useThreadUndoNotice = create<{ notice: UndoNotice | null }>(() => ({ notice: null }));
 
 const SUMMARY = {
+  Deleted: deletedText,
   Settled: ({ count }: { count: number }) =>
     msg`Settled ${plural(
       { count },
@@ -79,6 +81,7 @@ const SUMMARY = {
 } satisfies Record<UndoOptions["action"], (values: { count: number }) => string | Msg>;
 
 const UNDONE = {
+  Deleted: restoredText,
   Settled: ({ count }: { count: number }) =>
     msg`Undid settle of ${plural(
       { count },

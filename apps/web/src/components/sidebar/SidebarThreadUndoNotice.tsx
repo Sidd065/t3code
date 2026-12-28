@@ -14,6 +14,7 @@ import { InlineButton } from "../ui/button";
 import { SidebarMenuItem } from "../ui/sidebar";
 
 const SHORT_SUMMARY = {
+  Deleted: ({ count }: { count: number }) => (count === 1 ? "Deleted," : `Deleted ${count},`),
   Settled: ({ count }: { count: number }) =>
     msg`${plural(
       { count },

@@ -71,8 +71,6 @@ export class ForkTrash extends Context.Service<
 
 const Entry = Schema.Struct({
   ...ForkDeletedThread.fields,
-  /** It goes back to the archive. */
-  wasArchived: Schema.Boolean,
   /** What T3 Code runs in it at set times, which rests until it is back. */
   tasks: Schema.Array(ScheduledTaskId),
   /** The app drops the unsent message together with the thread. */
@@ -332,7 +330,9 @@ const make = Effect.gen(function* () {
   return ForkTrash.of({
     changes: document.changes.pipe(
       Stream.map((entries) =>
-        entries.map(Struct.pick(["threadId", "title", "projectId", "deletedAt", "endsAt"])),
+        entries.map(
+          Struct.pick(["threadId", "title", "projectId", "deletedAt", "endsAt", "wasArchived"]),
+        ),
       ),
       Stream.changes,
     ),

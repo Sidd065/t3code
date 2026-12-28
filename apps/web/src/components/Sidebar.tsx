@@ -276,6 +276,7 @@ import {
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
+import { deletionText } from "../fork/deletedThreads";
 import { openMoveThreadsDialog } from "../fork/moveThreadsRequest";
 import { openNote } from "../fork/openNotes";
 import { moveAccountsItem } from "../fork/threadMenu";
@@ -3298,7 +3299,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   other: part`Delete ${{ count }} threads?`,
                 },
               )}`,
-              gt`This permanently clears conversation history for these threads.`,
+              deletionText(threadKeys.flatMap((key) => parseScopedThreadKey(key) ?? [])) ??
+                gt`This permanently clears conversation history for these threads.`,
             ].join("\n"),
             { variant: "destructive" },
           ),
@@ -3656,7 +3658,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 api.dialogs.confirm(
                   [
                     gt`Delete thread "${{ title: thread.title }}"?`,
-                    gt`This permanently clears conversation history for this thread.`,
+                    deletionText([threadRef]) ??
+                      gt`This permanently clears conversation history for this thread.`,
                   ].join("\n"),
                   { variant: "destructive" },
                 ),

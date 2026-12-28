@@ -13,6 +13,8 @@ export const ForkDeletedThread = Schema.Struct({
   deletedAt: IsoDateTime,
   /** From then on nobody can bring it back. */
   endsAt: IsoDateTime,
+  /** It goes back to the archive. */
+  wasArchived: Schema.Boolean,
 });
 export type ForkDeletedThread = typeof ForkDeletedThread.Type;
 
