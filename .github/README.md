@@ -18,6 +18,7 @@ It follows T3 Code's stable releases, and is built for the daily work of one per
 - **Notifications you can answer.** On Android, also with the app closed.
 - **The same draft on every device.** Begin a message on the desktop and finish it on the phone. Notes about a thread work the same way.
 - **Every conversation of a machine.** What you started with Claude Code or Codex in a terminal is a thread as well.
+- **Links for others.** Show a thread to people without the app: only the messages or everything, read-only or with messages that wait for your yes. A link ends when you say, and you see who has it open.
 - **An address of your own.** A machine is reachable through your own Cloudflare tunnel, without an account anywhere else.
 - **Updates that wait.** A server installs a new release once nothing runs on it. If the new version does not start, it goes back to the old one with the database from before.
 
@@ -41,7 +42,7 @@ t3 pair              # a link and a QR code for each device
 
 ### Reach a machine from anywhere
 
-Create a tunnel in Cloudflare's dashboard whose public address leads to `http://127.0.0.1:3773`. Save its token on the machine as `~/.t3/tunnel.token` and run `t3 service restart`. From then on `t3 pair` shows links with this address. [`fork/tunnel.mjs`](../fork/tunnel.mjs) does the part at Cloudflare for you.
+Create a tunnel in Cloudflare's dashboard whose public address leads to `http://127.0.0.1:3773`. Save its token on the machine as `~/.t3/tunnel.token` and run `t3 service restart`. From then on `t3 pair` shows links with this address. [`fork/tunnel.mjs`](../fork/tunnel.mjs) does the part at Cloudflare for you, and adds a second address for share links, where nothing else of the machine can be reached.
 
 Whoever has a pairing link can use the machine like you. A link works once, for five minutes. Do not put Cloudflare Access in front, the apps cannot sign in there.
 
