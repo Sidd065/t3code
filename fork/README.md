@@ -17,9 +17,9 @@ Read [Publishing](#publishing) before you take over a release of T3 Code: nothin
 
 ## Taking over a release of T3 Code
 
-Wait two or three days after a stable release. T3 Code often follows up with a fix.
+Wait two or three days after a stable release. T3 Code often follows up with a fix. A scheduled task in the app can start this by itself: once a day, with `fork/release-due.sh` as its command, so that a thread only starts when a release waits.
 
-1. Look for a release: `git fetch upstream --tags`, then the newest tag like `v0.1.19`. Tags like `v0.1.1901` are ours.
+1. Look for a release: `git fetch upstream --tags`, then the newest tag like `v0.1.19`. Tags like `v0.1.19100` are ours.
 2. Read its [release notes](https://github.com/pingdotgg/t3code/releases). Look for things we built too, for changes to accounts, usage limits, restarts, notifications, the update of a server, and for new settings that wait for a person.
 3. See which of T3 Code's files both sides changed:
    ```bash
@@ -39,7 +39,7 @@ Wait two or three days after a stable release. T3 Code often follows up with a f
 
 ## Versions
 
-`0.1.1803` is the fourth release on top of T3 Code 0.1.18: T3 Code's last number times 100, plus our own from 00. Every machine and app only moves to a higher number.
+`0.1.18103` is the fourth release on top of T3 Code 0.1.18: T3 Code's last number, then three digits of our own that start with 100. The first release on T3 Code 0.2.0 is `0.2.100`. A number of ours can therefore never be one of T3 Code's, and every machine and app only moves to a higher one.
 
 ## Building
 
@@ -52,6 +52,8 @@ These files are not in the repository, by default in `~/.config/agent-companion`
 | `android-release.p12`, `android-release.pass` | Signs the phone app. Without it, no phone can update; the app would have to be removed and installed again. Keep two copies on two machines |
 | `google-services.json`                        | The phone app's entry in the Firebase project that sends the notifications                                                                  |
 | `private-words.txt`                           | One word per line that must never appear in a commit or a finished program                                                                  |
+
+Google will refuse apps of unregistered developers on Android phones worldwide during 2027, also outside its store. A free [limited distribution account](https://developer.android.com/developer-verification/guides/limited-distribution) covers up to 50 devices. The owner of the phones registers the app's name and the certificate of `android-release.p12` there. The key and the name stay the same.
 
 ## Publishing
 

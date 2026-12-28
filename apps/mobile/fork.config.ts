@@ -14,7 +14,7 @@ const PLUGIN_OPTIONS: Readonly<Record<string, object>> = {
   "expo-quick-actions": { androidIcons: { shortcut_icon: ANDROID_ICON } },
 };
 
-/** Android installs an update only over a lower number. Version 0.1.1800 is number 101800. */
+/** Android installs an update only over a lower number. Version 0.1.18100 is number 118100. */
 function versionCode(version: string): number {
   const [major = 0, minor = 0, patch = 0] = version.split(".").map((part) => Number.parseInt(part));
   return (major * 100 + minor) * 100_000 + patch;

@@ -8,7 +8,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 words=${COMPANION_KEYS:-$HOME/.config/agent-companion}/private-words.txt
-# v0.1.18 is T3 Code's, v0.1.1800 is ours.
+# v0.1.18 is T3 Code's, v0.1.18100 is ours.
 base=$(git tag --merged HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]{1,2}$' | sort -V | tail -n 1)
 logs=$(mktemp -d)
 jobs=()

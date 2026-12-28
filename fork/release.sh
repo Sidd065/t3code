@@ -25,7 +25,7 @@ fail() {
 cd "$(dirname "$0")/.."
 root=$PWD
 version=${1:-}
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "usage: fork/release.sh <version> [server] [desktop] [phone]"
+[[ $version =~ ^[0-9]+\.[0-9]+\.[1-9][0-9]+$ ]] || fail "usage: fork/release.sh <version> [server] [desktop] [phone]"
 shift
 parts=("$@")
 [ $# -gt 0 ] || parts=(server desktop phone)
@@ -40,10 +40,11 @@ export RUSTFLAGS="--remap-path-prefix=$copy=/build --remap-path-prefix=${CARGO_H
 export CCC_OVERRIDE_OPTIONS="# +-ffile-prefix-map=$copy=/build"
 CCC_OVERRIDE_OPTIONS+=" +-ffile-prefix-map=${GRADLE_USER_HOME:-$HOME/.gradle}=/gradle"
 
-# 0.1.1803 is the fourth release on top of T3 Code 0.1.18.
+# 0.1.18103 is the fourth release on top of T3 Code 0.1.18.
 IFS=. read -r major minor patch <<< "$version"
-base=$major.$minor.$((10#$patch / 100))
-git merge-base --is-ancestor "v$base" HEAD || fail "T3 Code v$base is not part of this branch"
+base=$(git tag --merged HEAD | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]{1,2})$/\1/p' | sort -V | tail -n 1)
+[ "$major.$minor.$((patch / 1000))" = "$base" ] && ((patch % 1000 >= 100)) ||
+  fail "$version is not a version on top of T3 Code $base: see Versions in fork/README.md"
 
 # Runs one step with its own log. Called without a condition, or `set -e` would not count inside it.
 step() {
