@@ -2,19 +2,16 @@
  * Threads that a person deleted. For 30 days each of them is archived, stands in no list but this
  * one, and comes back as it was. After that T3 Code deletes it for good.
  */
-import {
-  CommandId,
-  IsoDateTime,
-  ScheduledTaskId,
-  type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { FORK_TRASH_DAYS, ForkDeletedThread } from "@t3tools/contracts/fork/trash";
 import {
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -26,29 +23,40 @@ import * as Struct from "effect/Struct";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { queuedRunsInDeliveryOrder } from "../orchestration-v2/QueuedRunOrder.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ForkDocument from "./ForkDocument.ts";
-import * as ForkTexts from "./ForkTexts.ts";
+import { trashCommandId } from "./resting.ts";
 
 /** Whoever deletes a thread waits so long for an agent to stop, and then it stops without them. */
 const ANSWERS_AFTER = "10 seconds";
 /** An agent that does not react to Stop is ended. */
 const REACTS_WITHIN = "20 seconds";
+/** Pauses before a thread that could not leave tries it again. */
+const tryAgain = Schedule.exponential("2 seconds").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.minutes(10))),
+  ),
+);
 
 const REFUSALS = {
   gone: "This thread was deleted for good.",
+  works: "Something still runs in this thread.",
   failed: "The thread could not be read or changed.",
 } as const;
 
 export class ForkTrashError extends Schema.TaggedError<ForkTrashError>()("ForkTrashError", {
-  reason: Schema.Literals(["gone", "failed"]),
+  reason: Schema.Literals(["gone", "works", "failed"]),
+  /** So many of several threads. */
+  count: Schema.optionalKey(Schema.Struct({ failed: Schema.Int, of: Schema.Int })),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {
   override get message(): string {
-    return REFUSALS[this.reason];
+    if (this.count === undefined) return REFUSALS[this.reason];
+    const { failed, of } = this.count;
+    const others = failed < of ? " The others are done." : "";
+    return `${failed} of ${of} threads could not be changed.${others}`;
   }
 }
 const isTrashError = Schema.is(ForkTrashError);
@@ -73,10 +81,6 @@ const Entry = Schema.Struct({
   ...ForkDeletedThread.fields,
   /** What T3 Code runs in it at set times, which rests until it is back. */
   tasks: Schema.Array(ScheduledTaskId),
-  /** The app drops the unsent message together with the thread. */
-  unsent: Schema.String,
-  /** What the owner sent and the agent did not get, because the archive empties the queue. */
-  queued: Schema.String,
   /** When it went to the archive. Null: what runs in it has to end first. */
   archivedAt: Schema.NullOr(IsoDateTime),
 });
@@ -93,7 +97,6 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const schedules = yield* ScheduledTasks.ScheduledTaskService;
-  const texts = yield* ForkTexts.ForkTexts;
   const document = yield* ForkDocument.open<ReadonlyArray<Entry>>({
     key: "trash",
     empty: [],
@@ -101,6 +104,8 @@ const make = Effect.gen(function* () {
     encode,
   });
   const leaving = yield* FiberMap.make<ThreadId>();
+  /** Who deletes, restores or archives a thread is alone with it. */
+  const turn = yield* KeyedLock.make<ThreadId>();
 
   const find = (threadId: ThreadId) =>
     Effect.map(document.get, (entries) => entries.find((entry) => entry.threadId === threadId));
@@ -108,28 +113,19 @@ const make = Effect.gen(function* () {
     document.modify((entries) =>
       entries.map((entry) => (entry.threadId === threadId ? { ...entry, ...news } : entry)),
     );
-  /** Whoever gets the entry is the only one who does. */
-  const take = Effect.fnUntraced(function* (threadId: ThreadId) {
-    let taken: Entry | undefined;
-    yield* document.modify((entries) => {
-      taken = entries.find((entry) => entry.threadId === threadId);
-      return taken === undefined ? entries : entries.filter((entry) => entry !== taken);
-    });
-    return taken;
-  });
+  const forget = (threadId: ThreadId) =>
+    document.modify((entries) => entries.filter((entry) => entry.threadId !== threadId));
 
   const present = (threadId: ThreadId) =>
     Effect.map(threads.getThreadShell(threadId), (shell) =>
       shell === null || shell.deletedAt !== null ? null : shell,
     );
-  /** A refused command id stays refused, so every try has its own. */
   const send = Effect.fnUntraced(function* (
     type: "thread.stop" | "thread.archive" | "thread.unarchive" | "thread.delete",
     threadId: ThreadId,
   ) {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const commandId = CommandId.make(`command:fork-trash:${type}:${threadId}:${now}`);
-    yield* threads.dispatch({ type, threadId, commandId });
+    yield* threads.dispatch({ type, threadId, commandId: trashCommandId(type, threadId, now) });
   });
   const setTasks = (tasks: Entry["tasks"], enabled: boolean) =>
     Effect.forEach(
@@ -149,13 +145,17 @@ const make = Effect.gen(function* () {
       }
     }
     const shells = yield* threads.getShellSnapshot({ threadIds: [...family] });
-    return [...shells.threads, ...shells.archivedThreads].filter(isAtWork);
+    const members = [...shells.threads, ...shells.archivedThreads];
+    /** The stop of a thread reaches its helpers, but not its side chats. */
+    const stopId = ({ id, lineage }: OrchestrationV2ThreadShell): ThreadId => {
+      const parent = members.find((member) => member.id === lineage.parentThreadId);
+      return id === threadId || lineage.sideChat || parent === undefined ? id : stopId(parent);
+    };
+    return members.filter(isAtWork).map((shell) => ({ id: shell.id, stopId: stopId(shell) }));
   });
 
-  /** T3 Code archives a thread also while its turn runs, and then the turn never ends. */
   const endWork = Effect.fnUntraced(function* (threadId: ThreadId) {
     const working = yield* workingIn(threadId);
-    // A stop is noted in the thread, so one that rests goes without it.
     if (working.length === 0) return;
     const hasEnded = workingIn(threadId).pipe(
       Effect.repeat({
@@ -165,57 +165,48 @@ const make = Effect.gen(function* () {
       Effect.timeoutOption(REACTS_WITHIN),
       Effect.map(Option.isSome),
     );
-    // The stop of a thread reaches its helpers, but not its side chats.
-    const sideChats = working.filter(({ id, lineage }) => id !== threadId && lineage.sideChat);
-    for (const id of [threadId, ...sideChats.map((shell) => shell.id)]) {
+    // A stop is noted in the thread, and one that waits for its account would not go on after it.
+    for (const id of new Set(working.map(({ stopId }) => stopId))) {
       yield* send("thread.stop", id);
     }
     if (yield* hasEnded) return;
     for (const { id } of yield* workingIn(threadId))
       yield* threads.forceStopThread({ threadId: id });
-    if (!(yield* hasEnded)) yield* Effect.logWarning("fork.turn-does-not-end", { threadId });
+    if (!(yield* hasEnded)) return yield* new ForkTrashError({ reason: "works" });
   });
 
-  const queuedWords = Effect.fnUntraced(function* (threadId: ThreadId) {
-    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
-      runStatuses: ["queued"],
-    });
-    if (runs.length === 0) return "";
-    const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
-      messageIds: runs.map(({ userMessageId }) => userMessageId),
-    });
-    return queuedRunsInDeliveryOrder({ runs, messages })
-      .flatMap(({ userMessageId }) =>
-        messages.flatMap(({ id, createdBy, scheduledTaskId, context, text }) => {
-          const isOwners = createdBy === "user" && scheduledTaskId === undefined && !context?.guest;
-          return id === userMessageId && isOwners ? [text] : [];
-        }),
-      )
-      .join("\n\n");
-  });
-
-  const leave = Effect.fn("ForkTrash.leave")(function* (threadId: ThreadId) {
-    const entry = yield* find(threadId);
-    if (entry === undefined) return;
-    yield* setTasks(entry.tasks, false);
-    yield* endWork(threadId);
-    const queued = yield* queuedWords(threadId);
-    if (queued !== "") yield* note(threadId, { queued });
-    if ((yield* present(threadId))?.archivedAt === null) yield* send("thread.archive", threadId);
+  const archive = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if ((yield* find(threadId)) === undefined) return;
+    const thread = yield* present(threadId);
+    if (thread === null) return yield* Effect.asVoid(forget(threadId));
+    if (thread.archivedAt === null) {
+      // T3 Code archives a thread also while its turn runs, and then the turn never ends.
+      if ((yield* workingIn(threadId)).length > 0) {
+        return yield* new ForkTrashError({ reason: "works" });
+      }
+      yield* send("thread.archive", threadId).pipe(
+        // A helper whose turn was taken back is in the way, and only a stop ends that.
+        Effect.tapError(() => Effect.ignore(send("thread.stop", threadId), { log: true })),
+      );
+    }
     const archivedAt = (yield* present(threadId))?.archivedAt;
     if (archivedAt) yield* note(threadId, { archivedAt: DateTime.formatIso(archivedAt) });
+  });
+  const leave = Effect.fn("ForkTrash.leave")(function* (threadId: ThreadId) {
+    const entry = yield* find(threadId);
+    if (entry === undefined || entry.archivedAt !== null) return;
+    yield* setTasks(entry.tasks, false);
+    yield* endWork(threadId);
+    yield* turn.withLock(threadId, archive(threadId));
   });
   /** Also after a restart in between: whoever deleted the thread was told that it is gone. */
   const letLeave = (threadId: ThreadId) =>
     leave(threadId).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("fork.thread-does-not-leave", { threadId, cause }).pipe(
-          Effect.andThen(Effect.sleep("30 seconds")),
-        ),
+      Effect.tapError((cause) =>
+        Effect.logWarning("fork.thread-does-not-leave", { threadId, cause }),
       ),
-      Effect.repeat({
-        while: () => Effect.map(find(threadId), (entry) => entry?.archivedAt === null),
-      }),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the thread is deleted, and says so
+      Effect.retry(tryAgain),
       FiberMap.run(leaving, threadId, { onlyIfMissing: true }),
     );
   const hasLeft = (threadId: ThreadId) =>
@@ -226,88 +217,88 @@ const make = Effect.gen(function* () {
       Stream.runHead,
     );
 
+  const takeIn = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if ((yield* find(threadId)) !== undefined) return true;
+    const thread = yield* present(threadId);
+    // Side chats and helpers exist only inside their thread.
+    if (thread === null || !isListedThreadLineage(thread.lineage)) return false;
+    const { tasks } = yield* schedules.list();
+    const now = yield* DateTime.now;
+    const entry: Entry = {
+      threadId,
+      title: thread.title,
+      projectId: thread.projectId,
+      deletedAt: DateTime.formatIso(now),
+      endsAt: DateTime.formatIso(DateTime.add(now, { days: FORK_TRASH_DAYS })),
+      wasArchived: thread.archivedAt !== null,
+      tasks: tasks.flatMap((task) => (task.threadId === threadId && task.enabled ? [task.id] : [])),
+      archivedAt: null,
+    };
+    yield* document.modify((entries) => [...entries, entry]);
+    return true;
+  });
   const keep = Effect.fn("ForkTrash.keep")(function* (threadId: ThreadId) {
-    if ((yield* find(threadId)) === undefined) {
-      const thread = yield* present(threadId);
-      // Side chats and helpers exist only inside their thread.
-      if (thread === null || !isListedThreadLineage(thread.lineage)) return false;
-      const { tasks } = yield* schedules.list();
-      const unsent = yield* texts.read(threadId, "unsent");
-      const now = yield* DateTime.now;
-      const entry: Entry = {
-        threadId,
-        title: thread.title,
-        projectId: thread.projectId,
-        deletedAt: DateTime.formatIso(now),
-        endsAt: DateTime.formatIso(DateTime.add(now, { days: FORK_TRASH_DAYS })),
-        wasArchived: thread.archivedAt !== null,
-        tasks: tasks.flatMap((task) =>
-          task.threadId === threadId && task.enabled ? [task.id] : [],
-        ),
-        unsent: unsent.text,
-        queued: "",
-        archivedAt: null,
-      };
-      yield* document.modify((entries) =>
-        entries.some((other) => other.threadId === threadId) ? entries : [...entries, entry],
-      );
-    }
+    if (!(yield* turn.withLock(threadId, takeIn(threadId)))) return false;
     yield* letLeave(threadId);
     yield* Effect.timeoutOption(hasLeft(threadId), ANSWERS_AFTER);
     return true;
   }, refused);
 
-  /** The thread is in the lists again, and gets what it lost on its way out. */
-  const putBack = Effect.fnUntraced(function* (threadId: ThreadId) {
-    const entry = yield* take(threadId);
-    if (entry === undefined) return;
-    yield* setTasks(entry.tasks, true);
-    const { text, at } = yield* texts.read(threadId, "unsent");
-    // Where the thread was still open, someone can have written on.
-    const unsent = text.includes(entry.unsent) ? "" : entry.unsent;
-    const words = [entry.queued, unsent, text].filter((part) => part !== "").join("\n\n");
-    yield* texts.write({ threadId, kind: "unsent", text: words, over: at });
+  /** The thread is in the lists again. The entry goes last, so a restart in between ends it too. */
+  const putBack = Effect.fnUntraced(function* ({ threadId, tasks }: Entry) {
+    yield* setTasks(tasks, true);
+    yield* forget(threadId);
   });
 
-  const restore = Effect.fn("ForkTrash.restore")(function* (threadIds: ReadonlyArray<ThreadId>) {
-    let isGone = false;
-    for (const threadId of threadIds) {
-      yield* FiberMap.remove(leaving, threadId);
-      const entry = yield* find(threadId);
-      const thread = yield* present(threadId);
-      if (thread === null) isGone = true;
-      // Without an entry, another device brought it back first.
-      if (thread === null || entry === undefined) continue;
-      if (thread.archivedAt !== null && !entry.wasArchived)
-        yield* send("thread.unarchive", threadId);
-      yield* putBack(threadId);
-    }
-    if (isGone) return yield* new ForkTrashError({ reason: "gone" });
+  const bringBack = Effect.fnUntraced(function* (threadId: ThreadId) {
+    yield* FiberMap.remove(leaving, threadId);
+    const entry = yield* find(threadId);
+    const thread = yield* present(threadId);
+    if (thread === null) return yield* new ForkTrashError({ reason: "gone" });
+    // Without an entry, another device brought it back first.
+    if (entry === undefined) return;
+    if (thread.archivedAt !== null && !entry.wasArchived) yield* send("thread.unarchive", threadId);
+    yield* putBack(entry);
   }, refused);
 
-  const deleteNow = Effect.fn("ForkTrash.deleteNow")(function* (
-    threadIds: ReadonlyArray<ThreadId>,
-  ) {
-    for (const threadId of threadIds) {
-      if ((yield* find(threadId)) === undefined) continue;
-      yield* FiberMap.remove(leaving, threadId);
-      if ((yield* present(threadId)) !== null) yield* send("thread.delete", threadId);
-      yield* take(threadId);
-    }
+  const end = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if ((yield* find(threadId)) === undefined) return;
+    if ((yield* present(threadId)) !== null) yield* send("thread.delete", threadId);
+    yield* FiberMap.remove(leaving, threadId);
+    yield* forget(threadId);
   }, refused);
+
+  /** Does it to each thread, whatever becomes of the others, and also if the caller hangs up. */
+  const toEach = Effect.fnUntraced(function* (
+    threadIds: ReadonlyArray<ThreadId>,
+    work: (threadId: ThreadId) => Effect.Effect<void, ForkTrashError>,
+  ) {
+    const [, failures] = yield* Effect.partition(threadIds, (threadId) =>
+      Effect.uninterruptible(turn.withLock(threadId, work(threadId))),
+    );
+    const [first] = failures;
+    if (first === undefined) return;
+    yield* Effect.logWarning("fork.threads-not-changed", { failures });
+    if (threadIds.length === 1) return yield* first;
+    return yield* new ForkTrashError({
+      reason: first.reason,
+      count: { failed: failures.length, of: threadIds.length },
+      cause: first,
+    });
+  });
 
   /** Others can change the thread too: an agent, its project, or an older version of this server. */
   const settle = Effect.fnUntraced(function* (threadId: ThreadId) {
     const entry = yield* find(threadId);
     if (entry === undefined) return;
     const thread = yield* present(threadId);
-    if (thread === null) return yield* Effect.asVoid(take(threadId));
+    if (thread === null) return yield* end(threadId);
     if (entry.archivedAt === null) return yield* Effect.asVoid(letLeave(threadId));
     const archivedAt = thread.archivedAt && DateTime.formatIso(thread.archivedAt);
-    if (archivedAt !== entry.archivedAt) return yield* putBack(threadId);
+    if (archivedAt !== entry.archivedAt) return yield* putBack(entry);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    if (Date.parse(entry.endsAt) <= now) yield* deleteNow([threadId]);
-  });
+    if (Date.parse(entry.endsAt) <= now) yield* end(threadId);
+  }, refused);
 
   const changed = orchestrator.streamReactorEvents("lifecycle").pipe(
     Stream.filter(({ type }) => type === "thread.deleted" || type === "thread.unarchived"),
@@ -318,9 +309,7 @@ const make = Effect.gen(function* () {
   );
   yield* forkParked(
     Stream.runForEach(Stream.merge(all, changed), (threadIds) =>
-      Effect.forEach(threadIds, (threadId) => Effect.ignore(settle(threadId), { log: true }), {
-        discard: true,
-      }),
+      Effect.ignore(toEach(threadIds, settle)),
     ).pipe(
       Effect.catchCause((cause) => Effect.logWarning("fork.events-lost", { cause })),
       Effect.andThen(Effect.sleep("5 seconds")),
@@ -339,8 +328,8 @@ const make = Effect.gen(function* () {
     ),
     deletedIds: Effect.map(document.get, (entries) => new Set(entries.map((e) => e.threadId))),
     keep,
-    restore,
-    deleteNow,
+    restore: Effect.fn("ForkTrash.restore")((threadIds) => toEach(threadIds, bringBack)),
+    deleteNow: Effect.fn("ForkTrash.deleteNow")((threadIds) => toEach(threadIds, end)),
   });
 });
 

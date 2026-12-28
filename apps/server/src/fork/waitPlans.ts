@@ -81,6 +81,8 @@ export interface PlanInput {
   readonly busy: (runId: RunId) => boolean;
   /** When the owner last wrote at the answer to a question, or 0. */
   readonly answeringAt: (waitId: string) => number;
+  /** When the thread left the archive, or 0. Nobody saw it there, so its waits start anew. */
+  readonly backAt: number;
 }
 
 /** Whether the run goes on by itself, and early enough for a parent that waits for its result. */
@@ -260,7 +262,7 @@ export const make = Effect.gen(function* () {
   /** What guests wrote, as far as it may reach the agent without the owner. */
   const planGuests = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
-    { held }: PlanInput,
+    { held, backAt }: PlanInput,
   ) {
     const waiting = thread.guestShare?.messages.filter(({ status }) => status === "pending") ?? [];
     if (waiting.length === 0) return [];
@@ -268,7 +270,7 @@ export const make = Effect.gen(function* () {
     const waits: Array<PlannedWait> = [];
     for (const message of waiting) {
       const { submittedAt: since } = message;
-      const due = yield* dueAt("guestMessage", Date.parse(since));
+      const due = yield* dueAt("guestMessage", Math.max(Date.parse(since), backAt));
       if (due === null || (yield* isForgotten(DateTime.makeUnsafe(since)))) continue;
       const id = `guest:${message.id}`;
       waits.push({
@@ -384,12 +386,17 @@ export const make = Effect.gen(function* () {
     const { at: stoppedAt, run: stoppedRun } = passes ? stop : first;
     const id = `${passes ? "retry" : "account"}:${stoppedRun.id}`;
     // A move starts the waits anew.
-    const since = move === undefined ? stoppedAt : Math.max(stoppedAt, Date.parse(move.at));
+    const movedAt = move === undefined ? 0 : Date.parse(move.at);
+    const since = Math.max(stoppedAt, input.backAt, movedAt);
     const leaves = move !== undefined && picked.instanceId !== run.providerInstanceId;
     const way: Way = passes
       ? {
           reason: "temporaryError",
-          leavesAt: leaves ? since : input.held(id) ? null : stop.at + retryPause(row.length),
+          leavesAt: leaves
+            ? since
+            : input.held(id)
+              ? null
+              : Math.max(stop.at, input.backAt) + retryPause(row.length),
           plan: (at) => ({ at, selection: picked, freeAt: null, takeOver: null }),
         }
       : yield* wayOffAccount({
@@ -486,7 +493,7 @@ export const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
     run: EndedRun,
   ) {
-    const since = millis(run.completedAt);
+    const since = Math.max(millis(run.completedAt), input.backAt);
     const due = yield* dueAt("planApproval", since);
     if (due === null) return NOTHING_TO_DO;
     const { plans } = yield* projections.getThreadRecords(thread.id, ["plans"]);

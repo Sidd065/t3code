@@ -1,7 +1,17 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
-import { HOUR_MS, makeForkStory, resumesOn, usedUp, works } from "../testkit/ForkKit.ts";
+import {
+  goesOn,
+  guestWrites,
+  HOUR_MS,
+  makeForkStory,
+  opens,
+  resumesOn,
+  selectionOf,
+  usedUp,
+  works,
+} from "../testkit/ForkKit.ts";
 import { Provider, type Steps, Story, Thread } from "../testkit/story/Story.ts";
 
 const isArchived = (threadId: ThreadId, expected: boolean): Steps =>
@@ -11,9 +21,16 @@ const isArchived = (threadId: ThreadId, expected: boolean): Steps =>
   });
 const isGone = (threadId: ThreadId): Steps =>
   Story.projection(threadId, ({ thread }) => assert.isNotNull(thread.deletedAt));
-const rests = (threadId: ThreadId): Steps => [
+const rests = (threadId: ThreadId) => [
   ...Story.runningTurn(threadId, "short work"),
   Story.emit(Provider.turnCompleted(threadId)),
+];
+/** The first message in a fork of another thread. */
+const asks = (threadId: ThreadId): Steps => [
+  Story.when(Thread.send(threadId, "quick question")),
+  Story.call(Provider.forkThread, { threadId }),
+  Story.succeed(Provider.forkThread),
+  ...Story.turnStarts(threadId, /quick question/),
 ];
 
 describe("Fork: deleted threads can come back", () => {
@@ -21,6 +38,9 @@ describe("Fork: deleted threads can come back", () => {
     const kit = makeForkStory("trash-journey");
     const { story, pass, restart, writes, reads, scheduled, active } = kit;
     const { deletes, hearsOf, recentlyDeleted, restores } = kit;
+    const { first } = story.providers;
+    const queue = ["queued:held", "queued:held", "queued:held"] as const;
+    const notice = { source: { kind: "system" }, outcome: "completed", summary: "Done" } as const;
     const t = Thread.ref("journey");
     const helper = Thread.ref("journey-helper");
     const other = Thread.ref("journey-other");
@@ -32,6 +52,11 @@ describe("Fork: deleted threads can come back", () => {
         Thread.queue(t, "then the tests"),
         Thread.queue(t, "words of an agent", { createdBy: "agent", creationSource: "mcp" }),
         Thread.queue(t, "and the docs"),
+        Thread.queue(t, "the build is done", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: notice,
+        }),
       ),
       writes(t, "unsent", "half a thou"),
       writes(t, "note", "see the ticket"),
@@ -48,8 +73,6 @@ describe("Fork: deleted threads can come back", () => {
       isArchived(t, true),
       recentlyDeleted(t),
       active("nightly elsewhere"),
-      // The app empties the field of a deleted thread.
-      writes(t, "unsent", ""),
 
       restart(pass("29 days")),
       restores(t),
@@ -57,16 +80,14 @@ describe("Fork: deleted threads can come back", () => {
       recentlyDeleted(),
       active("nightly", "nightly elsewhere"),
       reads(t, "note", "see the ticket"),
-      reads(t, "unsent", "then the tests\n\nand the docs\n\nhalf a thou"),
+      reads(t, "unsent", "half a thou"),
       restart(pass("2 days")),
       isArchived(t, false),
       // The owner stopped it, so nothing goes on by itself.
-      Story.projection(t, ({ runs }) =>
-        assert.deepEqual(
-          runs.map(({ status }) => status),
-          ["interrupted", "cancelled", "cancelled", "cancelled"],
-        ),
-      ),
+      Story.runs(t, ["interrupted", ...queue, "cancelled:held"]),
+      Story.when(Thread.resumeQueue(t)),
+      opens(t, first),
+      Story.turnStarts(t, /then the tests/, { provider: first }),
     );
   });
 
@@ -76,12 +97,6 @@ describe("Fork: deleted threads can come back", () => {
     const side = Thread.ref("family-side");
     const fork = Thread.ref("family-fork");
     const sideOfFork = Thread.ref("family-fork-side");
-    const asks = (threadId: ThreadId): Steps => [
-      Story.when(Thread.send(threadId, "quick question")),
-      Story.call(Provider.forkThread, { threadId }),
-      Story.succeed(Provider.forkThread),
-      ...Story.turnStarts(threadId, /quick question/),
-    ];
     return story(
       rests(t),
       Story.when(Thread.fork(t, side, { sideChat: true }), Thread.fork(t, fork)),
@@ -90,12 +105,12 @@ describe("Fork: deleted threads can come back", () => {
       Story.when(Thread.send(sideOfFork, "quick question")),
       Story.turnStarts(sideOfFork, /quick question/),
       asks(side),
+      Story.when(Thread.queue(side, "one more thing")),
       deletes(t),
       Story.turnInterrupts(side),
       pass("1 second"),
       isArchived(t, true),
       isArchived(side, true),
-      Story.runs(side, ["interrupted"]),
       isArchived(fork, false),
       isArchived(sideOfFork, false),
       Story.runs(fork, ["running"]),
@@ -103,6 +118,57 @@ describe("Fork: deleted threads can come back", () => {
       restores(t),
       isArchived(t, false),
       isArchived(side, false),
+      Story.runs(side, ["interrupted", "queued:held"]),
+    );
+  });
+
+  it.effect("stops helpers that work or wait, also when their turn was taken back", () => {
+    const kit = makeForkStory("trash-helpers");
+    const { story, pass, settings, deletes, recentlyDeleted } = kit;
+    const { first } = story.providers;
+    const [one, two, three] = [Thread.ref("one"), Thread.ref("two"), Thread.ref("three")];
+    const [waits, works, waitsToo] = [Thread.ref("a"), Thread.ref("b"), Thread.ref("c")];
+    const delegates = (threadId: ThreadId, helper: ThreadId): Steps => [
+      ...rests(threadId),
+      Story.when(Thread.send(threadId, "ask somebody")),
+      ...Story.turnStarts(threadId, /ask somebody/),
+      Story.when(Thread.delegate(threadId, "look it up", { as: helper })),
+      ...Story.turnStarts(helper, /look it up/),
+      Story.emit(Provider.turnCompleted(threadId)),
+    ];
+    const rewinds = (threadId: ThreadId): Steps => [
+      Story.when(Thread.rollback(threadId, 1, { restoreFiles: false })),
+      Story.call(first.rollbackThread, { threadId }),
+      Story.succeed(first.rollbackThread),
+      // The thread does not say any more that a helper is at work.
+      Story.shell(threadId, (shell) => assert.isUndefined(shell.runningSubagentCount)),
+    ];
+    return story(
+      settings({ waits: { accountUsedUp: null } }),
+      delegates(one, waits),
+      usedUp(waits, HOUR_MS / 2),
+      delegates(two, works),
+      rewinds(two),
+      delegates(three, waitsToo),
+      usedUp(waitsToo, HOUR_MS / 2),
+      rewinds(three),
+      pass("1 second"),
+
+      deletes(one),
+      Story.call(first.interruptTurn, { threadId: one }),
+      Story.succeed(first.interruptTurn),
+      deletes(two),
+      Story.turnInterrupts(works),
+      deletes(three),
+      pass("5 seconds"),
+      recentlyDeleted(one, two, three),
+      isArchived(one, true),
+      isArchived(two, true),
+      isArchived(three, true),
+      pass("1 day"),
+      Story.runs(waits, ["failed"]),
+      Story.runs(works, ["interrupted"]),
+      Story.runs(waitsToo, ["failed"]),
     );
   });
 
@@ -115,6 +181,7 @@ describe("Fork: deleted threads can come back", () => {
       works(t),
       deletes(t),
       Story.call(first.interruptTurn, { threadId: t }),
+      Story.when(Thread.queue(t, "from another device")),
       pass("10 seconds"),
       hearsOf(t, "kept"),
       recentlyDeleted(t),
@@ -123,6 +190,7 @@ describe("Fork: deleted threads can come back", () => {
       pass("1 minute"),
       isArchived(t, true),
       recentlyDeleted(t),
+      Story.runs(t, ["interrupted", "queued:held"]),
     );
   });
 
@@ -156,7 +224,7 @@ describe("Fork: deleted threads can come back", () => {
   it.effect("follows what others do with the thread", () => {
     const kit = makeForkStory("trash-others");
     const { story, pass, restart, writes, reads } = kit;
-    const { deletes, hearsOf, recentlyDeleted, restores } = kit;
+    const { deletes, hearsOf, recentlyDeleted, restores, cannotRestore } = kit;
     const back = Thread.ref("back");
     const gone = Thread.ref("gone");
     const old = Thread.ref("old");
@@ -166,7 +234,7 @@ describe("Fork: deleted threads can come back", () => {
       rests(gone),
       rests(old),
       Story.when(Thread.archive(old), Thread.fork(gone, side, { sideChat: true })),
-      writes(back, "unsent", "half a thou"),
+      writes(gone, "unsent", "half a thou"),
       writes(old, "unsent", "an idea"),
       deletes(side),
       deletes(back),
@@ -177,19 +245,18 @@ describe("Fork: deleted threads can come back", () => {
       recentlyDeleted(back, gone, old),
 
       // An agent takes it out of the archive, and it is no deleted thread any more.
-      writes(back, "unsent", ""),
-      writes(back, "unsent", "written elsewhere"),
       Story.when(Thread.unarchive(back)),
       Story.when(Thread.delete(gone)),
       pass("1 second"),
       recentlyDeleted(old),
-      restores(back),
+      reads(gone, "unsent", ""),
       isArchived(back, false),
-      reads(back, "unsent", "half a thou\n\nwritten elsewhere"),
+      cannotRestore([gone], /deleted for good/),
       // It was in the archive before, so it goes back there.
-      restores(old),
+      cannotRestore([gone, old], /^1 of 2 threads .+ The others are done\.$/),
       reads(old, "unsent", "an idea"),
       recentlyDeleted(),
+      restores(back, old),
       isArchived(old, true),
       restart(pass("31 days")),
       isArchived(back, false),
@@ -201,19 +268,58 @@ describe("Fork: deleted threads can come back", () => {
     const kit = makeForkStory("trash-waits");
     const { story, pass, waits, deletes, restores } = kit;
     const { second } = story.providers;
-    const t = Thread.ref("waits");
+    const [t, side] = [Thread.ref("waits"), Thread.ref("waits-side")];
     return story(
       works(t),
+      Story.when(Thread.queue(t, "then the tests")),
       usedUp(t, 3 * HOUR_MS),
-      pass("1 second"),
+      Story.when(Thread.fork(t, side, { sideChat: true })),
+      Story.when(Thread.send(side, "quick question")),
+      Story.turnStarts(side, /quick question/),
       deletes(t),
+      Story.turnInterrupts(side),
       pass("1 second"),
       waits(t),
       pass("1 hour"),
-      Story.runs(t, ["failed"]),
+      Story.runs(t, ["failed", "queued:held"]),
       restores(t),
       pass("1 second"),
+      // The owner may want to look at it first.
+      waits(t, { reason: "accountUsedUp", inMinutes: 10 }),
+      pass("10 minutes"),
       resumesOn(t, second),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("1 second"),
+      Story.turnStarts(t, /then the tests/, { provider: second }),
+    );
+  });
+
+  it.effect("gives the owner the same time again for a guest's message or an error", () => {
+    const kit = makeForkStory("trash-waits-anew");
+    const { story, pass, settings, waits, deletes, restores } = kit;
+    const { first, own } = story.providers;
+    const [shared, busy] = [Thread.ref("shared"), Thread.ref("busy")];
+    const threads = [shared, busy];
+    return story(
+      settings({ waits: { guestMessage: 10 } }),
+      Story.when(Thread.create(shared, { modelSelection: selectionOf("own") })),
+      guestWrites(shared, "Anna", "Does it work?"),
+      Story.runningTurn(busy, "work"),
+      Story.emit(Provider.turnFailed(busy, { message: "Overloaded", code: "api_error_529" })),
+      pass("10 seconds"),
+      ...threads.map(deletes),
+      pass("1 hour"),
+      waits(shared),
+      waits(busy),
+      restores(...threads),
+      pass("1 second"),
+      waits(shared, { reason: "guestMessage", inMinutes: 10 }),
+      waits(busy, { reason: "temporaryError", inMinutes: 0.5 }),
+      pass("30 seconds"),
+      opens(busy, first),
+      goesOn(busy, first),
+      pass("10 minutes"),
+      Story.turnStarts(shared, /Does it work\?$/, { provider: own }),
     );
   });
 });

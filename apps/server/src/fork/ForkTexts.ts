@@ -22,23 +22,11 @@ class ForkTextWriteError extends Schema.TaggedError<ForkTextWriteError>()("ForkT
   }
 }
 
-class ForkTextReadError extends Schema.TaggedError<ForkTextReadError>()("ForkTextReadError", {
-  cause: Schema.Defect(),
-}) {
-  override get message(): string {
-    return "The text could not be read.";
-  }
-}
-
 export class ForkTexts extends Context.Service<
   ForkTexts,
   {
     /** What changed after that time, at once and even if it is nothing, then each new change. */
     readonly changes: (since: string | null) => Stream.Stream<ReadonlyArray<ForkText>>;
-    readonly read: (
-      threadId: ThreadId,
-      kind: ForkTextKind,
-    ) => Effect.Effect<ForkText, ForkTextReadError>;
     /** Answers with the text that the server has now. */
     readonly write: (input: ForkTextWriteInput) => Effect.Effect<ForkText, ForkTextWriteError>;
   }
@@ -65,33 +53,39 @@ const make = Effect.gen(function* () {
     return DateTime.formatIso(DateTime.makeUnsafe(latest >= now ? latest + 1 : now));
   });
 
-  const read = Effect.fn("ForkTexts.read")(
-    function* (threadId: ThreadId, kind: ForkTextKind) {
-      const [row] = yield* sql<Row>`
-        SELECT thread_id AS "threadId", kind, text, at FROM thread_text
-        WHERE thread_id = ${threadId} AND kind = ${kind}
-      `;
-      return (row ?? { threadId, kind, text: "", at: null }) satisfies ForkText;
-    },
-    Effect.mapError((cause) => new ForkTextReadError({ cause })),
-  );
+  const textsOf = (threadId: ThreadId) => sql<Row>`
+    SELECT thread_id AS "threadId", kind, text, at FROM thread_text WHERE thread_id = ${threadId}
+  `;
+  const put = Effect.fnUntraced(function* (threadId: ThreadId, kind: ForkTextKind, text: string) {
+    const next: ForkText = { threadId, kind, text, at: yield* nextTime };
+    yield* sql`
+      INSERT INTO thread_text (thread_id, kind, text, at)
+      VALUES (${threadId}, ${kind}, ${text}, ${next.at})
+      ON CONFLICT (thread_id, kind) DO UPDATE SET text = excluded.text, at = excluded.at
+    `;
+    yield* PubSub.publish(changed, next);
+    return next;
+  });
 
   const write = Effect.fn("ForkTexts.write")(
     function* ({ threadId, kind, text, over }: ForkTextWriteInput) {
-      const before = yield* read(threadId, kind);
-      if (before.text === text || (before.text !== "" && before.at !== over)) return before;
-      const next: ForkText = { threadId, kind, text, at: yield* nextTime };
-      yield* sql`
-        INSERT INTO thread_text (thread_id, kind, text, at)
-        VALUES (${threadId}, ${kind}, ${text}, ${next.at})
-        ON CONFLICT (thread_id, kind) DO UPDATE SET text = excluded.text, at = excluded.at
-      `;
-      yield* PubSub.publish(changed, next);
-      return next;
+      const before = (yield* textsOf(threadId)).find((row) => row.kind === kind);
+      if (before === undefined && text === "") return { threadId, kind, text, at: null };
+      if (before?.text === text || (before && before.text !== "" && before.at !== over)) {
+        return before;
+      }
+      return yield* put(threadId, kind, text);
     },
     lock.withPermits(1),
     Effect.mapError((cause) => new ForkTextWriteError({ cause })),
   );
+
+  /** An empty text reaches the devices that still keep one, also those that connect later. */
+  const drop = Effect.fn("ForkTexts.drop")(function* (threadId: ThreadId) {
+    for (const { kind, text } of yield* textsOf(threadId)) {
+      if (text !== "") yield* put(threadId, kind, "");
+    }
+  }, lock.withPermits(1));
 
   const changes = (since: string | null) =>
     Stream.unwrap(
@@ -112,9 +106,7 @@ const make = Effect.gen(function* () {
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
       event.type === "thread.deleted"
-        ? Effect.ignore(sql`DELETE FROM thread_text WHERE thread_id = ${event.threadId}`, {
-            log: true,
-          })
+        ? Effect.ignore(drop(event.threadId), { log: true })
         : Effect.void,
     ).pipe(
       Effect.catchCause((cause) => Effect.logWarning("fork.events-lost", { cause })),
@@ -123,7 +115,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  return ForkTexts.of({ changes, read, write });
+  return ForkTexts.of({ changes, write });
 });
 
 export const layer = Layer.effect(ForkTexts, make);

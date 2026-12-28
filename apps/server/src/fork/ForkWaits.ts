@@ -94,11 +94,12 @@ export class ForkWaits extends Context.Service<
   }
 >()("t3/fork/ForkWaits") {}
 
-/** The waits that the owner stopped, and since when. */
+/** The waits that the owner stopped, and the threads that left the archive. Each with its time. */
 const Held = Schema.Record(Schema.String, IsoDateTime);
 type Held = typeof Held.Type;
 const decodeHeld = Schema.decodeUnknownEffect(Schema.fromJsonString(Held));
 const encodeHeld = Schema.encodeEffect(Schema.fromJsonString(Held));
+const backId = (threadId: ThreadId) => `back:${threadId}`;
 
 interface Tried {
   readonly count: number;
@@ -190,6 +191,7 @@ const make = Effect.gen(function* () {
       held: (waitId) => waitId in stopped,
       busy: (runId) => (busyUntil.get(runId) ?? 0) > now,
       answeringAt: (waitId) => answeringAt.get(waitId) ?? 0,
+      backAt: Date.parse(stopped[backId(threadId)] ?? "") || 0,
     });
   });
 
@@ -344,6 +346,13 @@ const make = Effect.gen(function* () {
     const { threadId } = event;
     if (event.type === "thread.deleted")
       yield* Effect.ignore(rules.forget(threadId), { log: true });
+    if (event.type === "thread.unarchived") {
+      const at = DateTime.formatIso(event.occurredAt);
+      yield* Effect.ignore(
+        held.modify((before) => ({ ...before, [backId(threadId)]: at })),
+        { log: true },
+      );
+    }
     if (event.type === "run.updated" && event.payload.status === "completed") {
       const { modelSelection, requestedAt, startedAt, completedAt } = event.payload;
       yield* accounts.worked({

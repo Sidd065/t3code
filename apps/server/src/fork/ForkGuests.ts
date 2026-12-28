@@ -13,7 +13,6 @@ import * as Stream from "effect/Stream";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as ForkDatabase from "./ForkDatabase.ts";
 import * as ForkShares from "./ForkShares.ts";
-import * as ForkTexts from "./ForkTexts.ts";
 import * as ForkTrash from "./ForkTrash.ts";
 import * as guestLimits from "./guestLimits.ts";
 import * as guestWords from "./guestWords.ts";
@@ -115,10 +114,6 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(GuestShareService.GuestShareService, make).pipe(
   Layer.provide(
-    ForkShares.layer.pipe(
-      Layer.provide(ForkTrash.layer),
-      Layer.provide(ForkTexts.layer),
-      Layer.provide(ForkDatabase.layer),
-    ),
+    ForkShares.layer.pipe(Layer.provide(ForkTrash.layer), Layer.provide(ForkDatabase.layer)),
   ),
 );

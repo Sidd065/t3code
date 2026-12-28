@@ -49,7 +49,6 @@ import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as ForkDatabase from "./ForkDatabase.ts";
 import * as ForkGuests from "./ForkGuests.ts";
 import * as ForkShares from "./ForkShares.ts";
-import * as ForkTexts from "./ForkTexts.ts";
 import * as ForkTrash from "./ForkTrash.ts";
 
 const CODEX = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
@@ -127,11 +126,7 @@ const layerTunnel = Layer.succeed(
 );
 const layerTest = Layer.merge(
   ForkGuests.layer,
-  ForkShares.layer.pipe(
-    Layer.provideMerge(ForkTrash.layer),
-    Layer.provide(ForkTexts.layer),
-    Layer.provide(ForkDatabase.layer),
-  ),
+  ForkShares.layer.pipe(Layer.provideMerge(ForkTrash.layer), Layer.provide(ForkDatabase.layer)),
 ).pipe(
   Layer.provide(makeSchedules().layer),
   Layer.provide(CommandOutputHub.layer),

@@ -192,6 +192,13 @@ describe("Fork: threads do not wait for the owner without an end", () => {
       pass("5 hours"),
       waits(t),
       settings({ waits: { planApproval: 20 } }),
+      pass("15 minutes"),
+      // Nobody could look at the plan meanwhile.
+      Story.when(Thread.archive(t)),
+      pass("1 hour"),
+      Story.when(Thread.unarchive(t)),
+      pass("1 second"),
+      waits(t, { reason: "planApproval", inMinutes: 20 }),
       pass("20 minutes"),
       Story.projection(t, ({ thread }) => assert.equal(thread.interactionMode, "default")),
       Story.call(first.resumeThread, { threadId: t }),

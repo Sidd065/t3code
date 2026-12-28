@@ -160,7 +160,7 @@ export const make = Effect.fn("pushAnswers.make")(function* (
   /** Only what the notification showed. Later messages have an alert of their own. */
   const answerGuests = Effect.fnUntraced(function* ({ threadId, alertId }: Act, send: boolean) {
     const { thread } = yield* threads.getThreadRecords(threadId, []);
-    const messages = thread.guestShare?.messages ?? [];
+    const messages = thread.archivedAt === null ? (thread.guestShare?.messages ?? []) : [];
     const newest = messages.findIndex(({ id }) => alertId === guestNewsId(id));
     const waiting = messages.slice(0, newest + 1).filter(({ status }) => status === "pending");
     if (waiting.length === 0) return yield* refused("This does not wait for you any more.");

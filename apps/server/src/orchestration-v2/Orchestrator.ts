@@ -135,6 +135,7 @@ import { outputRequestProblem } from "./runOutput.ts";
 import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as ForkFollowUp from "../fork/ForkFollowUp.ts";
 import * as guestGate from "../fork/guestGate.ts";
+import { restingMailbox, restingQueue } from "../fork/resting.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
@@ -6258,7 +6259,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             archivedAt: now,
             titleRegeneration: null,
-            guestShare: null,
+            guestShare: restingMailbox(command.commandId, thread.guestShare),
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
@@ -7034,8 +7035,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (command.type === "thread.archive" && archive) {
       const emitEvent = emit(events, command);
+      const resting = yield* restingQueue(command.commandId, archive.runs, (messageIds) =>
+        loadProjectionForCommand(command, ["messages"], { messageIds }),
+      );
+      for (const run of resting) {
+        if (run.queueHeld === true) continue;
+        yield* emitEvent({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...run, queueHeld: true },
+        });
+      }
       const runsToCancel = archive.runs.filter(
-        (run) => run.status === "queued" || run.status === "preparing",
+        (run) => (run.status === "queued" && !resting.includes(run)) || run.status === "preparing",
       );
       const cancelledRuns = new Map<RunId, OrchestrationV2Run>();
       for (const run of runsToCancel) {

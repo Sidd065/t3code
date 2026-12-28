@@ -417,6 +417,18 @@ export function makeForkStory(name: string) {
           ),
     );
 
+  /** What a device hears that was away since the first text. */
+  const textOf = (threadId: ThreadId, kind: ForkTextKind) =>
+    use(
+      ForkTexts.ForkTexts.use(({ changes }) => Stream.runHead(changes("1970-01-01T00:00:00.000Z"))),
+    ).pipe(
+      Effect.map((texts) =>
+        Option.getOrElse(texts, () => []).find(
+          (text) => text.threadId === threadId && text.kind === kind,
+        ),
+      ),
+    );
+
   let waitedFor: (threadId: ThreadId) => Effect.Effect<void, StepFailed> = () =>
     Effect.fail(failed("The server does not run."));
   const heard = new Map<ThreadId, string | undefined>();
@@ -750,6 +762,19 @@ export function makeForkStory(name: string) {
         `the owner restores ${threadIds.join(", ")}`,
         use(ForkTrash.ForkTrash.use(({ restore }) => restore(threadIds))),
       ),
+    cannotRestore: (threadIds: ReadonlyArray<ThreadId>, refusal: RegExp): Steps =>
+      Story.run(
+        `the owner cannot restore ${threadIds.join(", ")}`,
+        use(ForkTrash.ForkTrash.use(({ restore }) => restore(threadIds))).pipe(
+          Effect.match({
+            onSuccess: () => "It worked",
+            onFailure: ({ message }) => message,
+          }),
+          Effect.flatMap((heard) =>
+            refusal.test(heard) ? Effect.void : Effect.fail(failed(`They hear: ${heard}`)),
+          ),
+        ),
+      ),
     deletesForGood: (...threadIds: ReadonlyArray<ThreadId>): Steps =>
       Story.run(
         `the owner deletes ${threadIds.join(", ")} for good`,
@@ -769,19 +794,17 @@ export function makeForkStory(name: string) {
     writes: (threadId: ThreadId, kind: ForkTextKind, text: string): Steps =>
       Story.run(
         `the owner writes ${summarize(text)}`,
-        use(
-          ForkTexts.ForkTexts.use(({ read, write }) =>
-            Effect.flatMap(read(threadId, kind), ({ at }) =>
-              Effect.asVoid(write({ threadId, kind, text, over: at })),
-            ),
-          ),
-        ),
+        Effect.gen(function* () {
+          const over = (yield* textOf(threadId, kind))?.at ?? null;
+          yield* use(ForkTexts.ForkTexts.use((it) => it.write({ threadId, kind, text, over })));
+        }),
       ),
+    /** Also a device that still has an older text has to hear of this one. */
     reads: (threadId: ThreadId, kind: ForkTextKind, expected: string): Steps =>
       Story.run(
         `the ${kind} of ${threadId} says ${summarize(expected)}`,
         Effect.gen(function* () {
-          const { text } = yield* use(ForkTexts.ForkTexts.use(({ read }) => read(threadId, kind)));
+          const text = (yield* textOf(threadId, kind))?.text;
           if (text !== expected) return yield* failed(`It says ${Formatter.format(text)}`);
         }),
       ),
