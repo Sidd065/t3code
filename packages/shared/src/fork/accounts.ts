@@ -117,15 +117,18 @@ export function newestMark(a: ForkAccountMark, b: ForkAccountMark): ForkAccountM
   };
 }
 
-/** When the account's week ends. A reading from an earlier week counts on in weeks. */
+/** The next weekly reset after `now`. The known one can be from an earlier week. */
+export const nextWeekEnd = (reset: number, now: number): number =>
+  reset > now ? reset : reset + (Math.floor((now - reset) / WEEK_MS) + 1) * WEEK_MS;
+
+/** When the account's week ends. */
 function weekEnd(account: ServerProvider, now: number): number | null {
   const week = account.usageLimits?.windows.find(
     (window) =>
       window.kind === "weekly" && window.modelIds === undefined && windowLimitsModel(window, null),
   );
   const reset = Date.parse(week?.resetsAt ?? "");
-  if (!Number.isFinite(reset)) return null;
-  return reset > now ? reset : reset + (Math.floor((now - reset) / WEEK_MS) + 1) * WEEK_MS;
+  return Number.isFinite(reset) ? nextWeekEnd(reset, now) : null;
 }
 
 /** The accounts of one provider in the order in which threads use them. */

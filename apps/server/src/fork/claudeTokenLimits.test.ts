@@ -130,7 +130,8 @@ it.effect("reads a setup token's limits from its answers, over checks and restar
       filePath: yield* resolveProviderStatusCachePath({ cacheDir, instanceId }),
       provider: read,
     });
-    expect((yield* (yield* start("token-a")).getSnapshot).usageLimits).toEqual(read.usageLimits);
+    const restarted = yield* start("token-a");
+    expect((yield* restarted.getSnapshot).usageLimits).toEqual(read.usageLimits);
 
     yield* answers({ type: "result", subtype: "success", is_error: true, api_error_status: 401 });
     const other = yield* start("token-b");
@@ -143,5 +144,14 @@ it.effect("reads a setup token's limits from its answers, over checks and restar
     expect([accepted.auth.status, used(accepted)]).toEqual(["authenticated", used(first)]);
     // The account with a reading was not asked again when it started.
     expect(yield* fs.readFileString(`${claude}.log`)).toBe("asked\n".repeat(3));
+
+    yield* TestClock.setTime(reset);
+    const unused = yield* restarted.hears(({ usageLimits }) => usageLimits !== undefined);
+    expect(unused.usageLimits?.checkedAt).toBe(checkedAt);
+    expect(used(unused)).toEqual([
+      ["seven_day", 0, "2027-01-06T10:00:00.000Z"],
+      ["seven_day_fable", 0, "2027-01-06T10:00:00.000Z"],
+      ["seven_day_scope_0123456789ab", 0, "2027-01-06T10:00:00.000Z"],
+    ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

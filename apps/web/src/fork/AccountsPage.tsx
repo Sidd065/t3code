@@ -28,10 +28,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
-import { useNowMinute } from "../hooks/useNowMinute";
 import { AccountRow } from "./AccountRow";
 import { ClaudeAccountDialog } from "./ClaudeAccountDialog";
 import { useChangeForkSettings, useForkMachines } from "./state";
+import { useNowMinuteMs } from "./useNowMinuteMs";
 import { WhenAllUsedUpSelect } from "./WhenAllUsedUpSelect";
 
 const isOrder = (value: unknown): value is ForkAccountOrder =>
@@ -179,7 +179,7 @@ function MachinesApart({ apart }: { readonly apart: ReadonlyArray<ForkMachine> }
 
 export function AccountsPage() {
   const machines = useForkMachines();
-  const now = Date.parse(useNowMinute());
+  const now = useNowMinuteMs();
   const [adding, setAdding] = useState(false);
   const own = ownSettings(machines);
   if (own === null) {

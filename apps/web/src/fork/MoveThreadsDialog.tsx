@@ -30,12 +30,12 @@ import {
 import { Radio, RadioGroup } from "../components/ui/radio-group";
 import { Spinner } from "../components/ui/spinner";
 import { toastManager } from "../components/ui/toast";
-import { useNowMinute } from "../hooks/useNowMinute";
 import { environmentThreadShells } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { ModelAndEffort } from "./ModelAndEffort";
 import { closeMoveThreadsDialog, useMoveThreadsRequest } from "./moveThreadsRequest";
 import { forkMachines, useForkMachines, useWriteToMachines } from "./state";
+import { useNowMinuteMs } from "./useNowMinuteMs";
 import { WhenAllUsedUpSelect } from "./WhenAllUsedUpSelect";
 import { useUpcomingTime } from "./words";
 
@@ -187,7 +187,7 @@ function MoveThreadsForm({
 
 function MoveThreadsDialog({ request }: { readonly request: MoveThreadsRequest }) {
   const machines = useForkMachines();
-  const now = Date.parse(useNowMinute());
+  const now = useNowMinuteMs();
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
   const offer = moveThreadsOffer({ request, threads, machines, now });
   const only = onlyThread(offer);

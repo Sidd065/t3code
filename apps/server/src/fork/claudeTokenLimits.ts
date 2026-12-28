@@ -2,7 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ClaudeSettings } from "@t3tools/contracts/settings";
 import type {
@@ -10,6 +13,8 @@ import type {
   ProviderUsageLimitsReport,
 } from "@t3tools/provider-core/server/snapshot";
 import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import { nextWeekEnd } from "@t3tools/shared/fork/accounts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -62,6 +67,24 @@ function mergeReading(
     : next;
 }
 
+/** After its reset a limit is unused, until a newer reading says more. */
+function windowAt(window: ServerProviderUsageWindow, now: number): ServerProviderUsageWindow {
+  const reset = Date.parse(window.resetsAt ?? "");
+  if (!(reset <= now)) return window;
+  const { resetsAt: _over, ...unused } = { ...window, usedPercent: 0 };
+  return window.kind === "weekly"
+    ? { ...unused, resetsAt: DateTime.formatIso(DateTime.makeUnsafe(nextWeekEnd(reset, now))) }
+    : unused;
+}
+
+const untilNextReset = Effect.fnUntraced(function* ({ windows }: ServerProviderUsageLimits) {
+  const now = yield* Clock.currentTimeMillis;
+  const resets = windows
+    .map((window) => Date.parse(windowAt(window, now).resetsAt ?? ""))
+    .filter(Number.isFinite);
+  yield* resets.length === 0 ? Effect.never : Effect.sleep(Math.min(...resets) - now);
+});
+
 interface TokenState {
   readonly reading: ServerProviderUsageLimits | undefined;
   /** When Claude refused the token, unless it accepted it since. */
@@ -106,25 +129,38 @@ export const withTokenLimits = (input: {
       refusedAt: undefined,
       isAsking: false,
     });
-    const show = (provider: ServerProvider, known: TokenState): ServerProvider => {
+    const show = (provider: ServerProvider, known: TokenState, now: number): ServerProvider => {
       // The token is the account. An email can only come from another sign-in of this machine.
       const { email: _email, workspaceId: _workspaceId, ...auth } = provider.auth;
       const message = withoutReading(known);
+      const { reading } = known;
       return {
         ...provider,
         ...(known.refusedAt === undefined
           ? { auth }
           : { auth: { ...auth, status: "unauthenticated" }, status: "error", message }),
-        usageLimits: known.reading ?? {
-          checkedAt: provider.checkedAt,
-          windows: [],
-          credentialFingerprint: fingerprint,
-          unavailable: { reason: "probeFailed", message },
-        },
+        usageLimits:
+          reading === undefined
+            ? {
+                checkedAt: provider.checkedAt,
+                windows: [],
+                credentialFingerprint: fingerprint,
+                unavailable: { reason: "probeFailed", message },
+              }
+            : { ...reading, windows: reading.windows.map((window) => windowAt(window, now)) },
       };
     };
     const shown = (provider: ServerProvider) =>
-      Effect.map(SubscriptionRef.get(state), (known) => show(provider, known));
+      Effect.zipWith(SubscriptionRef.get(state), Clock.currentTimeMillis, (known, now) =>
+        show(provider, known, now),
+      );
+    const resets = SubscriptionRef.changes(state).pipe(
+      Stream.map(({ reading }) => reading),
+      Stream.changes,
+      Stream.switchMap((reading) =>
+        reading === undefined ? Stream.empty : Stream.fromEffectRepeat(untilNextReset(reading)),
+      ),
+    );
 
     const learn = (report: ProviderUsageLimitsReport, isAnswer: boolean) =>
       SubscriptionRef.updateSome(state, (known) => {
@@ -182,8 +218,7 @@ export const withTokenLimits = (input: {
       refreshUsage: ({ fresh = false } = {}) => (fresh ? ask : Effect.void),
       streamChanges: Stream.merge(
         managed.streamChanges,
-        SubscriptionRef.changes(state).pipe(
-          Stream.drop(1),
+        Stream.merge(SubscriptionRef.changes(state).pipe(Stream.drop(1)), resets).pipe(
           // The first check publishes the account, and the reading with it.
           Stream.filterEffect(() => isChecked),
           Stream.mapEffect(() => managed.getSnapshot),
