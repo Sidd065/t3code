@@ -30,13 +30,16 @@ export interface FileOnMachine {
   readonly path: string;
 }
 
-async function addressOf({ environmentId, threadId, workspace, path }: FileOnMachine) {
+async function addressOf(
+  { environmentId, threadId, workspace, path }: FileOnMachine,
+  signal?: AbortSignal,
+) {
   const file = { path, disposition: "attachment" } as const;
   const resource: AssetResource =
     threadId === null
       ? { _tag: "draft-workspace-file", cwd: workspace, ...file }
       : { _tag: "media-file", threadId, ...file };
-  const address = await refreshAssetUrl(environmentId, resource);
+  const address = await refreshAssetUrl(environmentId, resource, signal);
   if (address === null) throw new Error("The machine is not connected.");
   return address;
 }
@@ -64,11 +67,12 @@ export async function shareFile(file: FileOnMachine) {
   const endBusy = tellBusy(`Getting “${name}”…`, () => stop.abort());
   try {
     await downloadAndShareAttachment({
-      url: await addressOf(file),
+      url: await addressOf(file, stop.signal),
       attachment: { name, mimeType: native?.mimeTypeOf(name) ?? "application/octet-stream" },
       signal: stop.signal,
     });
   } catch (cause) {
+    if (stop.signal.aborted) return;
     tellAboutFile({ title: `“${name}” was not shared`, detail: reasonOf(cause), isError: true });
   } finally {
     endBusy();

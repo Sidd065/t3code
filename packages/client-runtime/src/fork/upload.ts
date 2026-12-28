@@ -3,6 +3,7 @@
  * machine says how far it is, and the upload continues from that point.
  */
 import { FORK_UPLOAD_PATH, ForkUploadState } from "@t3tools/contracts/fork/files";
+import { fileBasename } from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -23,7 +24,7 @@ const NO_ANSWER_AFTER = "60 seconds";
 /** So often in a row nothing of a piece may arrive although the machine answers. */
 const BREAKS_MAX = 8;
 /** Counts tries and not minutes, because a phone stops its clocks while the app is closed. */
-const UNTIL_IT_ANSWERS = {
+export const UNTIL_IT_ANSWERS = {
   schedule: Schedule.exponential("1 second").pipe(
     Schedule.modifyDelay(({ duration }) =>
       Effect.succeed(Duration.min(duration, Duration.seconds(15))),
@@ -31,15 +32,20 @@ const UNTIL_IT_ANSWERS = {
   ),
   // Together about ten minutes.
   times: 43,
+  while: ({ reason }: UploadError) => reason === "connection",
 };
 const TELLS_EVERY_MS = 250;
+/** These can pass. A tunnel answers 404 while the server is down, and a smaller piece may be let through. */
+const PASSING = [404, 408, 413, 425, 429];
+
+type Bytes = ArrayBuffer | Uint8Array<ArrayBuffer>;
 
 export interface FileToSend {
   /** Where it goes, below the folder of the project. */
   readonly path: string;
   readonly size: number;
   /** The bytes from `start` up to `end`. */
-  readonly read: (start: number, end: number) => Promise<BodyInit>;
+  readonly read: (start: number, end: number) => Promise<Bytes>;
 }
 
 export interface UploadTarget {
@@ -50,7 +56,7 @@ export interface UploadTarget {
     url: string,
     init: {
       readonly method: "GET" | "POST";
-      readonly body?: BodyInit;
+      readonly body?: Bytes;
       readonly signal: AbortSignal;
     },
   ) => Promise<{ readonly status: number; readonly json: () => Promise<unknown> }>;
@@ -72,19 +78,29 @@ export interface UploadResult {
 }
 
 export class UploadError extends Schema.TaggedError<UploadError>()("UploadError", {
-  reason: Schema.Literals(["connection", "read"]),
+  /** Only without a connection the other files get no further either. */
+  reason: Schema.Literals(["connection", "read", "blocked"]),
   /** The file that was on its way. */
   what: Schema.String,
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return this.reason === "read"
-      ? `“${this.what}” cannot be read on this device.`
-      : "The connection broke, and the upload could not continue.";
+    switch (this.reason) {
+      case "connection":
+        return "The connection broke, and the upload could not continue.";
+      case "read":
+        return unreadableText(this.what);
+      case "blocked":
+        return `“${fileBasename(this.what)}” was blocked on the way to the machine (${String(this.cause)}).`;
+    }
   }
 }
 
+export const unreadableText = (path: string) =>
+  `“${fileBasename(path)}” cannot be read on this device.`;
+
 const decode = Schema.decodeUnknownEffect(ForkUploadState);
+const isOver = ({ path, refused }: ForkUploadState) => path !== undefined || refused !== undefined;
 
 /** The last answer for one file. Null: the machine does not know this upload any more. */
 const sendFile = Effect.fn("fork.sendFile")(function* (
@@ -92,11 +108,12 @@ const sendFile = Effect.fn("fork.sendFile")(function* (
   { id, file }: { readonly id: string; readonly file: FileToSend },
   onProgress: (bytesDone: number, isBroken: boolean) => Effect.Effect<void>,
 ) {
-  const broke = (cause: unknown) =>
-    new UploadError({ reason: "connection", what: file.path, cause });
+  const problem = (reason: UploadError["reason"], cause: unknown) =>
+    new UploadError({ reason, what: file.path, cause });
+  const broke = (cause: unknown) => problem("connection", cause);
   /** Sends a piece, or asks how far the machine is. */
   const ask = Effect.fnUntraced(
-    function* (piece: { readonly offset: number; readonly body: BodyInit } | null) {
+    function* (piece: { readonly offset: number; readonly body: Bytes } | null) {
       const base = address();
       const path = FORK_UPLOAD_PATH + id + (piece === null ? "" : `?offset=${piece.offset}`);
       const url = base === null ? null : resolveAssetUrl(base, path);
@@ -108,8 +125,11 @@ const sendFile = Effect.fn("fork.sendFile")(function* (
             : fetch(url, { method: "POST", body: piece.body, signal }),
         catch: broke,
       });
-      if (response.status === 410) return null;
-      if (response.status !== 200) return yield* broke(`HTTP ${response.status}`);
+      const { status } = response;
+      if (status === 410) return null;
+      const isBlocked = status >= 400 && status < 500 && !PASSING.includes(status);
+      if (isBlocked) return yield* problem("blocked", `HTTP ${status}`);
+      if (status !== 200) return yield* broke(`HTTP ${status}`);
       const answer = yield* Effect.tryPromise({ try: () => response.json(), catch: broke });
       return yield* Effect.mapError(decode(answer), broke);
     },
@@ -119,12 +139,17 @@ const sendFile = Effect.fn("fork.sendFile")(function* (
 
   let pieceSize = SMALLEST_PIECE;
   const sendFrom = Effect.fnUntraced(function* (offset: number) {
+    const end = Math.min(file.size, offset + pieceSize);
     const body = yield* Effect.tryPromise({
-      try: () => file.read(offset, Math.min(file.size, offset + pieceSize)),
-      catch: (cause) => new UploadError({ reason: "read", what: file.path, cause }),
+      try: () => file.read(offset, end),
+      catch: (cause) => problem("read", cause),
     });
+    if (body.byteLength !== end - offset) return yield* problem("read", "It became shorter.");
     const startedAt = yield* Clock.currentTimeMillis;
     const state = yield* ask({ offset, body });
+    if (state !== null && !isOver(state) && state.received <= offset && offset < file.size) {
+      return yield* broke("Nothing of the piece arrived.");
+    }
     const took = (yield* Clock.currentTimeMillis) - startedAt;
     if (took < QUICK_MS) pieceSize = Math.min(LARGEST_PIECE, pieceSize * 2);
     if (took > 4 * QUICK_MS) pieceSize = Math.max(SMALLEST_PIECE, pieceSize / 2);
@@ -137,15 +162,17 @@ const sendFile = Effect.fn("fork.sendFile")(function* (
     const sent = yield* Effect.result(sendFrom(bytesDone));
     if (Result.isFailure(sent)) {
       breaks += 1;
-      if (sent.failure.reason === "read" || breaks > BREAKS_MAX) return yield* sent.failure;
+      if (sent.failure.reason !== "connection" || breaks > BREAKS_MAX) return yield* sent.failure;
       pieceSize = SMALLEST_PIECE;
       yield* onProgress(bytesDone, true);
       yield* Effect.sleep(Duration.seconds(breaks));
     }
+    // With all bytes there and no word on what became of them, the machine still copies the file to
+    // its place, and an empty piece asks again.
     const state = Result.isSuccess(sent)
       ? sent.success
       : yield* Effect.retry(ask(null), UNTIL_IT_ANSWERS);
-    if (state === null || state.path !== undefined || state.refused !== undefined) return state;
+    if (state === null || isOver(state)) return state;
     if (state.received > bytesDone) breaks = 0;
     bytesDone = state.received;
     yield* onProgress(bytesDone, false);
@@ -161,10 +188,10 @@ export const sendFiles = Effect.fn("fork.sendFiles")(function* ({
 }: {
   readonly target: UploadTarget;
   readonly uploads: ReadonlyArray<{ readonly id: string; readonly file: FileToSend }>;
-  /** For a file whose upload the machine forgot, as after its restart. */
+  /** For a file whose upload the machine forgot, as after a crash. */
   readonly startAgain: (
     file: FileToSend,
-  ) => Effect.Effect<{ readonly id: string } | { readonly refused: string }, UploadError>;
+  ) => Effect.Effect<{ readonly id: string } | { readonly refused: string }>;
   readonly onProgress: (progress: UploadProgress) => void;
 }) {
   const bytes = uploads.reduce((sum, { file }) => sum + file.size, 0);
@@ -196,7 +223,7 @@ export const sendFiles = Effect.fn("fork.sendFiles")(function* ({
     };
     const state = yield* sendFile(target, upload, track);
     if (state !== null) return state;
-    const again = yield* Effect.retry(startAgain(file), UNTIL_IT_ANSWERS);
+    const again = yield* startAgain(file);
     return "refused" in again ? again : yield* sendFile(target, { id: again.id, file }, track);
   });
   const settle = (file: FileToSend, answer: Pick<ForkUploadState, "path" | "refused">) => {
@@ -210,7 +237,7 @@ export const sendFiles = Effect.fn("fork.sendFiles")(function* ({
     (upload) =>
       sendOne(upload).pipe(
         Effect.catchIf(
-          ({ reason }) => reason === "read",
+          ({ reason }) => reason !== "connection",
           ({ message }) => Effect.succeed({ refused: message }),
         ),
         Effect.flatMap((state) =>
@@ -219,7 +246,6 @@ export const sendFiles = Effect.fn("fork.sendFiles")(function* ({
       ),
     { concurrency: AT_ONCE, discard: true },
   ).pipe(
-    // Without a connection no other file gets any further either.
     Effect.catch(({ message }) =>
       Effect.sync(() => {
         for (const { file } of uploads) {

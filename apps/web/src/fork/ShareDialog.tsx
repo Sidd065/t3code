@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { failureText } from "@t3tools/client-runtime/fork/failureText";
 import type { ForkMachine } from "@t3tools/client-runtime/fork/machines";
 import {
   DIRECT_NEEDS,
@@ -11,7 +12,6 @@ import {
   SHARE_TIMES,
   sharingProblem,
 } from "@t3tools/client-runtime/fork/shares";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   FORK_SHARE_LABEL_MAX_LENGTH,
@@ -112,8 +112,7 @@ function NewLink({
     const result = await create({ environmentId, input: { ...share, label, threadId } });
     setIsMaking(false);
     if (result._tag !== "Success") {
-      const error = squashAtomCommandFailure(result);
-      setProblem(error instanceof Error ? error.message : "The link was not made. Try again.");
+      setProblem(failureText(result));
       return;
     }
     copyToClipboard(result.value.url);

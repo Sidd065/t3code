@@ -105,6 +105,7 @@ import {
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
+import { useFilesRevision } from "~/fork/useFileChanges";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { previewEnvironment } from "~/state/preview";
@@ -1580,9 +1581,10 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
     props.attachment === undefined && relativePath !== null
       ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
       : null;
+  const workspaceMutationId = useFilesRevision(props.environmentId, props.workspaceMutationId);
   return (
     <PreviewPositionKey value={positionKey}>
-      <FilePreviewPanelContent {...props} />
+      <FilePreviewPanelContent {...props} workspaceMutationId={workspaceMutationId} />
     </PreviewPositionKey>
   );
 }

@@ -58,26 +58,44 @@ export function tellBusy(title: string, stop?: () => void) {
     appAtomRegistry.update(busyNoticesAtom, (all) => all.filter((other) => other !== notice));
 }
 
-function askForName({ title, hint, name, selected, action, submit }: NameRequest) {
-  const ask = (message: string, value: string, start: number, end: number) =>
-    void Dialog.prompt({
-      title,
-      message,
-      label: "Name",
-      initialValue: value,
-      selection: { start, end },
-      confirmText: action,
-      onConfirm: async (typed) => {
-        if (typed === name && name !== "") return;
-        const wrong = await submit(typed);
-        if (wrong !== null) ask(wrong, typed, typed.length, typed.length);
-      },
-    });
-  ask(hint, name, 0, selected);
+/** T3 Code shows one dialog at a time, and a second one would close the first without an answer. */
+let lastAnswer: Promise<unknown> = Promise.resolve();
+function inTurn<Answer>(ask: (give: (answer: Answer) => void) => void): Promise<Answer> {
+  const answer = lastAnswer.then(() => new Promise<Answer>(ask));
+  lastAnswer = answer;
+  return answer;
+}
+
+async function askForName({
+  title,
+  hint,
+  name,
+  selected,
+  action,
+  doing,
+  submit,
+}: NameRequest): Promise<void> {
+  let message = hint;
+  let initialValue = name;
+  let selection = { start: 0, end: selected };
+  while (true) {
+    const request = { title, message, label: "Name", initialValue, selection, confirmText: action };
+    const typed = await inTurn<string | null>((give) =>
+      Dialog.prompt({ ...request, onConfirm: give, onCancel: () => give(null) }),
+    );
+    if (typed === null || (typed === name && name !== "")) return;
+    const endBusy = tellBusy(doing);
+    const notice = await submit(typed);
+    endBusy();
+    if (notice === null) return;
+    message = notice.detail ?? notice.title;
+    initialValue = typed;
+    selection = { start: typed.length, end: typed.length };
+  }
 }
 
 const askTaken = ({ title, message }: FileQuestion, canSkip: boolean) =>
-  new Promise<TakenAnswer>((give) => {
+  inTurn<TakenAnswer>((give) => {
     const button = (text: string, answer: TakenAnswer) => ({ text, onPress: () => give(answer) });
     Dialog.alert(
       title,
@@ -87,7 +105,13 @@ const askTaken = ({ title, message }: FileQuestion, canSkip: boolean) =>
         button("Keep both", "keepBoth"),
         button("Replace", "replace"),
       ],
-      { cancelable: true, onDismiss: () => give(null) },
+      {
+        cancelable: true,
+        onDismiss: () => {
+          tellAboutFile({ title: "Not uploaded", detail: null, isError: false });
+          give(null);
+        },
+      },
     );
   });
 
@@ -102,16 +126,17 @@ export const fileActions = createFileActions({
     fetch,
   }),
   confirm: (question) =>
-    new Promise((answer) => {
-      void Dialog.confirm({
+    inTurn((give) =>
+      Dialog.confirm({
         ...question,
         confirmText: "Delete",
         destructive: true,
-        onConfirm: () => answer(true),
-        onCancel: () => answer(false),
-      });
-    }),
-  askForName,
+        onConfirm: () => give(true),
+        onCancel: () => give(false),
+      }),
+    ),
+  askForName: (request) => void askForName(request),
   askTaken,
   tell: tellAboutFile,
+  tellBusy,
 });

@@ -25,9 +25,13 @@ export type ForkFilesCreateInput = typeof ForkFilesCreateInput.Type;
 export const ForkFilesMoveInput = Schema.Struct({ cwd: Root, path: Entry, to: Entry });
 export type ForkFilesMoveInput = typeof ForkFilesMoveInput.Type;
 
+/** An entry that is not where somebody wanted it, and why. */
+export const ForkFileStays = Schema.Struct({ path: Entry, message: Schema.String });
+export type ForkFileStays = typeof ForkFileStays.Type;
+
 export const ForkFilesDeleteInput = Schema.Struct({
   cwd: Root,
-  paths: Schema.Array(Entry).check(Schema.isMaxLength(1_000)),
+  paths: Schema.Array(Entry),
   /** Past the trash, for places that have none. */
   forGood: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -36,10 +40,10 @@ export type ForkFilesDeleteInput = typeof ForkFilesDeleteInput.Type;
 export const ForkFilesDeleteResult = Schema.Struct({
   /** What went to the trash. `deletedFilesRestore` takes these. */
   ids: Schema.Array(Schema.String),
-  /** Still there, because their disk has no trash. */
+  /** Still there, because the trash cannot take them. */
   withoutTrash: Schema.Array(Entry),
-  /** Still there, with the reason. */
-  failed: Schema.Array(Schema.Struct({ path: Entry, message: Schema.String })),
+  /** Still there for another reason. */
+  failed: Schema.Array(ForkFileStays),
 });
 export type ForkFilesDeleteResult = typeof ForkFilesDeleteResult.Type;
 
@@ -60,6 +64,8 @@ export type ForkDeletedFilesInput = typeof ForkDeletedFilesInput.Type;
 export const ForkDeletedFilesRestoreResult = Schema.Struct({
   /** Where they are now, from the root of the disk. A name that was taken has a number. */
   paths: Schema.Array(Schema.String),
+  /** Still in the trash, or gone from there. */
+  failed: Schema.Array(ForkFileStays),
 });
 export type ForkDeletedFilesRestoreResult = typeof ForkDeletedFilesRestoreResult.Type;
 
@@ -77,6 +83,8 @@ export const ForkUploadsStartResult = Schema.Struct({
   /** Whoever knows the id can send the file. */
   uploads: Schema.Array(Schema.Struct({ path: Entry, id: Schema.String })),
   taken: Schema.Array(Entry),
+  /** Nobody can put these there. */
+  refused: Schema.Array(ForkFileStays),
 });
 export type ForkUploadsStartResult = typeof ForkUploadsStartResult.Type;
 

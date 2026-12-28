@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { failureText } from "@t3tools/client-runtime/fork/failureText";
 import {
   DIRECT_NEEDS,
   directWarning,
@@ -11,10 +12,6 @@ import {
   shareName,
   sharingProblem,
 } from "@t3tools/client-runtime/fork/shares";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   FORK_SHARE_LABEL_MAX_LENGTH,
@@ -172,9 +169,7 @@ export function ShareSheet({
       setPage({ linkId: result.value.id });
       return;
     }
-    if (isAtomCommandInterrupted(result)) return;
-    const error = squashAtomCommandFailure(result);
-    Dialog.alert("The link was not made", error instanceof Error ? error.message : "Try again.");
+    Dialog.alert("The link was not made", failureText(result));
   };
 
   const back = () => setPage(null);

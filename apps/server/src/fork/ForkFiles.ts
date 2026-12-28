@@ -14,10 +14,13 @@ import {
   type ForkFilesDeleteInput,
   type ForkFilesDeleteResult,
   type ForkFilesMoveInput,
+  type ForkFileStays,
+  type ForkUploadsStartInput,
 } from "@t3tools/contracts/fork/files";
 import { FORK_TRASH_DAYS } from "@t3tools/contracts/fork/trash";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -25,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
@@ -34,11 +38,13 @@ import { forkParked } from "../serverActivation.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { isOfGit, isWithin, moveInto, placeOf, realPathOr } from "./filePlaces.ts";
+import { checkWritable, isOfGit, isWithin, moveInto, placeOf, realPathOr } from "./filePlaces.ts";
 import * as ForkDocument from "./ForkDocument.ts";
 import {
+  checkTrashed,
   errnoOf,
   freeName,
+  hasTrash,
   isThere,
   moveToTrash,
   removeFromTrash,
@@ -55,6 +61,8 @@ const Reason = Schema.Literals([
   "noFolder",
   "isFolder",
   "noTrash",
+  "noDisk",
+  "otherDisk",
   "badName",
   "noPermission",
   "full",
@@ -72,7 +80,9 @@ const REFUSALS: Readonly<Record<Reason, (name: string) => string>> = {
   noFolder: (name) => `A part of “${name}” is a file and not a folder.`,
   isFolder: (name) => `“${name}” is a folder, and a file cannot replace it.`,
   noTrash: (name) =>
-    `This disk has no trash for the old “${name}”. Delete it first, or keep both files.`,
+    `The old “${name}” cannot go to the trash here. Delete it first, or keep both files.`,
+  noDisk: (name) => `“${name}” is on a disk that is not connected to this machine.`,
+  otherDisk: (name) => `“${name}” cannot be moved to another disk.`,
   badName: (name) => `“${name}” cannot be used as a name.`,
   noPermission: (name) => `There is no permission to change “${name}”.`,
   full: () => "The disk of this machine is full.",
@@ -89,7 +99,6 @@ export class ForkFileError extends Schema.TaggedError<ForkFileError>()("ForkFile
     return REFUSALS[this.reason](this.what);
   }
 }
-const isFileError = Schema.is(ForkFileError);
 
 const REASONS: Readonly<Record<string, Reason>> = {
   EEXIST: "taken",
@@ -103,7 +112,15 @@ const REASONS: Readonly<Record<string, Reason>> = {
   EROFS: "noPermission",
   ENOSPC: "full",
   EDQUOT: "full",
+  ENODEV: "noDisk",
+  EXDEV: "otherDisk",
 };
+/** So many at a time: the apps do not get the whole list for each file, and a crash costs little. */
+const AT_ONCE = 50;
+/** Of many changes in a row the search only needs to see the last one. */
+const SEARCH_AFTER = "300 millis";
+
+type IfTaken = ForkUploadsStartInput["ifTaken"];
 
 export class ForkFiles extends Context.Service<
   ForkFiles,
@@ -116,22 +133,26 @@ export class ForkFiles extends Context.Service<
     ) => Effect.Effect<ForkFilesDeleteResult, ForkFileError>;
     /** What can come back from the trash, then again after each change. */
     readonly deleted: Stream.Stream<ReadonlyArray<ForkDeletedFile>>;
-    /** Each one has its turn. If some fail, the first failure is the answer. */
+    /** Each one has its turn. Fails if none came back. */
     readonly restore: (
       ids: ReadonlyArray<string>,
     ) => Effect.Effect<ForkDeletedFilesRestoreResult, ForkFileError>;
     readonly deleteNow: (ids: ReadonlyArray<string>) => Effect.Effect<void, ForkFileError>;
-    /** Which of these exist already. Fails where nobody may put a file. */
-    readonly taken: (
+    /** What stands in the way of files that are still to come. `put` checks it once more. */
+    readonly survey: (
       cwd: string,
       paths: ReadonlyArray<string>,
-    ) => Effect.Effect<ReadonlyArray<string>, ForkFileError>;
+      ifTaken: IfTaken,
+    ) => Effect.Effect<
+      { readonly taken: ReadonlyArray<string>; readonly refused: ReadonlyArray<ForkFileStays> },
+      ForkFileError
+    >;
     /** Puts an uploaded file into its place. */
     readonly put: (input: {
       readonly cwd: string;
       readonly path: string;
       readonly part: string;
-      readonly ifTaken: "ask" | "replace" | "keepBoth";
+      readonly ifTaken: IfTaken;
     }) => Effect.Effect<ForkFilePlace, ForkFileError>;
   }
 >()("t3/fork/ForkFiles") {}
@@ -140,7 +161,12 @@ const Entry = Schema.Struct({
   ...ForkDeletedFile.fields,
   /** The workspace that showed it. */
   cwd: Schema.String,
-  trashed: Schema.Struct({ file: Schema.String, note: Schema.String }),
+  trashed: Schema.Struct({
+    file: Schema.String,
+    note: Schema.String,
+    says: Schema.String,
+    disk: Schema.NullOr(Schema.String),
+  }),
 });
 type Entry = typeof Entry.Type;
 const Entries = Schema.Array(Entry);
@@ -188,6 +214,7 @@ const make = Effect.gen(function* () {
       .assertContains(cwd)
       .pipe(Effect.mapError((cause) => refusal("outside", cwd, cause)));
     const own = yield* Effect.promise(() => realPathOr(config.stateDir));
+    const worktrees = yield* Effect.promise(() => realPathOr(config.worktreesDir));
 
     const locate = Effect.fnUntraced(function* (relativePath: string) {
       const { path } = yield* workspacePaths
@@ -209,7 +236,9 @@ const make = Effect.gen(function* () {
     /** For what leaves its place: the app needs its own data and the folders of the projects. */
     const locateMovable = Effect.fnUntraced(function* (relativePath: string) {
       const place = yield* locate(relativePath);
-      if (isWithin(own, place.file)) return yield* refusal("protected", place.path);
+      if (isWithin(own, place.file) || isWithin(worktrees, place.file)) {
+        return yield* refusal("protected", place.path);
+      }
       const shells = yield* projects
         .listShells()
         .pipe(Effect.mapError((cause) => refusal("failed", place.path, cause)));
@@ -221,8 +250,25 @@ const make = Effect.gen(function* () {
     });
     return { locate, locateMovable };
   });
-  /** The search reads the folder again. Nobody has to wait for that. */
-  const refreshSearch = (cwd: string) => Effect.forkIn(entries.refresh(cwd), scope);
+  /** The folders that the search is about to read again. Nobody has to wait for that. */
+  const toSearch = new Set<string>();
+  const searching = yield* Semaphore.make(1);
+  const refreshSearch = (cwd: string) =>
+    Effect.suspend(() => {
+      if (toSearch.has(cwd)) return Effect.void;
+      toSearch.add(cwd);
+      return Effect.sync(() => toSearch.delete(cwd)).pipe(
+        Effect.andThen(entries.refresh(cwd)),
+        Effect.delay(SEARCH_AFTER),
+        searching.withPermits(1),
+        Effect.forkIn(scope),
+      );
+    });
+
+  /** Between the look at a name and its use nothing else of ours gets into the folder. */
+  const placing = yield* KeyedLock.make<string>();
+  const placeAlone = <A, E>(file: string, work: Effect.Effect<A, E>) =>
+    placing.withLock(NodePath.dirname(file), work);
 
   const makeFolderOf = ({ file, path }: Place) =>
     onDisk(path, () => NodeFSP.mkdir(NodePath.dirname(file), { recursive: true }), {
@@ -234,10 +280,13 @@ const make = Effect.gen(function* () {
     const { locate } = yield* open(input.cwd);
     const { file, path } = yield* locate(input.path);
     yield* makeFolderOf({ file, path });
-    yield* onDisk(path, () =>
-      input.kind === "directory"
-        ? NodeFSP.mkdir(file)
-        : NodeFSP.writeFile(file, "", { flag: "wx" }),
+    yield* placeAlone(
+      file,
+      onDisk(path, () =>
+        input.kind === "directory"
+          ? NodeFSP.mkdir(file)
+          : NodeFSP.writeFile(file, "", { flag: "wx" }),
+      ),
     );
     yield* refreshSearch(input.cwd);
     return { path };
@@ -252,24 +301,33 @@ const make = Effect.gen(function* () {
     if (!(yield* onDisk(from.path, () => isThere(from.file)))) {
       return yield* refusal("gone", from.path);
     }
-    if (yield* onDisk(to.path, () => isThere(to.file))) return yield* refusal("taken", to.path);
-    yield* makeFolderOf(to);
-    yield* onDisk(from.path, () => NodeFSP.rename(from.file, to.file));
+    yield* placeAlone(
+      to.file,
+      Effect.gen(function* () {
+        if (yield* onDisk(to.path, () => isThere(to.file))) return yield* refusal("taken", to.path);
+        yield* makeFolderOf(to);
+        yield* onDisk(from.path, () => NodeFSP.rename(from.file, to.file));
+      }),
+    );
     yield* refreshSearch(input.cwd);
     return { path: to.path };
   });
 
-  /** Null: the disk of the file has no trash, and the file is still where it was. */
-  const toTrash = Effect.fnUntraced(function* (cwd: string, { file, path }: Place) {
-    // Other systems lay their trash out in ways of their own.
+  /** The folder with the trash in it. Null: other systems lay theirs out in ways of their own. */
+  const homeOfTrash = Effect.gen(function* () {
     if ((yield* HostProcess.Platform) !== "linux") return null;
     const { XDG_DATA_HOME } = yield* HostProcess.Environment;
-    const dataHome =
-      XDG_DATA_HOME || NodePath.join(yield* HostProcess.HomeDirectory, ".local/share");
+    return XDG_DATA_HOME || NodePath.join(yield* HostProcess.HomeDirectory, ".local/share");
+  });
+
+  /** Null: the trash cannot take it, and it is still where it was. */
+  const toTrash = Effect.fnUntraced(function* (cwd: string, { file, path }: Place) {
+    const home = yield* homeOfTrash;
+    if (home === null) return null;
     const now = yield* DateTime.now;
     const onItsClock = DateTime.formatIsoOffset(DateTime.setZone(now, DateTime.zoneMakeLocal()));
     const isFolder = (yield* onDisk(path, () => NodeFSP.lstat(file))).isDirectory();
-    const trashed = yield* onDisk(path, () => moveToTrash(file, dataHome, onItsClock.slice(0, 19)));
+    const trashed = yield* onDisk(path, () => moveToTrash(file, home, onItsClock.slice(0, 19)));
     if (trashed === null) return null;
     return {
       id: yield* random.uuidV4(),
@@ -281,147 +339,200 @@ const make = Effect.gen(function* () {
       trashed,
     } satisfies Entry;
   });
+  const bringBack = ({ path, trashed }: Entry) =>
+    onDisk(NodePath.basename(path), () => takeFromTrash(trashed, path));
+  /** False: the list could not be saved. Then nobody could bring them back, and they stay. */
   const remember = (trashed: ReadonlyArray<Entry>) =>
     trashed.length === 0
-      ? Effect.void
+      ? Effect.succeed(true)
       : document
           .modify((before) => [...before, ...trashed])
           .pipe(
-            // It is in the trash of the machine, only not in our list of it.
-            Effect.catch((cause) => Effect.logWarning("fork.trashed-file-not-listed", { cause })),
-            Effect.asVoid,
+            Effect.as(true),
+            Effect.catch((cause) =>
+              Effect.logWarning("fork.trashed-files-not-listed", { cause }).pipe(
+                Effect.andThen(Effect.partition(trashed, bringBack)),
+                Effect.as(false),
+              ),
+            ),
           );
 
   const remove = Effect.fn("ForkFiles.remove")(function* (input: ForkFilesDeleteInput) {
-    const trashed: Array<Entry> = [];
+    const ids: Array<string> = [];
     const withoutTrash: Array<string> = [];
-    const failed: Array<{ path: string; message: string }> = [];
+    const failed: Array<ForkFileStays> = [];
     const { locateMovable } = yield* open(input.cwd);
-    const removeOne = Effect.fnUntraced(function* (relativePath: string) {
-      const place = yield* locateMovable(relativePath);
-      if (input.forGood) {
-        return yield* onDisk(place.path, () => NodeFSP.rm(place.file, { recursive: true }));
+    const removeSome = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
+      const trashed = new Map<string, Entry>();
+      const removeOne = Effect.fnUntraced(function* (relativePath: string) {
+        const place = yield* locateMovable(relativePath);
+        if (input.forGood) {
+          return yield* onDisk(place.path, () => NodeFSP.rm(place.file, { recursive: true }));
+        }
+        const entry = yield* toTrash(input.cwd, place);
+        if (entry === null) withoutTrash.push(place.path);
+        else trashed.set(place.path, entry);
+      });
+      for (const path of paths) {
+        const result = yield* Effect.result(removeOne(path));
+        if (Result.isFailure(result)) failed.push({ path, message: result.failure.message });
       }
-      const entry = yield* toTrash(input.cwd, place);
-      if (entry === null) withoutTrash.push(place.path);
-      else trashed.push(entry);
+      if (yield* remember([...trashed.values()])) {
+        ids.push(...[...trashed.values()].map(({ id }) => id));
+      } else {
+        withoutTrash.push(...trashed.keys());
+      }
     });
-    for (const path of withoutNested(input.paths)) {
-      const result = yield* Effect.result(removeOne(path));
-      if (Result.isFailure(result)) failed.push({ path, message: result.failure.message });
-    }
-    yield* remember(trashed);
+    yield* Effect.forEach(Arr.chunksOf(withoutNested(input.paths), AT_ONCE), removeSome, {
+      discard: true,
+    });
     yield* refreshSearch(input.cwd);
-    return { ids: trashed.map(({ id }) => id), withoutTrash, failed };
+    return { ids, withoutTrash, failed };
   }, Effect.uninterruptible);
 
-  const forget = (id: string) =>
-    document.modify((before) =>
-      before.some((entry) => entry.id === id) ? before.filter((entry) => entry.id !== id) : before,
-    );
-  /**
-   * The entry goes after the work, so a crash in between costs nothing: `settle` finds the rest. It
-   * also goes when somebody emptied the trash.
-   */
-  const settling = yield* KeyedLock.make<string>();
-  const withEntry = <A>(id: string, work: (entry: Entry) => Effect.Effect<A, ForkFileError>) =>
-    settling.withLock(
-      id,
-      Effect.gen(function* () {
-        const entry = (yield* document.get).find((one) => one.id === id);
-        if (entry === undefined) return [];
-        const done = yield* work(entry).pipe(
-          Effect.tapError(({ reason }) => (reason === "gone" ? forget(id) : Effect.void)),
-        );
-        yield* forget(id);
-        return [done];
-      }).pipe(
-        Effect.mapError((cause) =>
-          isFileError(cause) ? cause : refusal("failed", "The list", cause),
-        ),
-        Effect.uninterruptible,
+  const forget = (ids: ReadonlySet<string>) =>
+    Effect.ignore(
+      document.modify((before) =>
+        ids.size === 0 ? before : before.filter(({ id }) => !ids.has(id)),
       ),
+      { log: true },
     );
+  const settling = yield* Semaphore.make(1);
+  /**
+   * Works on entries, which then leave the list. That comes last, so a crash in between costs
+   * nothing: `settle` finds the rest.
+   */
+  const settleEach = Effect.fnUntraced(function* <A>(
+    ids: ReadonlyArray<string>,
+    work: (entry: Entry) => Effect.Effect<A, ForkFileError>,
+  ) {
+    const done: Array<A> = [];
+    const failed: Array<ForkFileError> = [];
+    const settleSome = Effect.fnUntraced(function* (some: ReadonlyArray<string>) {
+      const listed = new Map((yield* document.get).map((entry) => [entry.id, entry]));
+      const over = new Set<string>();
+      for (const entry of some.flatMap((id) => listed.get(id) ?? [])) {
+        const result = yield* Effect.result(work(entry));
+        if (Result.isSuccess(result)) done.push(result.success);
+        else failed.push(result.failure);
+        // Somebody emptied the trash.
+        if (Result.isSuccess(result) || result.failure.reason === "gone") over.add(entry.id);
+      }
+      yield* forget(over);
+    }, settling.withPermits(1));
+    yield* Effect.forEach(Arr.chunksOf(ids, AT_ONCE), settleSome, { discard: true });
+    return { done, failed };
+  });
 
   const restore = Effect.fn("ForkFiles.restore")(function* (ids: ReadonlyArray<string>) {
-    const [paths, [failure]] = yield* Effect.partition(ids, (id) =>
-      withEntry(id, ({ cwd, path, trashed }) =>
-        onDisk(NodePath.basename(path), () => takeFromTrash(trashed, path)).pipe(
-          Effect.tap(refreshSearch(cwd)),
+    const { done, failed } = yield* settleEach(ids, (entry) =>
+      Effect.tap(placeAlone(entry.path, bringBack(entry)), refreshSearch(entry.cwd)),
+    );
+    const [first] = failed;
+    if (first !== undefined && done.length === 0) return yield* first;
+    return { paths: done, failed: failed.map(({ what, message }) => ({ path: what, message })) };
+  }, Effect.uninterruptible);
+  const deleteNow = Effect.fn("ForkFiles.deleteNow")(function* (ids: ReadonlyArray<string>) {
+    const { failed } = yield* settleEach(ids, ({ path, trashed }) =>
+      onDisk(NodePath.basename(path), () => removeFromTrash(trashed)).pipe(
+        Effect.catchIf(
+          ({ reason }) => reason === "gone",
+          () => Effect.void,
         ),
       ),
     );
-    if (failure !== undefined) return yield* failure;
-    return { paths: paths.flat() };
-  });
-  const deleteNow = Effect.fn("ForkFiles.deleteNow")(function* (ids: ReadonlyArray<string>) {
-    const [, [failure]] = yield* Effect.partition(ids, (id) =>
-      withEntry(id, ({ path, trashed }) =>
-        onDisk(NodePath.basename(path), () => removeFromTrash(trashed)),
-      ),
-    );
-    if (failure !== undefined) return yield* failure;
+    const [first] = failed;
+    if (first !== undefined) return yield* first;
+  }, Effect.uninterruptible);
+
+  /** The old file that a new one replaces. */
+  const replaceable = Effect.fnUntraced(function* ({ file, path }: Place) {
+    const old = yield* onDisk(path, () => NodeFSP.lstat(file));
+    if (old.isDirectory()) return yield* refusal("isFolder", path);
+    return old;
   });
 
-  const taken: ForkFiles["Service"]["taken"] = Effect.fn("ForkFiles.taken")(function* (cwd, paths) {
-    const { locate } = yield* open(cwd);
-    const present: Array<string> = [];
-    for (const relativePath of paths) {
-      const { file, path } = yield* locate(relativePath);
-      if (yield* onDisk(path, () => isThere(file))) present.push(relativePath);
-    }
-    return present;
-  });
+  const survey: ForkFiles["Service"]["survey"] = Effect.fn("ForkFiles.survey")(
+    function* (cwd, paths, ifTaken) {
+      const { locate } = yield* open(cwd);
+      const home = yield* homeOfTrash;
+      const taken: Array<string> = [];
+      const refused: Array<ForkFileStays> = [];
+      const look = Effect.fnUntraced(function* (relativePath: string) {
+        const place = yield* locate(relativePath);
+        const { file, path } = place;
+        yield* onDisk(path, () => checkWritable(NodePath.dirname(file)));
+        if (!(yield* onDisk(path, () => isThere(file)))) return;
+        if (ifTaken === "ask") taken.push(relativePath);
+        if (ifTaken !== "replace") return;
+        yield* replaceable(place);
+        if (home === null || !(yield* onDisk(path, () => hasTrash(file, home)))) {
+          return yield* refusal("noTrash", path);
+        }
+      });
+      for (const path of paths) {
+        const result = yield* Effect.result(look(path));
+        if (Result.isFailure(result)) refused.push({ path, message: result.failure.message });
+      }
+      return { taken, refused };
+    },
+  );
 
   /** The old file goes to the trash, and comes back if the new one does not get its place. */
   const replace = Effect.fnUntraced(function* (cwd: string, place: Place, part: string) {
-    const old = yield* onDisk(place.path, () => NodeFSP.lstat(place.file));
-    if (old.isDirectory()) return yield* refusal("isFolder", place.path);
+    const old = yield* replaceable(place);
     // A script that can be started stays one.
     if (old.isFile()) yield* onDisk(place.path, () => NodeFSP.chmod(part, old.mode & 0o777));
     const entry = yield* toTrash(cwd, place);
     // The question said that the old file can come back.
-    if (entry === null) return yield* refusal("noTrash", place.path);
-    yield* remember([entry]);
+    if (entry === null || !(yield* remember([entry]))) {
+      return yield* refusal("noTrash", place.path);
+    }
     yield* onDisk(place.path, () => moveInto(part, place.file)).pipe(
-      Effect.tapError(() => Effect.ignore(restore([entry.id]))),
+      Effect.tapError(() =>
+        Effect.ignore(Effect.andThen(bringBack(entry), forget(new Set([entry.id])))),
+      ),
     );
   });
 
   const put: ForkFiles["Service"]["put"] = Effect.fn("ForkFiles.put")(function* (input) {
     const { locate } = yield* open(input.cwd);
-    const { file, path } = yield* locate(input.path);
-    yield* makeFolderOf({ file, path });
-    let placed = path;
-    if (!(yield* onDisk(path, () => isThere(file)))) {
-      yield* onDisk(path, () => moveInto(input.part, file));
-    } else if (input.ifTaken === "replace") {
-      yield* replace(input.cwd, { file, path }, input.part);
-    } else if (input.ifTaken === "keepBoth") {
-      const free = yield* onDisk(path, () => freeName(file));
-      yield* onDisk(path, () => moveInto(input.part, free));
-      placed = NodePath.join(NodePath.dirname(path), NodePath.basename(free));
-    } else {
-      return yield* refusal("taken", path);
-    }
+    const place = yield* locate(input.path);
+    const { file, path } = place;
+    yield* makeFolderOf(place);
+    const placed = yield* placeAlone(
+      file,
+      Effect.gen(function* () {
+        const isTaken = yield* onDisk(path, () => isThere(file));
+        if (isTaken && input.ifTaken === "ask") return yield* refusal("taken", path);
+        if (isTaken && input.ifTaken === "replace") {
+          yield* replace(input.cwd, place, input.part);
+          return path;
+        }
+        const free = yield* onDisk(path, () => freeName(file));
+        yield* onDisk(path, () => moveInto(input.part, free));
+        return NodePath.join(NodePath.dirname(path), NodePath.basename(free));
+      }),
+    );
     yield* refreshSearch(input.cwd);
     return { path: placed };
   }, Effect.uninterruptible);
 
-  /** A file whose time is over goes for good, and one that left the trash goes from the list. */
-  const settle = Effect.fnUntraced(function* ({ id, endsAt, path, trashed }: Entry) {
+  /** What left the trash goes from the list, and what was in it for long enough goes for good. */
+  const settle = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    if (Date.parse(endsAt) <= now) return yield* deleteNow([id]);
-    if (!(yield* onDisk(path, () => isThere(trashed.file)))) yield* forget(id);
+    const all = yield* document.get;
+    const [, left] = yield* Effect.partition(all, ({ id, path, trashed }) =>
+      Effect.mapError(
+        onDisk(path, () => checkTrashed(trashed)),
+        ({ reason }) => ({ id, reason }),
+      ),
+    );
+    yield* forget(new Set(left.filter(({ reason }) => reason === "gone").map(({ id }) => id)));
+    yield* deleteNow(all.filter(({ endsAt }) => Date.parse(endsAt) <= now).map(({ id }) => id));
   });
   yield* forkParked(
-    Stream.runForEach(Stream.tick("6 hours"), () =>
-      Effect.flatMap(document.get, (all) =>
-        Effect.forEach(all, (entry) => Effect.ignore(settle(entry), { log: true }), {
-          discard: true,
-        }),
-      ),
-    ),
+    Stream.runForEach(Stream.tick("6 hours"), () => Effect.ignore(settle, { log: true })),
   );
 
   return ForkFiles.of({
@@ -433,7 +544,7 @@ const make = Effect.gen(function* () {
     ),
     restore,
     deleteNow,
-    taken,
+    survey,
     put,
   });
 });

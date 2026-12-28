@@ -31,7 +31,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
-import { fileMenu, useFileChanges } from "~/fork/useFileChanges";
+import { fileMenu, openFolders, useFileChanges } from "~/fork/useFileChanges";
 import { readLocalApi } from "~/localApi";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import {
@@ -215,7 +215,7 @@ export default function FileBrowserPanel({
     cwd,
     name: projectName,
     thread: hostFolder ? undefined : threadRef,
-    open: (path: string) => onOpenFile(path, "kept"),
+    view,
   };
   const {
     entries: directoryEntries,
@@ -429,10 +429,6 @@ export default function FileBrowserPanel({
     },
     unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
   });
-  const fileChanges = useFileChanges(changeable, (folder) => {
-    const item = model.getItem(`${folder}/`);
-    if (item && "expand" in item) item.expand();
-  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the Pierre tree model re-render row decorations when loading directories change
   useEffect(() => {
     if (loadingDirectoriesRef.current === loadingDirectories) return;
@@ -479,6 +475,9 @@ export default function FileBrowserPanel({
   const expansionRoot = `${environmentId}:${cwd}`;
   // Folders expanded when the panel last unmounted; each reopens once lazy loading lists it.
   const [pendingExpandedPaths] = useState(() => new Set(readExpandedDirectories(expansionRoot)));
+  const fileChanges = useFileChanges(changeable, (news) =>
+    openFolders(news, model, expandedPathsRef.current, pendingExpandedPaths),
+  );
   // Folders just opened and not listed yet, with how many only-child folders may open below each.
   // Pierre merges such a chain into one row that takes its open state from the last folder.
   const openingPathsRef = useRef(new Map<string, number>());
@@ -588,7 +587,7 @@ export default function FileBrowserPanel({
     onRefreshSelectedFile?.();
   };
   useWorkspaceMutationRefresh({
-    mutationId: `${workspaceMutationId}:${fileChanges.count}`,
+    mutationId: workspaceMutationId,
     refresh: () => {
       refreshDirectories();
       if (query.trim()) pathSearch.refresh();

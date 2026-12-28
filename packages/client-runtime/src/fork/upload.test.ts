@@ -15,9 +15,12 @@ const fileOf = (path: string, size: number): FileToSend => ({
 
 /**
  * Takes pieces as `ForkUploads` does. `faults` is what goes wrong with each request in turn: it does
- * not arrive, only its answer gets lost, or the machine was restarted before it.
+ * not arrive, only its answer gets lost, the machine was restarted before it, a firewall stops it, or
+ * the machine takes nothing of it.
  */
-function makeMachine(faults: ReadonlyArray<"request" | "answer" | "restart" | undefined> = []) {
+function makeMachine(
+  faults: ReadonlyArray<"request" | "answer" | "restart" | "blocked" | "ignored" | undefined> = [],
+) {
   const uploads = new Map<string, { readonly size: number; state: ForkUploadState }>();
   const pieces: Array<number> = [];
   let [requests, ids, isConnected] = [0, 0, true];
@@ -31,9 +34,10 @@ function makeMachine(faults: ReadonlyArray<"request" | "answer" | "restart" | un
     const fault = faults[requests++];
     if (fault === "request") throw new TypeError("Failed to fetch");
     if (fault === "restart") uploads.clear();
+    if (fault === "blocked") return { status: 403, json: () => Promise.resolve(null) };
     const upload = uploads.get(pathname.split("/").at(-1) ?? "");
     if (upload === undefined) return { status: 410, json: () => Promise.resolve(null) };
-    if (body instanceof Uint8Array) {
+    if (body instanceof Uint8Array && fault !== "ignored") {
       expect(Number(searchParams.get("offset"))).toBe(upload.state.received);
       pieces.push(body.length / KB);
       const received = upload.state.received + body.length;
@@ -81,6 +85,14 @@ it.effect("continues where a broken connection left it", () =>
     // Nothing goes twice, and after the break the pieces are small again.
     expect(machine.pieces).toEqual([256, 512, 256, 76]);
     expect(told.map(({ isBroken }) => isBroken)).toEqual([false, true, false]);
+
+    // It never gives up while each try brings something, and otherwise soon.
+    const some = makeMachine(
+      Array.from({ length: 24 }, (_, at) => (at % 2 ? undefined : "answer")),
+    );
+    expect((yield* some.send(fileOf("a", 3_000 * KB))).failed).toEqual([]);
+    const nothing = makeMachine(Array.from({ length: 60 }, () => "ignored"));
+    expect((yield* nothing.send(fileOf("a", KB))).done).toEqual([]);
   }),
 );
 
@@ -98,11 +110,18 @@ it.effect("starts a file once more that a restarted machine forgot", () =>
 
 it.effect("gives up without a connection, and says of each file what happened", () =>
   Effect.gen(function* () {
-    const machine = makeMachine();
-    const unreadable = { ...fileOf("b", KB), read: () => Promise.reject(new Error("moved")) };
-    expect(yield* machine.send(unreadable, fileOf("a", KB))).toMatchObject({
+    const machine = makeMachine(["blocked"]);
+    const moved = { ...fileOf("b", KB), read: () => Promise.reject(new Error("moved")) };
+    const shorter = { ...fileOf("c", KB), read: () => Promise.resolve(new Uint8Array(1)) };
+    expect(
+      yield* machine.send(fileOf("a", KB), moved, shorter, fileOf("d", 300 * KB)),
+    ).toMatchObject({
       done: ["here"],
-      failed: [{ path: "b", message: "“b” cannot be read on this device." }],
+      failed: [
+        { path: "a", message: "“a” was blocked on the way to the machine (HTTP 403)." },
+        { path: "b", message: "“b” cannot be read on this device." },
+        { path: "c", message: "“c” cannot be read on this device." },
+      ],
     });
     machine.disconnect();
     const files = ["a", "b", "c", "d", "e"].map((path) => fileOf(path, KB));

@@ -1157,7 +1157,14 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     projectName,
     path: relativePath,
     isMedia: mediaSource !== undefined,
-    onDeleted: handleBack,
+    onDeleted: () => {
+      if (navigation.isFocused()) handleBack();
+    },
+    onReplaced: () => {
+      if (assetPreviewPath !== null) handleRetryPreview();
+      setFileRefreshCount((count) => count + 1);
+      fileQuery.refresh();
+    },
   });
 
   if (environmentId === null || (threadId !== null && selectedThread === null)) {

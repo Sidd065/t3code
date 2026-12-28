@@ -12,12 +12,12 @@ import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { EnvironmentCatalogState } from "../state/connections.ts";
 import {
-  atomCommandFailureMessage,
   createEnvironmentRpcCommand,
   environmentSessionGenerationAtom,
   runAtomCommand,
 } from "../state/runtime.ts";
 import { sameData } from "../state/sameData.ts";
+import { failureText } from "./failureText.ts";
 import { machineUrls } from "./machineUrls.ts";
 
 export interface PushMachine {
@@ -169,7 +169,7 @@ export function createForkPush<R, E>(
           const options = { reportFailure: false };
           const result = await runAtomCommand(registry, registerCommand, target, options);
           if (result._tag === "Success") return { kind: result.value.ready ? "on" : "noKey" };
-          return { kind: "failed", reason: atomCommandFailureMessage(result) };
+          return { kind: "failed", reason: failureText(result) };
         },
         report: (id, state) =>
           registry.update(statesAtom, (states) => new Map(states).set(id, state)),

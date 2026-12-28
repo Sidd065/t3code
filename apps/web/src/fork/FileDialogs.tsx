@@ -16,6 +16,7 @@ import {
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import { Spinner } from "../components/ui/spinner";
+import { tellAboutFile } from "./fileNotices";
 
 interface TakenRequest {
   readonly question: FileQuestion;
@@ -23,22 +24,31 @@ interface TakenRequest {
   readonly answer: (answer: TakenAnswer) => void;
 }
 
+interface OpenRequest {
+  readonly id: number;
+  readonly request: NameRequest | TakenRequest;
+}
+
 /** A question that comes while another one is open waits for it. */
-const useRequests = create<{ readonly requests: ReadonlyArray<NameRequest | TakenRequest> }>(
-  () => ({ requests: [] }),
-);
+const useRequests = create<{ readonly requests: ReadonlyArray<OpenRequest> }>(() => ({
+  requests: [],
+}));
 
-const add = (request: NameRequest | TakenRequest) =>
-  useRequests.setState(({ requests }) => ({ requests: [...requests, request] }));
-
-const closeFirst = () => useRequests.setState(({ requests }) => ({ requests: requests.slice(1) }));
+let lastId = 0;
+const add = (request: OpenRequest["request"]) => {
+  const id = ++lastId;
+  useRequests.setState(({ requests }) => ({ requests: [...requests, { id, request }] }));
+};
+const isOpen = (id: number) => useRequests.getState().requests.some((one) => one.id === id);
+const close = (id: number) =>
+  useRequests.setState(({ requests }) => ({ requests: requests.filter((one) => one.id !== id) }));
 
 export const askForName: (request: NameRequest) => void = add;
 
 export const askTaken = (question: FileQuestion, canSkip: boolean) =>
   new Promise<TakenAnswer>((answer) => add({ question, canSkip, answer }));
 
-function NameDialog({ request, onClose }: { request: NameRequest; onClose: () => void }) {
+function NameDialog({ id, request }: { id: number; request: NameRequest }) {
   const { title, hint, name, selected, action, submit } = request;
   const [typed, setTyped] = useState(name);
   const [problem, setProblem] = useState<string | null>(null);
@@ -46,13 +56,14 @@ function NameDialog({ request, onClose }: { request: NameRequest; onClose: () =>
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setIsSaving(true);
-    const wrong = await submit(typed);
+    const notice = await submit(typed);
+    if (notice === null) return close(id);
+    if (!isOpen(id)) return tellAboutFile(notice);
     setIsSaving(false);
-    if (wrong === null) onClose();
-    else setProblem(wrong);
+    setProblem(notice.detail);
   };
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+    <Dialog open onOpenChange={(open) => (open ? undefined : close(id))}>
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -84,7 +95,7 @@ function NameDialog({ request, onClose }: { request: NameRequest; onClose: () =>
             )}
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button type="button" variant="ghost" onClick={() => close(id)}>
               Cancel
             </Button>
             <Button
@@ -102,11 +113,11 @@ function NameDialog({ request, onClose }: { request: NameRequest; onClose: () =>
   );
 }
 
-function TakenDialog({ request, onClose }: { request: TakenRequest; onClose: () => void }) {
+function TakenDialog({ id, request }: { id: number; request: TakenRequest }) {
   const { question, canSkip, answer } = request;
   const give = (given: TakenAnswer) => {
     answer(given);
-    onClose();
+    close(id);
   };
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : give(null))}>
@@ -137,23 +148,19 @@ function TakenDialog({ request, onClose }: { request: TakenRequest; onClose: () 
 }
 
 export function FileDialogs() {
-  const [request] = useRequests((state) => state.requests);
-  const [count, setCount] = useState(0);
-  if (request === undefined) return null;
-  const close = () => {
-    setCount(count + 1);
-    closeFirst();
-  };
+  const [first] = useRequests((state) => state.requests);
+  if (first === undefined) return null;
+  const { id, request } = first;
   const cancel = () => {
     if ("answer" in request) request.answer(null);
-    close();
+    close(id);
   };
   return (
-    <DialogWindow key={count} onWindowClosed={cancel}>
+    <DialogWindow key={id} onWindowClosed={cancel}>
       {"answer" in request ? (
-        <TakenDialog request={request} onClose={close} />
+        <TakenDialog id={id} request={request} />
       ) : (
-        <NameDialog request={request} onClose={close} />
+        <NameDialog id={id} request={request} />
       )}
     </DialogWindow>
   );

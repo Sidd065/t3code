@@ -112,7 +112,7 @@ T3 Code deletes a thread at once and for good. Here `ws.ts` hands what a person 
 
 - Nothing is overwritten unasked. What a person deletes or replaces goes to the trash of the machine, laid out as freedesktop.org describes it, so a file manager shows it too. Only what stands in the list of `ForkFiles` goes from there for good, after 30 days or when somebody asks for that.
 - Nothing changes outside of a project, in Git's folder or in the app's own data, and a folder with a project in it stays (`filePlaces`).
-- An upload comes in pieces, because Cloudflare's tunnel takes at most 100 MB in one request. What has arrived stays when the connection breaks, and the file gets its name once it is complete.
+- An upload comes in pieces, because Cloudflare's tunnel takes at most 100 MB in one request. What has arrived stays when the connection breaks or an update restarts the server, and the file gets its name once it is complete.
 - In the web app the tabs of a renamed or deleted file follow (`fileTabs`). Text that T3 Code's editor has not saved yet stops the change, because the editor would write the old file again.
 - On the phone a sheet lies above the rest of the app, so our notices appear inside it as well (`FileNotices`).
 

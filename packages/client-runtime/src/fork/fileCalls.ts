@@ -14,12 +14,10 @@ import type {
 } from "@t3tools/contracts/fork/files";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import {
-  type AtomCommand,
-  atomCommandFailureMessage,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "../state/runtime.ts";
+import { isLostTransportCause } from "../rpc/client.ts";
+import { type AtomCommand, runAtomCommand, squashAtomCommandFailure } from "../state/runtime.ts";
+import { shouldRetryThreadOutboxDelivery } from "../state/threadOutbox.ts";
+import { failureText } from "./failureText.ts";
 import type { FileQuestion } from "./files.ts";
 import type { UploadTarget } from "./upload.ts";
 
@@ -47,6 +45,16 @@ export interface FilesRoot {
   readonly name: string;
 }
 
+/** What is new or other than before. */
+export interface FileNews {
+  readonly cwd: string;
+  readonly paths: ReadonlyArray<string>;
+  /** A panel with the same `cwd` opens it. */
+  readonly folder: string;
+  /** For an entry that had another path before. */
+  readonly moved?: { readonly from: string; readonly to: string };
+}
+
 export interface FileNotice {
   readonly title: string;
   readonly detail: string | null;
@@ -67,8 +75,10 @@ export interface NameRequest {
   /** So many letters of it are selected at first. */
   readonly selected: number;
   readonly action: string;
-  /** Null: done. Otherwise what is wrong with the name. */
-  readonly submit: (typed: string) => Promise<string | null>;
+  /** What the app does after that. */
+  readonly doing: string;
+  /** Null: done. Otherwise what stands in the way, also for a person who has closed the question. */
+  readonly submit: (typed: string) => Promise<FileNotice | null>;
 }
 
 export interface FilesApp {
@@ -80,11 +90,18 @@ export interface FilesApp {
   /** `canSkip`: other files go up in any case. */
   readonly askTaken: (question: FileQuestion, canSkip: boolean) => Promise<TakenAnswer>;
   readonly tell: (notice: FileNotice) => void;
+  /** Says what takes a while, until the returned function is called. */
+  readonly tellBusy: (title: string) => () => void;
 }
 
-export type Answer<A> =
-  | { readonly value: A }
-  | { readonly refused: string; readonly cause: unknown };
+export interface Refusal {
+  readonly refused: string;
+  /** The connection broke after the call went out, so the machine may have done it. */
+  readonly isUnknown: boolean;
+  /** Only the connection is at fault. */
+  readonly isBroken: boolean;
+  readonly cause: unknown;
+}
 
 export const callWith =
   (registry: AtomRegistry.AtomRegistry) =>
@@ -92,10 +109,16 @@ export const callWith =
     command: Command<Input, Output>,
     { environmentId }: Pick<FilesRoot, "environmentId">,
     input: Input,
-  ): Promise<Answer<Output>> => {
+  ): Promise<{ readonly value: Output } | Refusal> => {
     const target = { environmentId, input };
     const result = await runAtomCommand(registry, command, target, { reportFailure: false });
-    return result._tag === "Success"
-      ? { value: result.value }
-      : { refused: atomCommandFailureMessage(result), cause: squashAtomCommandFailure(result) };
+    if (result._tag === "Success") return { value: result.value };
+    const cause = squashAtomCommandFailure(result);
+    const isUnknown = isLostTransportCause(result.cause);
+    return {
+      refused: failureText(result),
+      isUnknown,
+      isBroken: isUnknown || shouldRetryThreadOutboxDelivery(cause),
+      cause,
+    };
   };

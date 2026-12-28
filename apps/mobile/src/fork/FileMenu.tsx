@@ -4,16 +4,18 @@ import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-
 import type { FilesRoot } from "@t3tools/client-runtime/fork/fileCalls";
 import type { FileEntry } from "@t3tools/client-runtime/fork/files";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
-import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { fileBasename } from "@t3tools/shared/path";
-import type { ReactElement } from "react";
+import { cloneElement, type ReactElement, useState } from "react";
+import type { PressableProps } from "react-native";
 
 import type { AppBarMenuItem } from "../components/ui/AppBar.types";
 import { Menu } from "../components/ui/Menu";
 import { findAppBarMenuItem, menuActionsFromAppBarItems } from "../components/ui/menuActionItems";
 import {
+  isAbsolutePath,
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
 } from "../features/files/filePath";
@@ -38,6 +40,15 @@ type Item = Extract<AppBarMenuItem, { readonly onPress: () => void }> & { readon
 
 export const isInWorkspace = ({ cwd, workspace }: Pick<FilePanel, "cwd" | "workspace">) =>
   cwd === workspace || resolveWorkspaceRelativeFilePath(workspace, cwd) !== null;
+
+/**
+ * Null for a file elsewhere. A path that is already below the workspace stays as it is, because T3
+ * Code's own function takes a backslash in a name for a folder.
+ */
+export const pathInWorkspace = (workspace: string, path: string) =>
+  isAbsolutePath(path) || path.startsWith("~/")
+    ? resolveWorkspaceRelativeFilePath(workspace, path)
+    : projectEntryPath(path);
 
 /** What can come into a folder, "" for the top one. */
 export const addItems = (root: FilesRoot, folder: string): ReadonlyArray<Item> => [
@@ -70,12 +81,12 @@ export const addItems = (root: FilesRoot, folder: string): ReadonlyArray<Item> =
 const absolute = ({ cwd }: FilePanel, path: string) => resolveWorkspaceFilePath(cwd, path);
 
 export const chatItems = (panel: FilePanel, path: string): ReadonlyArray<Item> => {
-  const { environmentId, threadId, workspace } = panel;
+  const { environmentId, threadId, workspace, cwd } = panel;
   if (threadId === null) return [];
   const add = () => {
-    const file = absolute(panel, path);
+    const file = cwd === workspace ? path : absolute(panel, path);
     const link = serializeComposerFileLink(
-      projectPanelPath(resolveWorkspaceRelativeFilePath(workspace, file) ?? file),
+      projectPanelPath(pathInWorkspace(workspace, file) ?? file),
     );
     const draftKey = scopedThreadKey(environmentId, threadId);
     const target = captureComposerDraftInsertion(draftKey);
@@ -124,17 +135,13 @@ const copyItem = (panel: FilePanel, path: string): Item => ({
 export const changeItems = (
   root: FilesRoot,
   entry: FileEntry,
-  {
-    onMoved,
-    onDeleted,
-  }: { readonly onMoved?: (to: string) => void; readonly onDeleted?: () => void } = {},
+  onDeleted?: () => void,
 ): ReadonlyArray<Item> => [
   {
     id: "fork-rename",
     title: "Rename…",
     icon: "pencil",
-    onPress: () =>
-      fileActions.rename(root, entry.path, onMoved === undefined ? {} : { onDone: onMoved }),
+    onPress: () => fileActions.rename(root, entry.path),
   },
   {
     id: "fork-delete",
@@ -148,12 +155,22 @@ export const changeItems = (
   },
 ];
 
+type Row = ReactElement<Pick<PressableProps, "onPressIn">>;
+
 function RowMenu({
   panel,
   path,
   kind,
-  children,
-}: FileEntry & { readonly panel: FilePanel; readonly children: ReactElement }) {
+  children: row,
+}: FileEntry & { readonly panel: FilePanel; readonly children: Row }) {
+  const [pressedPath, setPressedPath] = useState<string | null>(null);
+  const [menuCount, setMenuCount] = useState(0);
+  // The list uses a row again for another file when it changes. An open menu closes with its key,
+  // or it would delete that one.
+  if (pressedPath !== null && pressedPath !== path) {
+    setPressedPath(null);
+    setMenuCount(menuCount + 1);
+  }
   const canChange =
     useAtomValue(forkMachines.canChangeFilesAtom(panel.environmentId)) && isInWorkspace(panel);
   const isFolder = kind === "directory";
@@ -166,12 +183,18 @@ function RowMenu({
   ];
   return (
     <Menu
+      key={menuCount}
       actions={menuActionsFromAppBarItems(items)}
       title={fileBasename(path)}
       shouldOpenOnLongPress
       onPressAction={({ nativeEvent }) => findAppBarMenuItem(items, nativeEvent.event)?.onPress()}
     >
-      {children}
+      {cloneElement(row, {
+        onPressIn: (event) => {
+          setPressedPath(path);
+          row.props.onPressIn?.(event);
+        },
+      })}
     </Menu>
   );
 }
@@ -180,6 +203,6 @@ function RowMenu({
 export function FileRowMenu({
   panel,
   ...row
-}: FileEntry & { readonly panel: FilePanel | undefined; readonly children: ReactElement }) {
+}: FileEntry & { readonly panel: FilePanel | undefined; readonly children: Row }) {
   return panel === undefined ? row.children : <RowMenu panel={panel} {...row} />;
 }

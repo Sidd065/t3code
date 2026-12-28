@@ -1,8 +1,9 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ForkFileKind, ForkUploadState } from "@t3tools/contracts/fork/files";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { createFileActions } from "./fileActions.ts";
 import type { FileNotice, FilesApp, TakenAnswer } from "./fileCalls.ts";
@@ -20,6 +21,10 @@ const fileOf = (path: string): FileToSend => ({
   read: (start, end) => Promise.resolve(new Uint8Array(end - start)),
 });
 
+class NoRoom extends Schema.TaggedError<NoRoom>()("NoRoom", {}) {
+  override readonly message = "There is no room.";
+}
+
 /** A machine with some files, and a person who answers each question with the next of `answers`. */
 function makeApp(names: ReadonlyArray<string>, answers: ReadonlyArray<TakenAnswer | boolean> = []) {
   const files = new Set(names);
@@ -27,9 +32,16 @@ function makeApp(names: ReadonlyArray<string>, answers: ReadonlyArray<TakenAnswe
   const [asked, cancelled]: [Array<string>, Array<string>] = [[], []];
   const notices: Array<FileNotice> = [];
   const next = (title: string) => answers[asked.push(title) - 1];
+  /** What becomes of the next calls instead: no answer comes, or a refusal. */
+  const faults: Array<"lost" | "refused"> = [];
   const command = <Input, Output>(run: (input: Input) => Output) => ({
     label: "stand-in",
-    run: (_: unknown, { input }: { readonly input: Input }) => Effect.sync(() => run(input)),
+    run: (_: unknown, { input }: { readonly input: Input }) =>
+      Effect.suspend(() => {
+        const fault = faults.shift();
+        if (fault === "lost") return Effect.interrupt;
+        return fault === "refused" ? Effect.fail(new NoRoom()) : Effect.sync(() => run(input));
+      }),
   });
   let ids = 0;
   const commands: FilesApp["commands"] = {
@@ -37,7 +49,7 @@ function makeApp(names: ReadonlyArray<string>, answers: ReadonlyArray<TakenAnswe
     moveFile: command(({ to }) => ({ path: to })),
     restoreFiles: command(({ ids: paths }) => {
       paths.forEach((path) => files.add(path));
-      return { paths };
+      return { paths, failed: [] };
     }),
     deleteFiles: command(({ paths, forGood }) => {
       const withoutTrash = forGood ? [] : paths.filter((path) => path.startsWith("stick/"));
@@ -48,10 +60,12 @@ function makeApp(names: ReadonlyArray<string>, answers: ReadonlyArray<TakenAnswe
       return { ids: forGood ? [] : gone, withoutTrash, failed };
     }),
     startUploads: command(({ files: wanted, ifTaken }) => {
+      const refused = wanted.filter(({ path }) => path.startsWith("locked/"));
       const taken = ifTaken === "ask" ? wanted.filter(({ path }) => files.has(path)) : [];
-      const started = wanted.filter((file) => !taken.includes(file));
+      const started = wanted.filter((file) => !taken.includes(file) && !refused.includes(file));
       return {
         taken: taken.map(({ path }) => path),
+        refused: refused.map(({ path }) => ({ path, message: `“${path}” cannot be written.` })),
         uploads: started.map(({ path }) => {
           const id = `id${++ids}`;
           uploads.set(id, ifTaken === "keepBoth" && files.has(path) ? `${path} (2)` : path);
@@ -79,9 +93,10 @@ function makeApp(names: ReadonlyArray<string>, answers: ReadonlyArray<TakenAnswe
       return Promise.resolve(typeof answer === "string" ? answer : null);
     },
     tell: (notice) => void notices.push(notice),
+    tellBusy: () => () => {},
   });
   const told = () => notices.map(({ title, detail }) => (detail ? `${title}: ${detail}` : title));
-  return { actions, asked, cancelled, files, notices, registry, told };
+  return { actions, asked, cancelled, faults, files, notices, registry, told };
 }
 
 it("deletes files at once with an undo, and asks before a folder and before a loss", async () => {
@@ -113,7 +128,7 @@ it("asks once about names that are taken, and does what the person says", async 
   const photos = [fileOf("a.jpg"), fileOf("b.jpg"), fileOf("b.jpg")];
   const upload = async (answer: TakenAnswer) => {
     const app = makeApp(["a.jpg"], [answer]);
-    await app.actions.upload(root, "", photos);
+    await app.actions.upload(root, "", { files: photos, unreadable: [], hasGit: false });
     expect(app.asked).toEqual(["“a.jpg” is already in Shop"]);
     return { files: [...app.files], told: app.told(), cancelled: app.cancelled };
   };
@@ -130,4 +145,37 @@ it("asks once about names that are taken, and does what the person says", async 
     told: ["Uploaded 3 files to Shop"],
   });
   expect(await upload(null)).toEqual({ files: ["a.jpg"], told: [], cancelled: ["id1", "id2"] });
+});
+
+it("does not call a change undone when only its answer got lost, and starts an upload again", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const { actions, cancelled, faults, files, registry, told } = makeApp(["a.txt"]);
+  const changes = actions.changesAtom(root.environmentId);
+
+  faults.push("lost");
+  expect(await actions.remove(root, [entry("a.txt")])).toEqual([]);
+  expect(told()).toEqual([
+    "Perhaps not deleted: The connection broke before the machine answered. The list shows whether it is done.",
+  ]);
+  expect(registry.get(changes).count).toBe(1);
+
+  faults.push("lost", "lost");
+  const picked = {
+    files: [fileOf("b.txt"), fileOf("locked/c.txt")],
+    unreadable: ["d"],
+    hasGit: true,
+  };
+  const upload = actions.upload(root, "", picked);
+  await vi.advanceTimersByTimeAsync(3_000);
+  await upload;
+  expect([...files]).toEqual(["a.txt", "b.txt"]);
+  expect(told().at(-1)).toBe(
+    "2 of 3 files not uploaded: “d” cannot be read on this device.\n“locked/c.txt” cannot be written.\n“.git” was left out. Only Git itself writes there.",
+  );
+  expect(cancelled).toEqual(["id1"]);
+
+  faults.push("refused");
+  await actions.upload(root, "", { files: [fileOf("huge.iso")], unreadable: [], hasGit: false });
+  expect(told().at(-1)).toBe("“huge.iso” was not uploaded: There is no room.");
 });

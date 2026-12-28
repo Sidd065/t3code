@@ -1,5 +1,6 @@
 /** Files that somebody picks on the phone, ready to be sent. */
 import type { FileToSend } from "@t3tools/client-runtime/fork/upload";
+import type { PickedFiles } from "@t3tools/client-runtime/fork/uploads";
 import { Directory, File, FileMode, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 
@@ -67,10 +68,7 @@ const toSend = (picked: Picked): FileToSend => ({
     const handle = new File(picked.uri).open(FileMode.ReadOnly);
     try {
       handle.offset = start;
-      const bytes = await handle.readBytes(end - start);
-      // The upload would ask for the missing rest again and again.
-      if (bytes.byteLength < end - start) throw new Error(`“${picked.name}” became shorter.`);
-      return bytes;
+      return await handle.readBytes(end - start);
     } finally {
       handle.close();
     }
@@ -84,10 +82,7 @@ const remove = (entry: File | Directory) => {
 let runs = 0;
 
 /** Lets the person pick, and hands the files to `send`. When that is through, the copies go. */
-export async function pickFiles(
-  kind: PickedKind,
-  send: (files: ReadonlyArray<FileToSend>) => Promise<void>,
-) {
+export async function pickFiles(kind: PickedKind, send: (picked: PickedFiles) => Promise<void>) {
   const allCopies = new Directory(Paths.cache, "agent-companion-uploads");
   // Left behind when Android closed the app in the middle of an upload.
   if (runs === 0) remove(allCopies);
@@ -106,17 +101,18 @@ export async function pickFiles(
   const endHandoff = beginForegroundHandoff();
   try {
     picked = await (kind === "files" ? pickDocuments() : pickMedia()).finally(endHandoff);
+    if (picked.length === 0) return;
     const files: Array<FileToSend> = [];
+    const unreadable: Array<string> = [];
     for (const one of picked) {
       try {
         files.push(toSend(await withinReach(one, copies)));
-      } catch (cause) {
-        // The others go up, and the notice at the end names this one.
-        files.push({ path: pathOf(one), size: 0, read: () => Promise.reject(cause) });
+      } catch {
+        unreadable.push(pathOf(one));
       }
     }
     stopWaiting();
-    await send(files);
+    await send({ files, unreadable, hasGit: false });
   } catch (cause) {
     const detail = cause instanceof Error ? cause.message : String(cause);
     tellAboutFile({ title: "Not uploaded", detail, isError: true });

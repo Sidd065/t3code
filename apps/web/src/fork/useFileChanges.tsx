@@ -1,7 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { FilesRoot } from "@t3tools/client-runtime/fork/fileCalls";
-import { type FileEntry, folderName, folderOf } from "@t3tools/client-runtime/fork/files";
-import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import type { FileTree } from "@pierre/trees";
+import type { FileNews, FilesRoot } from "@t3tools/client-runtime/fork/fileCalls";
+import {
+  type FileEntry,
+  folderName,
+  folderOf,
+  foldersToOpen,
+} from "@t3tools/client-runtime/fork/files";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ForkFileKind } from "@t3tools/contracts/fork/files";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
@@ -12,35 +18,37 @@ import { Button } from "../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { toastManager } from "../components/ui/toast";
+import { isHTMLElementOfAnyWindow } from "../lib/ownerWindow";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { fileActions } from "./fileActions";
-import { closeTabs, moveTabs, unsavedText } from "./fileTabs";
+import { tellBusy } from "./fileNotices";
+import { closeTabs, moveTabs, openTab, unsavedText } from "./fileTabs";
 import { droppedFiles, pickFiles } from "./pickedFiles";
 import { forkMachines } from "./state";
 
 interface FilePanel extends FilesRoot {
   /** None for a folder that belongs to no project. Nothing in it is changed from here. */
   readonly thread: ScopedThreadRef | undefined;
-  /** Opens a file in a tab that stays. */
-  readonly open: (path: string) => void;
+  /** The window that shows it. */
+  readonly view: Window;
 }
 
-function changesTo({ environmentId, cwd, name: top, open }: FilePanel, thread: ScopedThreadRef) {
+function changesTo({ environmentId, cwd, name: top, view }: FilePanel, thread: ScopedThreadRef) {
   const root = { environmentId, cwd, name: top };
 
   const create = (kind: ForkFileKind, folder: string) =>
     fileActions.create(root, kind, folder, (path) => {
-      if (kind === "file") open(projectPanelPath(path));
+      if (kind === "file") openTab(thread, path);
     });
 
   const rename = ({ path }: FileEntry) =>
     fileActions.rename(root, path, {
-      check: () => unsavedText(root, thread, path),
-      onDone: (to) => moveTabs(thread, path, to),
+      check: () => unsavedText(root, path),
+      onDone: (to) => moveTabs(root, thread, { from: path, to }),
     });
 
   const remove = async (entries: ReadonlyArray<FileEntry>) => {
-    const unsaved = entries.map(({ path }) => unsavedText(root, thread, path)).find(Boolean);
+    const unsaved = entries.map(({ path }) => unsavedText(root, path)).find(Boolean);
     if (unsaved) {
       toastManager.add({ type: "error", title: "Not deleted", description: unsaved });
       return;
@@ -52,12 +60,17 @@ function changesTo({ environmentId, cwd, name: top, open }: FilePanel, thread: S
     );
   };
 
-  const upload = (folder: string, files: Parameters<typeof fileActions.upload>[2]) =>
-    fileActions.upload(root, folder, files);
+  const drop = async (folder: string, dropped: DataTransfer) => {
+    const endBusy = tellBusy("Reading the files…");
+    const picked = await droppedFiles(dropped);
+    endBusy();
+    await fileActions.upload(root, folder, picked);
+  };
   const pick = (kind: "files" | "folder", folder: string) => {
-    const show = () => pickFiles(kind, (files) => void upload(folder, files));
+    const show = () =>
+      pickFiles(kind, view, (picked) => void fileActions.upload(root, folder, picked));
     // A browser only opens its window for files soon after a click in the page.
-    if (navigator.userActivation?.isActive !== false) return show();
+    if (view.navigator.userActivation?.isActive !== false) return show();
     const notice = toastManager.add({
       type: "info",
       title: `Choose the files for ${folderName(folder, top)}`,
@@ -70,7 +83,7 @@ function changesTo({ environmentId, cwd, name: top, open }: FilePanel, thread: S
       },
     });
   };
-  return { create, rename, remove, upload, pick };
+  return { create, rename, remove, drop, pick };
 }
 
 function AddFiles({ changes }: { readonly changes: ReturnType<typeof changesTo> }) {
@@ -113,7 +126,7 @@ function AddFiles({ changes }: { readonly changes: ReturnType<typeof changesTo> 
 /** The row under the pointer lies in the shadow of the tree, so its attributes tell the folder. */
 const folderUnder = ({ nativeEvent }: DragEvent) => {
   for (const node of nativeEvent.composedPath()) {
-    const path = node instanceof HTMLElement ? node.getAttribute("data-item-path") : null;
+    const path = isHTMLElementOfAnyWindow(node) ? node.getAttribute("data-item-path") : null;
     if (path !== null) return path.endsWith("/") ? path.slice(0, -1) : folderOf(path);
   }
   return "";
@@ -171,25 +184,47 @@ export function fileMenu(
   };
 }
 
+/** Goes on with each change of a person, so that files and folders are read again as after an agent's. */
+export function useFilesRevision(environmentId: EnvironmentId, workspaceMutationId: string | null) {
+  const { count } = useAtomValue(fileActions.changesAtom(environmentId));
+  return count === 0 ? workspaceMutationId : `${workspaceMutationId ?? ""}:${count}`;
+}
+
+/**
+ * Shows what is new in the tree, and keeps folders open that got another path. The tree writes a "/"
+ * behind its folders, and it opens those in `waiting` as soon as they are listed.
+ */
+export function openFolders(
+  news: FileNews,
+  tree: FileTree,
+  open: ReadonlySet<string>,
+  waiting: Set<string>,
+): void {
+  const openBefore = [...open].map((path) => path.slice(0, -1));
+  for (const folder of foldersToOpen(news, openBefore)) {
+    const item = tree.getItem(`${folder}/`);
+    if (item && "expand" in item) item.expand();
+    else waiting.add(`${folder}/`);
+  }
+}
+
 /** What the file panel of a machine that takes changes shows besides T3 Code's own. */
-export function useFileChanges(panel: FilePanel, openFolder: (folder: string) => void) {
+export function useFileChanges(panel: FilePanel, onNews: (news: FileNews) => void) {
   const { environmentId, cwd, name, thread } = panel;
   const canChange = useAtomValue(forkMachines.canChangeFilesAtom(environmentId));
-  const { count, place } = useAtomValue(fileActions.changesAtom(environmentId));
+  const { count, news } = useAtomValue(fileActions.changesAtom(environmentId));
   const [countBefore] = useState(count);
   const [target, setTarget] = useState<string | null>(null);
   const changes = canChange && thread !== undefined ? changesTo(panel, thread) : null;
-  const showNew = useEffectEvent(() => {
-    if (place?.cwd === cwd && place.folder !== "") openFolder(place.folder);
+  const showNews = useEffectEvent(() => {
+    if (news?.cwd === cwd) onNews(news);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the tree is a model of its own, and has to open the folder in which something new lies
   useEffect(() => {
-    if (count !== countBefore) showNew();
+    if (count !== countBefore) showNews();
   }, [count, countBefore]);
 
   return {
-    /** Goes up with each change, so that the panel reads its folders again. */
-    count,
     addButton: changes === null ? null : <AddFiles changes={changes} />,
     dropZone:
       changes === null
@@ -209,8 +244,7 @@ export function useFileChanges(panel: FilePanel, openFolder: (folder: string) =>
               if (!bringsFiles(event)) return;
               event.preventDefault();
               setTarget(null);
-              const folder = folderUnder(event);
-              void droppedFiles(event.dataTransfer).then((files) => changes.upload(folder, files));
+              void changes.drop(folderUnder(event), event.dataTransfer);
             },
           },
     dropSign:

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { FileChanges } from "@t3tools/client-runtime/fork/fileActions";
+import { foldersToOpen, movedPath } from "@t3tools/client-runtime/fork/files";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { fileBasename } from "@t3tools/shared/path";
@@ -8,10 +9,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import type { AppBarMenu } from "../components/ui/AppBar.types";
-import {
-  fileRoutePathSegments,
-  resolveWorkspaceRelativeFilePath,
-} from "../features/files/filePath";
+import { fileRoutePathSegments } from "../features/files/filePath";
 import type { useFileTreeEntries } from "../features/files/useFileTreeEntries";
 import { fileActions } from "./fileActions";
 import {
@@ -20,12 +18,13 @@ import {
   chatItems,
   type FilePanel,
   isInWorkspace,
+  pathInWorkspace,
   takeItems,
 } from "./FileMenu";
 import { forkMachines } from "./machines";
 
 const CANNOT_CHANGE_ATOM = Atom.make(() => false);
-const NO_CHANGES_ATOM = Atom.make((): FileChanges => ({ count: 0, place: null }));
+const NO_CHANGES_ATOM = Atom.make((): FileChanges => ({ count: 0, news: null }));
 
 interface OfThread {
   readonly environmentId: EnvironmentId | null;
@@ -40,9 +39,21 @@ const useCanChange = (environmentId: EnvironmentId | null) =>
     environmentId === null ? CANNOT_CHANGE_ATOM : forkMachines.canChangeFilesAtom(environmentId),
   );
 
-/** "a/b" gives "a" and "a/b". */
-const withParents = (folder: string) =>
-  folder.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"));
+/** Calls `onChange` after each change of a person on this machine, but not for earlier ones. */
+function useNews(
+  environmentId: EnvironmentId | null,
+  onChange: (news: FileChanges["news"]) => void,
+) {
+  const { count, news } = useAtomValue(
+    environmentId === null ? NO_CHANGES_ATOM : fileActions.changesAtom(environmentId),
+  );
+  const [countBefore] = useState(count);
+  const tell = useEffectEvent(() => onChange(news));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- what a screen has read is state of its own, and has to be read again after a change
+  useEffect(() => {
+    if (count !== countBefore) tell();
+  }, [count, countBefore]);
+}
 
 /** For a list of the files in `cwd`: keeps it up to date, and gives what its menus need. */
 export function useFileChanges(
@@ -55,25 +66,18 @@ export function useFileChanges(
   }: OfThread & { readonly cwd: string | null },
   {
     refresh,
+    expandedPaths,
     setExpandedPaths,
-  }: Pick<ReturnType<typeof useFileTreeEntries>, "refresh" | "setExpandedPaths">,
+  }: Pick<ReturnType<typeof useFileTreeEntries>, "refresh" | "expandedPaths" | "setExpandedPaths">,
 ): { readonly panel?: FilePanel; readonly menus?: ReadonlyArray<AppBarMenu> } {
   const canChange = useCanChange(environmentId);
-  const { count, place } = useAtomValue(
-    environmentId === null ? NO_CHANGES_ATOM : fileActions.changesAtom(environmentId),
-  );
-  const [countBefore] = useState(count);
-  const readAgain = useEffectEvent(async () => {
+  useNews(environmentId, async (news) => {
     if (cwd === null) return;
-    // The list closes a folder that it has not read of yet.
+    const open = news?.cwd === cwd ? foldersToOpen(news, [...expandedPaths]) : [];
+    // The list closes a folder that it has not read of yet, also one with a new name.
     await refresh();
-    if (place?.cwd !== cwd || place.folder === "") return;
-    setExpandedPaths((before) => new Set([...before, ...withParents(place.folder)]));
+    if (open.length > 0) setExpandedPaths((before) => new Set([...before, ...open]));
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the list keeps what it read, and has to read it again after a change
-  useEffect(() => {
-    if (count !== countBefore) void readAgain();
-  }, [count, countBefore]);
 
   if (environmentId === null || workspace === null || cwd === null) return {};
   const name = cwd === workspace ? projectName : fileBasename(cwd);
@@ -91,25 +95,33 @@ export function useOpenFileItems({
   path,
   isMedia,
   onDeleted,
+  onReplaced,
 }: OfThread & {
   /** Below the workspace, or absolute. */
   readonly path: string | null;
   /** T3 Code itself saves and shares pictures and videos. */
   readonly isMedia: boolean;
   readonly onDeleted: () => void;
+  readonly onReplaced: () => void;
 }) {
   const navigation = useNavigation();
   const canChange = useCanChange(environmentId);
+  const own = workspace === null || path === null ? null : pathInWorkspace(workspace, path);
+  useNews(environmentId, (news) => {
+    if (own === null || news === null || news.cwd !== workspace) return;
+    const to = news.moved === undefined ? null : movedPath(own, news.moved);
+    if (to !== null) {
+      const params = { path: fileRoutePathSegments(projectPanelPath(to)), line: undefined };
+      navigation.setParams(params);
+    } else if (news.paths.includes(own)) onReplaced();
+  });
   if (environmentId === null || workspace === null || path === null) return [];
   const panel = { environmentId, threadId, workspace, cwd: workspace, name: projectName };
-  const own = canChange ? resolveWorkspaceRelativeFilePath(workspace, path) : null;
-  const onMoved = (to: string) =>
-    navigation.setParams({ path: fileRoutePathSegments(projectPanelPath(to)), line: undefined });
   return [
     ...chatItems(panel, path),
     ...(isMedia ? [] : takeItems(panel, path)),
-    ...(own === null
-      ? []
-      : changeItems(panel, { path: own, kind: "file" }, { onMoved, onDeleted })),
+    ...(canChange && own !== null
+      ? changeItems(panel, { path: own, kind: "file" }, onDeleted)
+      : []),
   ].map((item) => ({ ...item, inline: false }));
 }

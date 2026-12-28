@@ -8,6 +8,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
@@ -16,7 +17,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -46,7 +47,8 @@ const machine = Effect.gen(function* () {
           : Effect.fail(new KnownWorkspaces.UnknownWorkspaceError({ cwd: folder })),
     }),
   );
-  const services = yield* Layer.build(
+  const testScope = yield* Effect.scope;
+  const layerServer = Layer.suspend(() =>
     HttpRouter.serve(ForkHttp.layer, { disableListenLog: true, disableLogger: true }).pipe(
       Layer.provideMerge(NodeHttpServer.layerTest),
       Layer.provideMerge(ForkUploads.layer),
@@ -59,8 +61,20 @@ const machine = Effect.gen(function* () {
       Layer.provide(ForkDatabase.layer),
       Layer.provide(ServerConfig.layerTest(cwd, path.join(cwd, ".t3"))),
       Layer.provide(NodeCrypto.layer),
+      Layer.provide(NodeServices.layer),
     ),
   );
+  const startServer = Effect.gen(function* () {
+    const scope = yield* Scope.fork(testScope);
+    const services = yield* Layer.buildWithScope(layerServer, scope);
+    return {
+      files: Context.get(services, ForkFiles.ForkFiles),
+      uploads: Context.get(services, ForkUploads.ForkUploads),
+      http: Context.get(services, HttpClient.HttpClient),
+      projects: Context.get(services, ProjectStore.ProjectStoreV2),
+      stop: Scope.close(scope, Exit.void),
+    };
+  });
   /** The trash is found through the account that the server runs as. */
   const asOwner = <A, E>(effect: Effect.Effect<A, E>) =>
     effect.pipe(
@@ -69,12 +83,12 @@ const machine = Effect.gen(function* () {
     );
   const at = (name: string) => path.join(cwd, name);
   return {
+    ...(yield* startServer),
+    /** The server of this machine again, after `stop`. */
+    startServer,
     cwd,
     asOwner,
-    files: Context.get(services, ForkFiles.ForkFiles),
-    uploads: Context.get(services, ForkUploads.ForkUploads),
-    http: Context.get(services, HttpClient.HttpClient),
-    projects: Context.get(services, ProjectStore.ProjectStoreV2),
+    remove: (name: string) => fs.remove(at(name), { recursive: true }),
     save: Effect.fnUntraced(function* (name: string, text: string) {
       yield* fs.makeDirectory(path.dirname(at(name)), { recursive: true });
       yield* fs.writeFileString(at(name), text);
@@ -125,9 +139,10 @@ it.effect("deletes into the trash of the machine and brings back from there", ()
       yield* save("docs/my plan.md", "third");
       expect(yield* files.restore(deleted.ids)).toEqual({
         paths: [`${cwd}/docs/my plan (2).md`, `${cwd}/docs/old`],
+        failed: [],
       });
       // Another device can be late with the same wish.
-      expect(yield* files.restore(deleted.ids)).toEqual({ paths: [] });
+      expect(yield* files.restore(deleted.ids)).toEqual({ paths: [], failed: [] });
       expect(yield* names("docs")).toEqual(["my plan (2).md", "my plan.md", "old"]);
       expect(yield* read("docs/my plan (2).md")).toEqual(Option.some("first"));
       expect(yield* read("docs/old/a.txt")).toEqual(Option.some("a"));
@@ -148,10 +163,10 @@ it.effect("keeps a deleted file for 30 days and leaves the trash of others alone
       yield* save(`${TRASH}/files/a.txt`, "from a file manager");
       yield* save(`${TRASH}/info/a.2.txt.trashinfo`, "from another one");
       yield* asOwner(files.remove({ cwd, paths: ["a.txt"] }));
-      yield* TestClock.adjust("29 days");
-      expect(yield* names(`${TRASH}/files`)).toEqual(["a.3.txt", "a.txt"]);
       // The disk does not wait for the test clock, so the next look at the list can be days later.
       const dayPasses = Effect.andThen(TestClock.adjust("1 day"), names());
+      yield* Effect.repeat(dayPasses, { times: 28 });
+      expect(yield* names(`${TRASH}/files`)).toEqual(["a.3.txt", "a.txt"]);
       yield* files.deleted.pipe(
         Stream.filter((all) => all.length === 0),
         Stream.runHead,
@@ -163,6 +178,39 @@ it.effect("keeps a deleted file for 30 days and leaves the trash of others alone
       expect(yield* read(`${TRASH}/info/a.2.txt.trashinfo`)).toEqual(
         Option.some("from another one"),
       );
+    }),
+  ),
+);
+
+it.effect("knows its files from others when somebody emptied the trash", () =>
+  onMachine(({ cwd, asOwner, files, save, read, names, remove }) =>
+    Effect.gen(function* () {
+      const deleteNew = Effect.fnUntraced(function* (path: string) {
+        yield* save(path, path);
+        return (yield* asOwner(files.remove({ cwd, paths: [path] }))).ids;
+      });
+      const [old = "", older = ""] = [
+        ...(yield* deleteNew("old/notes.md")),
+        ...(yield* deleteNew("older/plan.md")),
+      ];
+      yield* remove(`${TRASH}/files`);
+      yield* remove(`${TRASH}/info`);
+      // These get the same names in there.
+      const [notes = "", plan = ""] = [
+        ...(yield* deleteNew("new/notes.md")),
+        ...(yield* deleteNew("new/plan.md")),
+      ];
+      yield* files.deleteNow([old]);
+      expect(yield* refusal(files.restore([older]))).toBe("“plan.md” is not there any more.");
+      expect(yield* files.restore([older])).toEqual({ paths: [], failed: [] });
+      expect(yield* names(`${TRASH}/files`)).toEqual(["notes.md", "plan.md"]);
+
+      yield* remove(`${TRASH}/files/plan.md`);
+      expect(yield* files.restore([plan, notes])).toEqual({
+        paths: [`${cwd}/new/notes.md`],
+        failed: [{ path: "plan.md", message: "“plan.md” is not there any more." }],
+      });
+      expect(yield* read("new/notes.md")).toEqual(Option.some("new/notes.md"));
     }),
   ),
 );
@@ -217,6 +265,7 @@ it.effect("changes nothing outside of the workspace, of Git, of the app or of a 
       expect(yield* remove("shop/.git")).toBe(isOwn("shop/.git"));
       expect(yield* create(".t3/userdata/a")).toBe(isOwn(".t3/userdata/a"));
       expect(yield* move(".t3", "t3")).toBe(isOwn(".t3"));
+      expect(yield* remove(".t3/worktrees")).toBe(isOwn(".t3/worktrees"));
       expect(yield* remove(".")).toBe(outside);
       expect(yield* remove("shop")).toBe(isProject);
       expect(yield* move("shop", "store")).toBe(isProject);
@@ -278,7 +327,9 @@ it.effect("goes on with an upload where a broken connection left it", () =>
       // The client can have missed the last answer, and then starts further back.
       expect(yield* send(first, 2, text("23", "45"))).toEqual({ received: 6 });
       const done = { received: 10, path: "in/a.txt" };
-      expect(yield* uploads.receive(first, 6, text("6789", "too much"))).toEqual(done);
+      // The client asks again when the answer takes long.
+      const last = uploads.receive(first, 6, text("6789", "too much"));
+      expect(yield* Effect.all([last, last, last], { concurrency: 3 })).toEqual([done, done, done]);
       expect(yield* send(first, 6, text("6789"))).toEqual(done);
       expect(yield* read("in/a.txt")).toEqual(Option.some("0123456789"));
       expect(yield* send(second, 0, Stream.empty)).toEqual({ received: 0, path: "empty" });
@@ -295,19 +346,40 @@ it.effect("goes on with an upload where a broken connection left it", () =>
   ),
 );
 
+it.effect("continues an upload after a restart, and still knows the last answer", () =>
+  onMachine(({ cwd, uploads, stop, startServer, read, names }) =>
+    Effect.gen(function* () {
+      const files = ["done", "half"].map((path) => ({ path, size: 4 }));
+      const started = yield* uploads.start({ cwd, files, ifTaken: "ask" });
+      const [done = "", half = ""] = started.uploads.map(({ id }) => id);
+      const answer = yield* uploads.receive(done, 0, Stream.succeed(bytes("done")));
+      yield* uploads.receive(half, 0, Stream.succeed(bytes("ha")));
+      yield* stop;
+
+      const { uploads: later } = yield* startServer;
+      expect(yield* later.state(done)).toEqual(answer);
+      expect(yield* later.state(half)).toEqual({ received: 2 });
+      yield* later.receive(half, 2, Stream.succeed(bytes("lf")));
+      expect(yield* read("half")).toEqual(Option.some("half"));
+      expect(yield* names(".t3/userdata")).not.toContain("fork-uploads.json");
+    }),
+  ),
+);
+
 it.effect("asks before it replaces a file, and then the old one is in the trash", () =>
-  onMachine(({ cwd, asOwner, files, uploads, save, read, mode, names }) =>
+  onMachine(({ cwd, asOwner, files, uploads, save, remove, read, mode, names }) =>
     Effect.gen(function* () {
       yield* save("run.sh", "old");
       yield* mode("run.sh", 0o755);
       const upload = Effect.fnUntraced(function* (ifTaken: "ask" | "replace" | "keepBoth") {
         const files = [{ path: "run.sh", size: 3 }];
-        const { uploads: started, taken } = yield* uploads.start({ cwd, files, ifTaken });
+        const start = asOwner(uploads.start({ cwd, files, ifTaken }));
+        const { uploads: started, taken, refused } = yield* start;
         const id = started[0]?.id;
-        if (id === undefined) return taken;
+        if (id === undefined) return { taken, refused };
         return yield* asOwner(uploads.receive(id, 0, Stream.succeed(bytes("new"))));
       });
-      expect(yield* upload("ask")).toEqual(["run.sh"]);
+      expect(yield* upload("ask")).toEqual({ taken: ["run.sh"], refused: [] });
       expect(yield* upload("keepBoth")).toEqual({ received: 3, path: "run (2).sh" });
       expect(yield* upload("replace")).toEqual({ received: 3, path: "run.sh" });
       expect(yield* read("run.sh")).toEqual(Option.some("new"));
@@ -317,12 +389,42 @@ it.effect("asks before it replaces a file, and then the old one is in the trash"
       expect(yield* read("run (3).sh")).toEqual(Option.some("old"));
       // Not known there how to reach the trash.
       const onMac = Effect.provideService(HostProcess.Platform, "darwin");
+      const noTrash =
+        "The old “run.sh” cannot go to the trash here. Delete it first, or keep both files.";
       expect(yield* onMac(upload("replace"))).toEqual({
-        received: 3,
-        refused:
-          "This disk has no trash for the old “run.sh”. Delete it first, or keep both files.",
+        taken: [],
+        refused: [{ path: "run.sh", message: noTrash }],
       });
+      yield* save(".t3/part", "newer");
+      const place = { cwd, path: "run.sh", part: `${cwd}/.t3/part`, ifTaken: "replace" } as const;
+      expect(yield* refusal(onMac(files.put(place)))).toBe(noTrash);
       expect(yield* read("run.sh")).toEqual(Option.some("new"));
+
+      // Nobody sends a file first that then has no place.
+      yield* save("docs/a.txt", "a");
+      yield* mode("docs", 0o500);
+      const wanted = ["docs", "docs/b.txt", "docs/a.txt/c", ".git/config", "d.txt"].map((path) => ({
+        path,
+        size: 1,
+      }));
+      const start = uploads.start({ cwd, files: wanted, ifTaken: "replace" });
+      const { uploads: going, ...others } = yield* asOwner(start);
+      expect(going.map(({ path }) => path)).toEqual(["d.txt"]);
+      yield* uploads.cancel(going.map(({ id }) => id));
+      expect(others).toEqual({
+        taken: [],
+        refused: [
+          { path: "docs", message: "“docs” is a folder, and a file cannot replace it." },
+          { path: "docs/b.txt", message: "There is no permission to change “docs/b.txt”." },
+          {
+            path: "docs/a.txt/c",
+            message: "A part of “docs/a.txt/c” is a file and not a folder.",
+          },
+          { path: ".git/config", message: "“.git/config” belongs to Git or to this app." },
+        ],
+      });
+      yield* mode("docs", 0o700);
+      yield* remove("docs");
 
       // The name was free when the upload started.
       const { uploads: started } = yield* uploads.start({

@@ -6,9 +6,9 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type {
+import {
   ForkUploadsStartInput,
-  ForkUploadsStartResult,
+  type ForkUploadsStartResult,
   ForkUploadState,
 } from "@t3tools/contracts/fork/files";
 import { formatBytes } from "@t3tools/shared/formatBytes";
@@ -16,6 +16,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -27,18 +28,22 @@ import * as ServerConfig from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ForkFiles from "./ForkFiles.ts";
 
-/** An upload that nobody continued for so long is over. */
+/** Files that nobody continued for so long are over. */
 const IDLE_MS = 60 * 60_000;
-/** What an upload leaves free on the disk. */
+/** Where room is short they are over sooner. An app that still wants them starts them again. */
+const SILENT_MS = 60_000;
+/** What an upload leaves free on the disk. A small file leaves as much as it takes. */
 const RESERVE_BYTES = 200 * 1024 * 1024;
+/** Copying to another disk can take longer than an app waits for an answer. */
+const ANSWERS_AFTER = "20 seconds";
 
 export class ForkUploadRoomError extends Schema.TaggedError<ForkUploadRoomError>()(
   "ForkUploadRoomError",
-  { neededBytes: Schema.Number, freeBytes: Schema.Number },
+  { neededBytes: Schema.Number, roomBytes: Schema.Number },
 ) {
   override get message(): string {
-    const [needed, free] = [this.neededBytes, this.freeBytes].map(formatBytes);
-    return `There is not enough room on this machine: ${needed} needed, ${free} free.`;
+    const [needed, room] = [this.neededBytes, this.roomBytes].map(formatBytes);
+    return `The upload needs ${needed}, and this machine has room for ${room}.`;
   }
 }
 
@@ -60,68 +65,129 @@ export class ForkUploads extends Context.Service<
   }
 >()("t3/fork/ForkUploads") {}
 
-interface Upload {
-  readonly cwd: string;
-  readonly path: string;
-  readonly size: number;
-  readonly ifTaken: ForkUploadsStartInput["ifTaken"];
-  readonly part: string;
-  received: number;
-  lastAt: number;
-  /** The last answer, kept for a client that did not get it. */
-  end: ForkUploadState | null;
-}
+/** An upload as it is handed on to the server that starts after this one. */
+const Saved = Schema.Struct({
+  id: Schema.String,
+  cwd: Schema.String,
+  path: Schema.String,
+  size: Schema.Number,
+  ifTaken: ForkUploadsStartInput.fields.ifTaken,
+  part: Schema.String,
+  /** Once it is over the last answer, for an app that did not get it. */
+  state: Schema.mutableKey(ForkUploadState),
+});
+const AllSaved = Schema.fromJsonString(Schema.Array(Saved));
+const decode = Schema.decodeUnknownEffect(AllSaved);
+const encode = Schema.encodeEffect(AllSaved);
+
+/** Files that started together wait for each other, so news of one is news of all. */
+type Group = { lastAt: number };
+type Upload = typeof Saved.Type & { readonly group: Group };
+
+const isOver = ({ state }: Upload) => state.path !== undefined || state.refused !== undefined;
+const freeBytesOf = (place: string) =>
+  NodeFSP.statfs(place).then(
+    ({ bavail, bsize }) => bavail * bsize,
+    () => Infinity,
+  );
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const files = yield* ForkFiles.ForkFiles;
   const random = yield* SecureRandom.SecureRandom;
+  const scope = yield* Effect.scope;
   const folder = NodePath.join(config.stateDir, "fork-uploads");
+  const handedOn = NodePath.join(config.stateDir, "fork-uploads.json");
   const uploads = new Map<string, Upload>();
   const ending = yield* KeyedLock.make<string>();
 
+  // An update restarts the server, and an upload goes on after that.
+  const group: Group = { lastAt: yield* Clock.currentTimeMillis };
+  yield* Effect.promise(() => NodeFSP.readFile(handedOn, "utf8").catch(() => "[]")).pipe(
+    Effect.flatMap(decode),
+    Effect.map((all) => all.forEach((one) => uploads.set(one.id, { ...one, group }))),
+    Effect.ignore,
+  );
+  yield* Effect.promise(() => NodeFSP.rm(handedOn, { force: true }));
+  yield* Effect.addFinalizer(() =>
+    uploads.size === 0
+      ? Effect.void
+      : encode([...uploads.values()]).pipe(
+          // Whoever knows an id can send the file.
+          Effect.tap((json) =>
+            Effect.promise(() => NodeFSP.writeFile(handedOn, json, { mode: 0o600 })),
+          ),
+          Effect.ignoreCause({ log: true }),
+        ),
+  );
+
   const end = Effect.fnUntraced(function* (upload: Upload, answer: ForkUploadState) {
-    upload.end = answer;
+    upload.state = answer;
     yield* Effect.promise(() => NodeFSP.rm(upload.part, { force: true }));
     return answer;
   });
 
-  const checkRoom = Effect.fnUntraced(function* (neededBytes: number) {
-    const freeBytes = yield* Effect.promise(() =>
-      NodeFSP.statfs(folder).then(
-        ({ bavail, bsize }) => bavail * bsize,
-        () => Infinity,
-      ),
-    );
-    const promised = [...uploads.values()].reduce(
-      (sum, { end, received, size }) => sum + (end === null ? size - received : 0),
-      0,
-    );
-    if (neededBytes + promised + RESERVE_BYTES > freeBytes) {
-      return yield* new ForkUploadRoomError({ neededBytes, freeBytes });
+  const cancel = Effect.fn("ForkUploads.cancel")(function* (ids: ReadonlyArray<string>) {
+    for (const id of ids) {
+      const upload = uploads.get(id);
+      if (upload === undefined) continue;
+      uploads.delete(id);
+      const { received } = upload.state;
+      yield* end(upload, { received, refused: "The upload was cancelled." });
     }
   });
 
-  const start: ForkUploads["Service"]["start"] = Effect.fn("ForkUploads.start")(function* (input) {
-    const taken = yield* files.taken(
-      input.cwd,
-      input.files.map(({ path }) => path),
+  /** The bytes pass through our own folder, which can be on another disk than the project. */
+  const checkRoom = Effect.fnUntraced(function* ({
+    cwd,
+    files: going,
+  }: Pick<ForkUploadsStartInput, "cwd" | "files">) {
+    const neededBytes = going.reduce((sum, { size }) => sum + size, 0);
+    const reserve = Math.min(RESERVE_BYTES, neededBytes);
+    const onTheirWay = () => [...uploads.values()].filter((upload) => !isOver(upload));
+    const room = Effect.gen(function* () {
+      const free = yield* Effect.forEach([folder, cwd], (place) =>
+        Effect.promise(() => freeBytesOf(place)),
+      );
+      const promised = onTheirWay().reduce(
+        (sum, { size, state }) => sum + size - state.received,
+        0,
+      );
+      return Math.max(0, Math.min(...free) - promised - reserve);
+    });
+    if (neededBytes <= (yield* room)) return;
+    const now = yield* Clock.currentTimeMillis;
+    const paths = new Set(going.map(({ path }) => path));
+    // Somebody who sends the same file once more has given up on the first try.
+    const isLeft = (upload: Upload) =>
+      now - upload.group.lastAt > SILENT_MS || (upload.cwd === cwd && paths.has(upload.path));
+    yield* cancel(
+      onTheirWay()
+        .filter(isLeft)
+        .map(({ id }) => id),
     );
-    const isTaken = new Set(input.ifTaken === "ask" ? taken : []);
-    const free = input.files.filter(({ path }) => !isTaken.has(path));
+    const roomBytes = yield* room;
+    if (neededBytes > roomBytes) return yield* new ForkUploadRoomError({ neededBytes, roomBytes });
+  });
+
+  const start: ForkUploads["Service"]["start"] = Effect.fn("ForkUploads.start")(function* (input) {
+    const { cwd, ifTaken } = input;
+    const paths = input.files.map(({ path }) => path);
+    const { refused, taken } = yield* files.survey(cwd, paths, ifTaken);
+    const stays = new Set([...taken, ...refused.map(({ path }) => path)]);
+    const going = input.files.filter(({ path }) => !stays.has(path));
     yield* Effect.promise(() => NodeFSP.mkdir(folder, { recursive: true }));
-    yield* checkRoom(free.reduce((sum, { size }) => sum + size, 0));
-    const lastAt = yield* Clock.currentTimeMillis;
+    yield* checkRoom({ cwd, files: going });
+    const group: Group = { lastAt: yield* Clock.currentTimeMillis };
     const started: Array<{ path: string; id: string }> = [];
-    for (const { path, size } of free) {
+    for (const { path, size } of going) {
       const id = Base64Url.encode(yield* random.randomBytes(32));
       const part = NodePath.join(folder, yield* random.uuidV4());
-      const { cwd, ifTaken } = input;
-      uploads.set(id, { cwd, path, size, ifTaken, part, received: 0, lastAt, end: null });
+      uploads.set(id, { id, cwd, path, size, ifTaken, part, state: { received: 0 }, group });
       yield* ForkFiles.onDisk(path, () => NodeFSP.writeFile(part, "", { mode: 0o666 }));
       started.push({ path, id });
     }
-    return { uploads: started, taken: [...isTaken] };
+    return { uploads: started, taken, refused };
   });
 
   const writeAt = async (handle: NodeFSP.FileHandle, bytes: Uint8Array, position: number) => {
@@ -142,15 +208,14 @@ const make = Effect.gen(function* () {
       (handle) =>
         bytes.pipe(
           Stream.catchCause(() => Stream.empty),
-          Stream.takeWhile(
-            (piece) => upload.end === null && position + piece.length <= upload.size,
-          ),
+          Stream.takeWhile((piece) => !isOver(upload) && position + piece.length <= upload.size),
           Stream.runForEach((piece) =>
             Effect.gen(function* () {
               yield* ForkFiles.onDisk(upload.path, () => writeAt(handle, piece, position));
               position += piece.length;
-              upload.received = Math.max(upload.received, position);
-              upload.lastAt = yield* Clock.currentTimeMillis;
+              if (isOver(upload)) return;
+              upload.state = { received: Math.max(upload.state.received, position) };
+              upload.group.lastAt = yield* Clock.currentTimeMillis;
             }),
           ),
         ),
@@ -159,13 +224,13 @@ const make = Effect.gen(function* () {
   });
 
   /** A connection that breaks now must not separate the file from the answer that it is there. */
-  const finish = (id: string, upload: Upload) =>
+  const finish = (upload: Upload) =>
     ending
       .withLock(
-        id,
+        upload.id,
         Effect.suspend(() =>
-          upload.end !== null
-            ? Effect.succeed(upload.end)
+          isOver(upload)
+            ? Effect.succeed(upload.state)
             : files.put(upload).pipe(
                 Effect.match({
                   onSuccess: ({ path }) => ({ received: upload.size, path }),
@@ -182,39 +247,34 @@ const make = Effect.gen(function* () {
       const upload = uploads.get(id);
       if (upload === undefined) return null;
       // Bytes that came already are the same ones again, but none may be left out.
-      if (upload.end === null && offset <= upload.received) {
+      if (!isOver(upload) && offset <= upload.state.received) {
         const failure = yield* Effect.flip(write(upload, offset, bytes)).pipe(Effect.option);
-        if (Option.isSome(failure)) {
-          const { message } = failure.value;
-          return yield* end(upload, { received: upload.received, refused: message });
+        // With all bytes there another request is putting the file into its place already.
+        if (Option.isSome(failure) && upload.state.received < upload.size) {
+          const { received } = upload.state;
+          return yield* end(upload, { received, refused: failure.value.message });
         }
       }
-      if (upload.end === null && upload.received < upload.size) {
-        return { received: upload.received };
-      }
-      return yield* finish(id, upload);
+      if (isOver(upload) || upload.state.received < upload.size) return upload.state;
+      const finishing = yield* Effect.forkIn(finish(upload), scope);
+      return yield* Fiber.join(finishing).pipe(
+        Effect.timeoutOrElse({
+          duration: ANSWERS_AFTER,
+          orElse: () => Effect.sync(() => upload.state),
+        }),
+      );
     },
   );
 
-  const cancel = Effect.fn("ForkUploads.cancel")(function* (ids: ReadonlyArray<string>) {
-    for (const id of ids) {
-      const upload = uploads.get(id);
-      if (upload === undefined) continue;
-      uploads.delete(id);
-      yield* end(upload, { received: upload.received, refused: "The upload was cancelled." });
-    }
-  });
-
   const state = Effect.fn("ForkUploads.state")(function* (id: string) {
-    const upload = yield* Effect.sync(() => uploads.get(id));
-    return upload === undefined ? null : (upload.end ?? { received: upload.received });
+    return yield* Effect.sync(() => uploads.get(id)?.state ?? null);
   });
 
-  /** Also what an earlier run of the server left behind. */
+  /** Also what a server left behind that stopped without a word. */
   const sweep = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const idle = [...uploads].filter(([, { lastAt }]) => now - lastAt > IDLE_MS);
-    yield* cancel(idle.map(([id]) => id));
+    const idle = [...uploads.values()].filter(({ group }) => now - group.lastAt > IDLE_MS);
+    yield* cancel(idle.map(({ id }) => id));
     const present = yield* Effect.promise(() => NodeFSP.readdir(folder).catch(() => []));
     const known = new Set([...uploads.values()].map(({ part }) => NodePath.basename(part)));
     for (const name of present.filter((file) => !known.has(file))) {

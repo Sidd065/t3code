@@ -3,7 +3,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { errnoOf, isThere } from "./machineTrash.ts";
+import { errnoOf, failure, isThere } from "./machineTrash.ts";
 
 export const isWithin = (path: string, folder: string) =>
   path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
@@ -37,6 +37,14 @@ export async function isOfGit(path: string): Promise<boolean> {
   }
 }
 
+/** Fails where nobody can put a file into the folder, or make the folder first. */
+export async function checkWritable(folder: string): Promise<void> {
+  let present = folder;
+  while (!(await isThere(present))) present = NodePath.dirname(present);
+  if (!(await NodeFSP.stat(present)).isDirectory()) throw failure("ENOTDIR");
+  await NodeFSP.access(present, NodeFSP.constants.W_OK | NodeFSP.constants.X_OK);
+}
+
 /** Puts a finished file into its place, where no other one is. */
 export async function moveInto(part: string, target: string): Promise<void> {
   try {
@@ -47,6 +55,8 @@ export async function moveInto(part: string, target: string): Promise<void> {
     const beside = NodePath.join(NodePath.dirname(target), `.${NodePath.basename(part)}.part`);
     try {
       await NodeFSP.copyFile(part, beside);
+      // That can take minutes, and an agent may have written the same file meanwhile.
+      if (await isThere(target)) throw failure("EEXIST");
       await NodeFSP.rename(beside, target);
     } finally {
       await NodeFSP.rm(beside, { force: true });

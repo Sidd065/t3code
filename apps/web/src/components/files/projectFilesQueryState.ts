@@ -147,6 +147,18 @@ export function getUnsavedProjectFile(
   return optimistic?.saved === false ? optimistic : null;
 }
 
+/** The files of a workspace with typed text that is not on disk, in whichever thread it was typed. */
+export const unsavedProjectFiles = (
+  environmentId: EnvironmentId,
+  cwd: string,
+): ReadonlyArray<string> =>
+  [...unsavedFileMounts.keys()].flatMap((atom) => {
+    const file = appAtomRegistry.get(atom);
+    if (file?.saved !== false) return [];
+    const { relativePath } = file.data;
+    return optimisticFileAtom(environmentId, cwd, relativePath) === atom ? [relativePath] : [];
+  });
+
 export function updateUnsavedProjectFile(
   environmentId: EnvironmentId,
   cwd: string,

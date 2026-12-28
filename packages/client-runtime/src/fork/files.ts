@@ -4,6 +4,7 @@ import { FORK_TRASH_DAYS } from "@t3tools/contracts/fork/trash";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { fileBasename } from "@t3tools/shared/path";
 
+import type { FileNews } from "./fileCalls.ts";
 import type { TrashMachine } from "./machines.ts";
 import { timeLeft } from "./timeLeft.ts";
 import type { UploadProgress, UploadResult } from "./upload.ts";
@@ -26,6 +27,24 @@ const LISTED = 5;
 
 /** The folder of an entry, and nothing for one at the top. */
 export const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+
+/** Whether a path is that of an entry, or lies in it. */
+export const isIn = (path: string, entryPath: string) =>
+  path === entryPath || path.startsWith(`${entryPath}/`);
+
+/** The new path of an entry that was moved, or lies in what was moved. Null: it is elsewhere. */
+export const movedPath = (path: string, { from, to }: NonNullable<FileNews["moved"]>) =>
+  isIn(path, from) ? to + path.slice(from.length) : null;
+
+/** The folders that have to be open to show what is new, and those that were `open` before a move. */
+export const foldersToOpen = (
+  { folder, moved }: FileNews,
+  open: ReadonlyArray<string>,
+): ReadonlyArray<string> => [
+  // "a/b" gives "a" and "a/b".
+  ...(folder === "" ? [] : folder.split("/").map((_, at, all) => all.slice(0, at + 1).join("/"))),
+  ...(moved === undefined ? [] : open.flatMap((path) => movedPath(path, moved) ?? [])),
+];
 
 export const pathIn = (folder: string, path: string) =>
   folder === "" ? path : `${folder}/${path}`;
@@ -95,18 +114,19 @@ export const deletionQuestion = (entries: ReadonlyArray<FileEntry>): FileQuestio
         message: `Everything in ${entries.length === 1 ? "it" : "them"} goes to the trash, and you can restore it for ${FORK_TRASH_DAYS} days.`,
       };
 
-/** `hasTrash`: they are in it, and otherwise their disk has none. */
+/** `isInTrash`: otherwise the trash cannot take them, as on a full disk. */
 export const forGoodQuestion = (
   entries: ReadonlyArray<FileEntry>,
-  hasTrash: boolean,
+  isInTrash: boolean,
 ): FileQuestion => {
   const [They, they] = entries.length === 1 ? ["It", "it"] : ["They", "they"];
   return {
     title: `Delete ${named(entries)} for good?`,
-    message: `${hasTrash ? They : `This disk has no trash, so ${they}`} cannot be restored after that.`,
+    message: `${isInTrash ? They : `${They} cannot go to the trash here, so ${they}`} cannot be restored after that.`,
   };
 };
 
+export const deletingText = (entries: ReadonlyArray<FileEntry>) => `Deleting ${named(entries)}…`;
 export const deletedFilesText = (entries: ReadonlyArray<FileEntry>) => `Deleted ${named(entries)}`;
 
 export const NAME_HINT =
@@ -151,17 +171,26 @@ export const uploadProgressText = ({ bytes, bytesDone, isBroken }: UploadProgres
     ? "The connection broke. The upload continues by itself."
     : `${formatBytes(bytesDone)} of ${formatBytes(bytes)}`;
 
+export const GIT_LEFT_OUT = "“.git” was left out. Only Git itself writes there.";
+
 /** What to say when an upload is over. */
-export const uploadOverText = ({ done, failed }: UploadResult, { name, folder }: UploadPlace) =>
-  failed.length === 0
-    ? { title: `Uploaded ${uploaded(done)} to ${folderName(folder, name)}`, detail: null }
-    : {
-        title:
-          done.length === 0 && failed.length === 1
-            ? `${uploaded(failed.map(({ path }) => path))} was not uploaded`
-            : `${failed.length} of ${files(done.length + failed.length)} not uploaded`,
-        detail: failuresText(failed),
-      };
+export const uploadOverText = (
+  { done, failed }: UploadResult,
+  { name, folder }: UploadPlace,
+  hasGit: boolean,
+) => {
+  const details = [
+    ...(failed.length === 0 ? [] : [failuresText(failed)]),
+    ...(hasGit ? [GIT_LEFT_OUT] : []),
+  ];
+  const title =
+    failed.length === 0
+      ? `Uploaded ${uploaded(done)} to ${folderName(folder, name)}`
+      : done.length === 0 && failed.length === 1
+        ? `${uploaded(failed.map(({ path }) => path))} was not uploaded`
+        : `${failed.length} of ${files(done.length + failed.length)} not uploaded`;
+  return { title, detail: details.length === 0 ? null : details.join("\n") };
+};
 
 export const takenQuestion = (
   taken: ReadonlyArray<string>,
