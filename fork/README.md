@@ -20,7 +20,7 @@ Read [Publishing](#publishing) before you take over a release of T3 Code: nothin
 Wait two or three days after a stable release. T3 Code often follows up with a fix. A scheduled task in the app can start this by itself: once a day, with `fork/release-due.sh` as its command, so that a thread only starts when a release waits.
 
 1. Look for a release: `git fetch upstream --tags`, then the newest tag like `v0.1.19`. Tags like `v0.1.19100` are ours.
-2. Read its [release notes](https://github.com/pingdotgg/t3code/releases). Look for things we built too, for changes to accounts, usage limits, restarts, notifications, the update of a server, and for new settings that wait for a person.
+2. Read its [release notes](https://github.com/pingdotgg/t3code/releases). Look for things we built too, for changes to accounts, usage limits, restarts, notifications, links for guests, the update of a server, and for new settings that wait for a person.
 3. See which of T3 Code's files both sides changed:
    ```bash
    old=v0.1.18 new=v0.1.19
@@ -73,7 +73,7 @@ On a Linux machine, as the user who runs the agents:
 
 1. Install the agents: Claude Code, Codex, Pi.
 2. Install the server: `curl -fsSL https://github.com/Sidd065/t3code/releases/latest/download/install.sh | sh`
-3. Give it an address. On a computer with this repository and a Cloudflare API token: `node fork/tunnel.mjs <name.example.org>`. Put the token it prints into `~/.t3/tunnel.token` on the new machine, readable only for its user.
+3. Give it an address. On a computer with this repository and a Cloudflare API token: `node fork/tunnel.mjs <name.example.org>`. Put the line it prints into `~/.t3/tunnel.token` on the new machine, readable only for its user. The machine then also has the address `share-<name.example.org>`, which shows shared threads and nothing else.
 4. Write `~/.t3/service.env`:
    ```
    T3CODE_PORT=3773
@@ -97,6 +97,7 @@ Then open Settings → Accounts on any device. Accounts that the new machine lac
 | Conversations started elsewhere     | `ForkHistory`              |                                                                   |                    |                              |
 | Notifications                       | `ForkPush`, `ForkFirebase` | `push`                                                            |                    | `modules/fork-notifications` |
 | Updates                             | `ForkUpdates`              |                                                                   |                    | `modules/fork-updates`       |
+| Share links                         | `ForkShares`, `ForkGuests` | `shares`                                                          | `ShareDialog`      | `ShareSheet`                 |
 | Tunnel                              | `ForkTunnel`               | `machineUrls`                                                     |                    |                              |
 
 Server files are in `apps/server/src/fork`. The stories in `apps/server/stories/*.fork.story.ts` show how the parts work together and are the best place to start reading.
