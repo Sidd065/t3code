@@ -39,7 +39,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 | Managed policy                                                                                   | Admin-deployed or signed remote file, read at startup                    | Ceilings and locks the server enforces for every client.                                                                                                                                                                 |
 | Preview pages, HTML renders, file previews, agent output                                         | Rendered by clients                                                      | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                           |
 
-In this fork, guest links are issued, limited and ended by [code of its own](fork/README.md#share-links).
+In this fork, guest links are issued, limited and ended by [code of its own](fork/README.md#share-links). An upload goes to an address that is minted with `filesystem:write` for one new file, and ends when the file is complete or nobody continued it for an hour ([`ForkUploads`](apps/server/src/fork/ForkUploads.ts)).
 
 ## A real finding crosses one of these
 

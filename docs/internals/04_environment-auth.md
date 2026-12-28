@@ -176,3 +176,7 @@ also serves the files that page loads (styles, scripts, images, media, fonts and
 the page's own folder and the folders below it. It serves no hidden file, and no file that a link
 in that folder points to outside it. Because `filesystem:read` is checked only at mint time, an
 issued URL remains valid until it expires even if the session or grant is revoked.
+
+In this fork, the address of an upload is such a credential too, minted with `filesystem:write` for
+one file. [`ForkFiles`](../../apps/server/src/fork/ForkFiles.ts) checks the place of that file again
+when it is complete, because links and folders can have changed since.

@@ -226,9 +226,12 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
+import * as ForkDatabase from "./fork/ForkDatabase.ts";
+import * as ForkFiles from "./fork/ForkFiles.ts";
 import * as ForkHttp from "./fork/ForkHttp.ts";
 import { layerPagesStayAsTheyAre, prepareOwnTunnel } from "./fork/ForkTunnel.ts";
 import * as ForkUpdates from "./fork/ForkUpdates.ts";
+import * as ForkUploads from "./fork/ForkUploads.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as HostEnrollment from "./cloud/HostEnrollment.ts";
@@ -987,7 +990,13 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
+const layerForkFiles = ForkUploads.layer.pipe(
+  Layer.provideMerge(ForkFiles.layer),
+  Layer.provide(Layer.mergeAll(ForkDatabase.layer, layerKnownWorkspaces, ProjectStore.layer)),
+);
+
+const layerRuntimeDependencies = layerForkFiles.pipe(
+  Layer.provideMerge(layerRuntimeCoreDependencies),
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.

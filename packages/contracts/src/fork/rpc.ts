@@ -8,6 +8,8 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import {
   AuthAccessWriteScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
@@ -21,6 +23,19 @@ import {
   ForkThreadsMoveInput,
   ForkThreadsMoveResult,
 } from "./accounts.ts";
+import {
+  ForkDeletedFile,
+  ForkDeletedFilesInput,
+  ForkDeletedFilesRestoreResult,
+  ForkFilePlace,
+  ForkFilesCreateInput,
+  ForkFilesDeleteInput,
+  ForkFilesDeleteResult,
+  ForkFilesMoveInput,
+  ForkUploadsCancelInput,
+  ForkUploadsStartInput,
+  ForkUploadsStartResult,
+} from "./files.ts";
 import { ForkPushPhone, ForkPushRegisterResult } from "./push.ts";
 import { ForkSettings, ForkSettingsPatch } from "./settings.ts";
 import {
@@ -37,7 +52,7 @@ import { ForkWait, ForkWaitActInput } from "./waits.ts";
  * What a client can call on a server, as `capabilities.fork`. It goes up when a call is added that
  * a screen depends on, so that a newer client hides the screen of an older server.
  */
-export const FORK_FEATURE_LEVEL = 3;
+export const FORK_FEATURE_LEVEL = 4;
 
 export const FORK_WS_METHODS = {
   settingsSubscribe: "fork.settings.subscribe",
@@ -58,6 +73,14 @@ export const FORK_WS_METHODS = {
   trashSubscribe: "fork.trash.subscribe",
   trashRestore: "fork.trash.restore",
   trashDelete: "fork.trash.delete",
+  filesCreate: "fork.files.create",
+  filesMove: "fork.files.move",
+  filesDelete: "fork.files.delete",
+  deletedFilesSubscribe: "fork.deletedFiles.subscribe",
+  deletedFilesRestore: "fork.deletedFiles.restore",
+  deletedFilesDelete: "fork.deletedFiles.delete",
+  uploadsStart: "fork.uploads.start",
+  uploadsCancel: "fork.uploads.cancel",
 } as const;
 
 /** The calls that stream, which a client subscribes to. */
@@ -68,7 +91,8 @@ export type ForkSubscriptionRpcTag =
   | typeof FORK_WS_METHODS.waitsSubscribe
   | typeof FORK_WS_METHODS.textsSubscribe
   | typeof FORK_WS_METHODS.sharesSubscribe
-  | typeof FORK_WS_METHODS.trashSubscribe;
+  | typeof FORK_WS_METHODS.trashSubscribe
+  | typeof FORK_WS_METHODS.deletedFilesSubscribe;
 
 /** The server could not read or write what a call of the fork needs. Its log has the cause. */
 export class ForkRequestError extends Schema.TaggedError<ForkRequestError>()("ForkRequestError", {
@@ -190,6 +214,54 @@ const WsForkTrashDeleteRpc = Rpc.make(FORK_WS_METHODS.trashDelete, {
   error: forkError,
 });
 
+const WsForkFilesCreateRpc = Rpc.make(FORK_WS_METHODS.filesCreate, {
+  payload: ForkFilesCreateInput,
+  success: ForkFilePlace,
+  error: forkError,
+});
+
+const WsForkFilesMoveRpc = Rpc.make(FORK_WS_METHODS.filesMove, {
+  payload: ForkFilesMoveInput,
+  success: ForkFilePlace,
+  error: forkError,
+});
+
+const WsForkFilesDeleteRpc = Rpc.make(FORK_WS_METHODS.filesDelete, {
+  payload: ForkFilesDeleteInput,
+  success: ForkFilesDeleteResult,
+  error: forkError,
+});
+
+const WsForkDeletedFilesSubscribeRpc = Rpc.make(FORK_WS_METHODS.deletedFilesSubscribe, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(ForkDeletedFile),
+  error: forkError,
+  stream: true,
+});
+
+const WsForkDeletedFilesRestoreRpc = Rpc.make(FORK_WS_METHODS.deletedFilesRestore, {
+  payload: ForkDeletedFilesInput,
+  success: ForkDeletedFilesRestoreResult,
+  error: forkError,
+});
+
+const WsForkDeletedFilesDeleteRpc = Rpc.make(FORK_WS_METHODS.deletedFilesDelete, {
+  payload: ForkDeletedFilesInput,
+  error: forkError,
+});
+
+/** The bytes themselves go to `FORK_UPLOAD_PATH`. */
+const WsForkUploadsStartRpc = Rpc.make(FORK_WS_METHODS.uploadsStart, {
+  payload: ForkUploadsStartInput,
+  success: ForkUploadsStartResult,
+  error: forkError,
+});
+
+const WsForkUploadsCancelRpc = Rpc.make(FORK_WS_METHODS.uploadsCancel, {
+  payload: ForkUploadsCancelInput,
+  error: forkError,
+});
+
 export const ForkWsRpcGroup = RpcGroup.make(
   WsForkSettingsSubscribeRpc,
   WsForkSettingsUpdateRpc,
@@ -209,6 +281,14 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsForkTrashSubscribeRpc,
   WsForkTrashRestoreRpc,
   WsForkTrashDeleteRpc,
+  WsForkFilesCreateRpc,
+  WsForkFilesMoveRpc,
+  WsForkFilesDeleteRpc,
+  WsForkDeletedFilesSubscribeRpc,
+  WsForkDeletedFilesRestoreRpc,
+  WsForkDeletedFilesDeleteRpc,
+  WsForkUploadsStartRpc,
+  WsForkUploadsCancelRpc,
 );
 
 /** The fork's part of `CLIENT_GUARDED_RPC_SCOPES`: calls that a client offers only with the scope. */
@@ -222,6 +302,13 @@ export const FORK_CLIENT_GUARDED_RPC_SCOPES = {
   [FORK_WS_METHODS.pushRegister]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.trashRestore]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.trashDelete]: AuthOrchestrationOperateScope,
+  [FORK_WS_METHODS.filesCreate]: AuthFilesystemWriteScope,
+  [FORK_WS_METHODS.filesMove]: AuthFilesystemWriteScope,
+  [FORK_WS_METHODS.filesDelete]: AuthFilesystemWriteScope,
+  [FORK_WS_METHODS.deletedFilesRestore]: AuthFilesystemWriteScope,
+  [FORK_WS_METHODS.deletedFilesDelete]: AuthFilesystemWriteScope,
+  [FORK_WS_METHODS.uploadsStart]: AuthFilesystemWriteScope,
+  [FORK_WS_METHODS.uploadsCancel]: AuthFilesystemWriteScope,
   // Whoever sees the links can hand them on, so the list needs the same right as making them.
   [FORK_WS_METHODS.sharesSubscribe]: AuthAccessWriteScope,
   [FORK_WS_METHODS.sharesCreate]: AuthAccessWriteScope,
@@ -236,6 +323,7 @@ export const FORK_RPC_READ_SCOPES = {
   [FORK_WS_METHODS.waitsSubscribe]: AuthOrchestrationReadScope,
   [FORK_WS_METHODS.textsSubscribe]: AuthOrchestrationReadScope,
   [FORK_WS_METHODS.trashSubscribe]: AuthOrchestrationReadScope,
+  [FORK_WS_METHODS.deletedFilesSubscribe]: AuthFilesystemReadScope,
 } as const;
 
 /** The label of the fork's calls in traces and metrics. */

@@ -1,7 +1,4 @@
-/**
- * Takes what phones post, such as an answer from a notification. Anybody can reach the route, so a
- * post counts only when the key of a registered phone encrypted it.
- */
+import { FORK_UPLOAD_PATH, ForkUploadState } from "@t3tools/contracts/fork/files";
 import {
   FORK_PUSH_POST_PATH,
   ForkPushPost,
@@ -19,6 +16,7 @@ import * as Schema from "effect/Schema";
 
 import { ForkPush } from "./ForkPush.ts";
 import { ForkRuntime } from "./ForkRuntime.ts";
+import { ForkUploads } from "./ForkUploads.ts";
 
 /** Room for a long typed answer. */
 const BODY_MAX_BYTES = 128 * 1024;
@@ -29,7 +27,11 @@ const respond = HttpServerResponse.schemaJson(ForkPushPostResult);
 /** 410 and not 404, which a tunnel also answers while the server is down. */
 const nobody = (status: 400 | 410) => HttpServerResponse.empty({ status, headers: NO_STORE });
 
-export const layer = Layer.unwrap(
+/**
+ * Takes what phones post, such as an answer from a notification. Anybody can reach the route, so a
+ * post counts only when the key of a registered phone encrypted it.
+ */
+const layerPushPosts = Layer.unwrap(
   Effect.gen(function* () {
     const runtime = yield* Effect.serviceOption(ForkRuntime);
     return HttpRouter.add(
@@ -55,3 +57,29 @@ export const layer = Layer.unwrap(
     );
   }),
 );
+
+const respondState = HttpServerResponse.schemaJson(ForkUploadState);
+
+/** Takes the pieces of an upload, and says how far it is. The id in the address is the only key. */
+const uploadRoute = (method: "GET" | "POST") =>
+  HttpRouter.add(
+    method,
+    `${FORK_UPLOAD_PATH}:id`,
+    Effect.gen(function* () {
+      const uploads = yield* Effect.serviceOption(ForkUploads);
+      if (Option.isNone(uploads)) return nobody(410);
+      const { id = "" } = yield* HttpRouter.params;
+      const { stream, url } = yield* HttpServerRequest.HttpServerRequest;
+      const offset = Number(new URLSearchParams(url.split("?")[1]).get("offset"));
+      if (!Number.isSafeInteger(offset) || offset < 0) return nobody(400);
+      const state = yield* method === "GET"
+        ? uploads.value.state(id)
+        : uploads.value.receive(id, offset, stream);
+      return state === null
+        ? nobody(410)
+        : yield* Effect.orDie(respondState(state, { headers: NO_STORE }));
+    }),
+    { redactedParams: ["id"] },
+  );
+
+export const layer = Layer.mergeAll(layerPushPosts, uploadRoute("GET"), uploadRoute("POST"));

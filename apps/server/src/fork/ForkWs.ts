@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import type { OrchestratorV2DispatchResult } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ForkAccounts from "./ForkAccounts.ts";
+import * as ForkFiles from "./ForkFiles.ts";
 import * as ForkPush from "./ForkPush.ts";
 import * as ForkRuntime from "./ForkRuntime.ts";
 import * as ForkSettings from "./ForkSettings.ts";
@@ -21,6 +22,7 @@ import * as ForkShares from "./ForkShares.ts";
 import * as ForkTexts from "./ForkTexts.ts";
 import * as ForkThreadRules from "./ForkThreadRules.ts";
 import * as ForkTrash from "./ForkTrash.ts";
+import * as ForkUploads from "./ForkUploads.ts";
 import * as ForkWaits from "./ForkWaits.ts";
 
 export type ForkWsRpcTag = RpcGroup.Rpcs<typeof ForkWsRpcGroup>["_tag"];
@@ -66,14 +68,22 @@ export const layer = (sessionId: AuthSessionId) =>
   ForkWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const runtime = yield* Effect.serviceOption(ForkRuntime.ForkRuntime);
+      const files = yield* Effect.serviceOption(ForkFiles.ForkFiles);
+      const uploads = yield* Effect.serviceOption(ForkUploads.ForkUploads);
       const services = Effect.fnUntraced(function* (method: ForkWsRpcTag) {
-        if (Option.isSome(runtime)) return runtime.value;
+        if (Option.isSome(runtime) && Option.isSome(files) && Option.isSome(uploads)) {
+          return runtime.value.pipe(
+            Context.add(ForkFiles.ForkFiles, files.value),
+            Context.add(ForkUploads.ForkUploads, uploads.value),
+          );
+        }
         return yield* new ForkRequestError({ method, message: "The fork is not running here." });
       });
+      type Services = ForkRuntime.ForkServices | ForkFiles.ForkFiles | ForkUploads.ForkUploads;
       /** Runs a handler with the fork's services, and names the call in the error a client gets. */
       const run = <A, E extends { readonly message: string }>(
         method: ForkWsRpcTag,
-        effect: Effect.Effect<A, E, ForkRuntime.ForkServices>,
+        effect: Effect.Effect<A, E, Services>,
       ) =>
         Effect.flatMap(services(method), (context) =>
           effect.pipe(
@@ -84,7 +94,7 @@ export const layer = (sessionId: AuthSessionId) =>
         );
       const stream = <A>(
         method: ForkWsRpcTag,
-        open: Effect.Effect<Stream.Stream<A>, never, ForkRuntime.ForkServices>,
+        open: Effect.Effect<Stream.Stream<A>, never, Services>,
       ) =>
         Stream.unwrap(Effect.flatMap(services(method), (context) => Effect.provide(open, context)));
 
@@ -178,6 +188,46 @@ export const layer = (sessionId: AuthSessionId) =>
           run(
             FORK_WS_METHODS.trashDelete,
             Effect.flatMap(ForkTrash.ForkTrash, ({ deleteNow }) => deleteNow(threadIds)),
+          ),
+        [FORK_WS_METHODS.filesCreate]: (input) =>
+          run(
+            FORK_WS_METHODS.filesCreate,
+            ForkFiles.ForkFiles.use(({ create }) => create(input)),
+          ),
+        [FORK_WS_METHODS.filesMove]: (input) =>
+          run(
+            FORK_WS_METHODS.filesMove,
+            ForkFiles.ForkFiles.use(({ move }) => move(input)),
+          ),
+        [FORK_WS_METHODS.filesDelete]: (input) =>
+          run(
+            FORK_WS_METHODS.filesDelete,
+            ForkFiles.ForkFiles.use(({ remove }) => remove(input)),
+          ),
+        [FORK_WS_METHODS.deletedFilesSubscribe]: () =>
+          stream(
+            FORK_WS_METHODS.deletedFilesSubscribe,
+            Effect.map(ForkFiles.ForkFiles, ({ deleted }) => deleted),
+          ),
+        [FORK_WS_METHODS.deletedFilesRestore]: ({ ids }) =>
+          run(
+            FORK_WS_METHODS.deletedFilesRestore,
+            ForkFiles.ForkFiles.use(({ restore }) => restore(ids)),
+          ),
+        [FORK_WS_METHODS.deletedFilesDelete]: ({ ids }) =>
+          run(
+            FORK_WS_METHODS.deletedFilesDelete,
+            ForkFiles.ForkFiles.use(({ deleteNow }) => deleteNow(ids)),
+          ),
+        [FORK_WS_METHODS.uploadsStart]: (input) =>
+          run(
+            FORK_WS_METHODS.uploadsStart,
+            ForkUploads.ForkUploads.use(({ start }) => start(input)),
+          ),
+        [FORK_WS_METHODS.uploadsCancel]: ({ ids }) =>
+          run(
+            FORK_WS_METHODS.uploadsCancel,
+            ForkUploads.ForkUploads.use(({ cancel }) => cancel(ids)),
           ),
       });
     }),
