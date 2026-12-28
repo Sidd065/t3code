@@ -59,7 +59,7 @@ This needs a machine with an address, see above. Open the thread's menu, choose 
 - **Messages only** shows what you and the agent wrote, plans, questions with their answers, and the names of files you attached. **Everything** also shows the agent's thoughts, commands and their output.
 - Guests' messages wait in the thread until you send or dismiss them. A link can also pass them **straight to the agent**, as long as the thread runs on OpenRouter or on a server of your own. On any other account they wait for you again, because Anthropic and OpenAI do not allow sharing one.
 - An agent does what a message says, with the rights that the thread has. Send on only what you would write yourself, and give a link without your yes only to people you trust with the machine.
-- A link ends at the time you chose, when you revoke it, and when you archive or delete the thread.
+- A link ends at the time you chose, when you revoke it, and when you delete the thread. While the thread is archived, guests can only read.
 
 T3 Code's page about guest links does not apply here.
 
