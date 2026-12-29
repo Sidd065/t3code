@@ -440,7 +440,7 @@ export function runOutcome(
 }
 
 /** The run whose continuation carries a provider thread's lost background work. */
-export function latestStartedRun(
+function latestStartedRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
   providerThreadId: OrchestrationV2Run["providerThreadId"],
 ): OrchestrationV2Run | undefined {
