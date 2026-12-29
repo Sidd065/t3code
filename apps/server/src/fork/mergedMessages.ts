@@ -54,6 +54,7 @@ export function mergedMessages(
   pair((entry, other) => isNear(entry, other) && entry.words.includes(other.words));
 
   const added: Array<ImportedHistoryMessage> = [];
+  const files = new Map<Entry, Pick<ImportedHistoryMessage, "attachments">>();
   let next = Infinity;
   for (const other of backwards) {
     const { message } = other;
@@ -66,7 +67,10 @@ export function mergedMessages(
     next = Math.min(next, at);
     if (place === undefined) {
       added.push({ ...message, createdAt: DateTime.formatIso(DateTime.makeUnsafe(at)) });
+    } else if (message.attachments) {
+      files.set(place, { attachments: message.attachments });
     }
   }
-  return inOrder([...added.reverse(), ...own]);
+  const kept = entries.map((entry) => ({ ...entry.message, ...files.get(entry) }));
+  return inOrder([...added.reverse(), ...kept]);
 }

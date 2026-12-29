@@ -2,6 +2,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -10,6 +11,17 @@ import type { ImportedHistoryMessage } from "../orchestration-v2/importedHistory
 import { createTranscriptJsonSelector } from "../project/AgentSessionJson.ts";
 import { fromGuest } from "./conversationText.ts";
 import { createRecordReader } from "./recordReader.ts";
+
+/** Something that was attached to a message, by its address in agentc. */
+export interface AgentcFile {
+  readonly uri: string;
+  readonly name: string;
+  readonly mimeType: string;
+}
+
+export interface AgentcMessage extends ImportedHistoryMessage {
+  readonly files?: ReadonlyArray<AgentcFile>;
+}
 
 export interface AgentcThread {
   readonly id: string;
@@ -27,9 +39,9 @@ export interface AgentcThread {
   readonly effort: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
-  readonly messages: ReadonlyArray<ImportedHistoryMessage>;
-  /** Questions beside the conversation, which the agent itself never saw. */
-  readonly sideQuestions: ReadonlyArray<ImportedHistoryMessage>;
+  readonly messages: ReadonlyArray<AgentcMessage>;
+  /** What was asked and answered in other ways: side questions of the owner, cards of the agent. */
+  readonly questions: ReadonlyArray<ImportedHistoryMessage>;
   readonly note: string;
   /** What was typed or queued and not sent yet. */
   readonly unsent: string;
@@ -88,6 +100,14 @@ const SavedThread = Schema.Struct({
         text: OptionalText,
         state: OptionalText,
         from: OptionalText,
+        blocks: Schema.optional(
+          Schema.NullOr(
+            Schema.Array(
+              Schema.Struct({ uri: OptionalText, name: OptionalText, mime: OptionalText }),
+            ),
+          ),
+        ),
+        perm: Schema.optional(Schema.Unknown),
       }),
     ),
   ),
@@ -96,18 +116,41 @@ type SavedThread = typeof SavedThread.Type;
 const selectSaved = createTranscriptJsonSelector(SavedThread);
 const decodeSaved = Schema.decodeUnknownEffect(SavedThread);
 
+/** A card with questions of the agent, or with its plan. */
+const Card = Schema.Struct({
+  chosen: OptionalText,
+  input: Schema.Struct({
+    plan: OptionalText,
+    questions: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          question: Schema.String,
+          options: Schema.Array(Schema.Struct({ label: Schema.String, description: OptionalText })),
+        }),
+      ),
+    ),
+  }),
+  answer: Schema.optional(
+    Schema.Struct({
+      answers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+      message: OptionalText,
+    }),
+  ),
+});
+const decodeCard = Schema.decodeUnknownOption(Card);
+
 const decodeProjects = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(Schema.Struct({ path: Schema.String }))),
 );
 
 const iso = (epochMillis: number) => DateTime.formatIso(DateTime.makeUnsafe(epochMillis));
 
-function messagesOf(items: SavedThread["items"]): ReadonlyArray<ImportedHistoryMessage> {
+function messagesOf(items: SavedThread["items"]): ReadonlyArray<AgentcMessage> {
   const said = (items ?? []).filter(
     ({ kind, text, state }) =>
       (kind === "user" || kind === "agent") && state !== "queued" && text?.trim(),
   );
-  return said.flatMap(({ kind, ts, text = "", state, from }, index) => {
+  return said.flatMap(({ kind, ts, text = "", state, from, blocks }, index) => {
     // A message that did not arrive was often sent once more.
     const again =
       state === "failed" &&
@@ -117,6 +160,9 @@ function messagesOf(items: SavedThread["items"]): ReadonlyArray<ImportedHistoryM
       role: kind === "user" ? "user" : "assistant",
       text: from ? fromGuest(from, text) : text,
       createdAt: iso(ts),
+      files: (blocks ?? []).flatMap(({ uri, name = "", mime = "" }) =>
+        uri ? [{ uri, name, mimeType: mime }] : [],
+      ),
     } as const;
   });
 }
@@ -128,6 +174,23 @@ const sideQuestionsOf = ({ asides = [] }: SavedThread["meta"]) =>
       ? [{ role: "assistant", text: answer, createdAt: iso(doneTs ?? ts + 1) } as const]
       : []),
   ]);
+
+const cardsIn = (items: SavedThread["items"]) =>
+  (items ?? []).flatMap(({ ts, perm }): ReadonlyArray<ImportedHistoryMessage> => {
+    const card = Option.getOrNull(decodeCard(perm));
+    if (card === null) return [];
+    const { chosen, input, answer: { answers = {}, message = "" } = {} } = card;
+    const asked = (input.questions ?? []).flatMap(({ question, options }) => {
+      const choices = options.map(({ label, description = "" }) => `- **${label}** ${description}`);
+      return [`${question}\n\n${choices.join("\n")}`, answers[question] ?? message];
+    });
+    // A question that was skipped decided nothing.
+    const said = input.plan ? [input.plan, message] : chosen === "answer" ? asked : [];
+    return said.flatMap((text, index) => {
+      const role = index % 2 === 0 ? "assistant" : "user";
+      return text.trim() ? [{ role, text: text.trim(), createdAt: iso(ts + index) }] : [];
+    });
+  });
 
 function whoGoesOn({ id, agent = "", wantModel = "", codexThreadId }: SavedThread["meta"]) {
   if (agent.startsWith("claude")) return { driver: "claudeAgent", nativeId: id } as const;
@@ -158,7 +221,7 @@ function threadOf({ meta, items }: SavedThread): AgentcThread | null {
     createdAt: iso(meta.createdAt),
     updatedAt: iso(meta.updatedAt),
     messages: messagesOf(items),
-    sideQuestions: sideQuestionsOf(meta),
+    questions: [...sideQuestionsOf(meta), ...cardsIn(items)],
     note: meta.note?.trim() ?? "",
     unsent: [...queued, meta.draft ?? ""]
       .map((text) => text.trim())

@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import type { ImportedHistoryMessage } from "../orchestration-v2/importedHistory.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
+import * as agentcFiles from "./agentcFiles.ts";
 import * as agentcThreads from "./agentcThreads.ts";
 import type { AgentcThread } from "./agentcThreads.ts";
 import { spokenMessages } from "./conversationText.ts";
@@ -81,7 +82,7 @@ export function withAgentc(
       Date.parse(old.createdAt) < Date.parse(conversation.createdAt)
         ? old.createdAt
         : conversation.createdAt,
-    messages: inOrder([...mergedMessages(own, theirs), ...old.sideQuestions]),
+    messages: inOrder([...mergedMessages(own, theirs), ...old.questions]),
     resumeAt: isRewound ? old.resumeAt : null,
     known: stateOf(old),
   };
@@ -118,6 +119,10 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
   const stateDir = path.join(env.XDG_STATE_HOME ?? path.join(homeDir, ".local", "state"), "agentc");
   const runtimeDir = env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 0}`;
   const socketPath = path.join(runtimeDir, "agentc", "agentc.sock");
+  const bringFiles = yield* agentcFiles.make(stateDir);
+
+  const placeOf = ({ id, driver, nativeId }: AgentcThread) =>
+    nativeId === null ? threadIdOf("agentc", id) : threadIdOf(driver, nativeId);
 
   /** Codex only opens what lies in its own folder. */
   const copyForCodex = Effect.fnUntraced(function* (threads: ReadonlyArray<AgentcThread>) {
@@ -173,7 +178,7 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
       title: thread.title,
       createdAt: thread.createdAt,
       updatedAt: thread.updatedAt,
-      messages: inOrder([...mergedMessages([], spokenIn(thread)), ...thread.sideQuestions]),
+      messages: inOrder([...mergedMessages([], spokenIn(thread)), ...thread.questions]),
       notice: isGone
         ? `The folder of this conversation is gone: ${folder}. It continues in ${project.workspaceRoot}.`
         : null,
@@ -182,8 +187,8 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
   });
 
   const finish = Effect.fnUntraced(function* (thread: AgentcThread) {
-    const { id, driver, nativeId, note, unsent, messages } = thread;
-    const threadId = nativeId === null ? threadIdOf("agentc", id) : threadIdOf(driver, nativeId);
+    const { note, unsent, messages } = thread;
+    const threadId = placeOf(thread);
     if ((yield* projections.findThread(threadId)) === null) {
       if (messages.length === 0 && note === "" && unsent === "") return;
       yield* writeText(thread, threadId);
@@ -224,8 +229,10 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
     }
     const threads: Array<AgentcThread> = [];
     for (const file of files) {
-      const thread = yield* attempt(path.basename(file), agentcThreads.readThread(file));
-      if (Option.isSome(thread) && thread.value !== null) threads.push(thread.value);
+      const read = yield* attempt(path.basename(file), agentcThreads.readThread(file));
+      const thread = Option.getOrNull(read);
+      if (thread === null) continue;
+      threads.push({ ...thread, messages: yield* bringFiles(placeOf(thread), thread.messages) });
     }
     yield* attempt("codex-home", copyForCodex(threads));
     const known = new Map(

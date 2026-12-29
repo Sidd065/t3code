@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -203,11 +204,29 @@ const machine = Effect.gen(function* () {
     Effect.provideService(HostProcess.Environment, { XDG_RUNTIME_DIR: home }),
   );
 
+  const { attachmentsDir } = Context.get(server, ServerConfig.ServerConfig);
+
   return {
+    home,
     folder,
     save,
     start,
     projections,
+    /** What the thread's messages carry, as the apps ask for it. */
+    filesOf: Effect.fnUntraced(function* (threadId: ThreadId) {
+      const records = yield* projections.getThreadRecords(threadId, ["messages", "turnItems"]);
+      const attached = records.messages.flatMap(({ attachments }) => attachments);
+      const shown = records.turnItems.flatMap((item) =>
+        item.type === "user_message" ? item.attachments : [],
+      );
+      expect(shown).toEqual(attached);
+      return yield* Effect.forEach(attached, ({ type, id, name }) => {
+        const file = resolveAttachmentPathById({ attachmentsDir, attachmentId: id });
+        return fs
+          .readFileString(file ?? "")
+          .pipe(Effect.map((contents) => `${type} ${name}: ${contents}`));
+      });
+    }),
     orchestrator: Context.get(server, Orchestrator.OrchestratorV2),
     messagesOf: (threadId: ThreadId) =>
       projections
@@ -325,15 +344,41 @@ it.effect("goes on where the owner went back to in agentc, unless something foll
   }).pipe(Effect.scoped, Effect.provide(layerFiles)),
 );
 
+/** How agentc keeps what the agent asked. */
+const card = (ts: number, chosen: string, answer: object) => ({
+  kind: "perm",
+  ts,
+  perm: {
+    chosen,
+    answer,
+    input: {
+      questions: [
+        {
+          question: "Which color?",
+          options: [
+            { label: "Red", description: "Like a brick" },
+            { label: "Blue", description: "Like the sea" },
+          ],
+        },
+        { question: "Which day?", options: [{ label: "Friday" }] },
+      ],
+    },
+  },
+});
+
 it.effect("takes over what only agentc knew, once", () =>
   Effect.gen(function* () {
-    const { folder, save, start, projections, messagesOf } = yield* machine;
+    const { home, folder, save, start, projections, messagesOf, filesOf } = yield* machine;
+    const agentc = ".local/state/agentc";
     const saved = (id: string, meta: object, items: ReadonlyArray<object>) =>
       save(
-        `.local/state/agentc/sessions/${id}.json`,
+        `${agentc}/sessions/${id}.json`,
         JSON.stringify({ meta: { id, cwd: folder, ...meta }, seq: 1, items }),
         minutesAgo(20),
       );
+    yield* save(`${agentc}/attachments/${CHAT}/1.png`, "a plan", minutesAgo(30));
+    yield* save(`${agentc}/attachments/${CHAT}/2.pdf`, "an offer", minutesAgo(27));
+    yield* save("work/notes.txt", "not attached, only named", minutesAgo(30));
     yield* save(
       `.claude/projects/work/${CHAT}.jsonl`,
       transcript(folder, [
@@ -364,7 +409,33 @@ it.effect("takes over what only agentc knew, once", () =>
         { kind: "agent", ts: minutesAgo(25), text: "Fixed." },
         { kind: "user", ts: minutesAgo(45), text: "Show it to Dana" },
         { kind: "agent", ts: minutesAgo(25), text: "Shown." },
-        { kind: "user", ts: minutesAgo(30), text: "Go on \nwith the build" },
+        card(minutesAgo(40), "answer", {
+          answers: { "Which day?": "Friday", "Which color?": "Blue, but dark" },
+        }),
+        card(minutesAgo(39), "deny", {}),
+        { kind: "perm", ts: minutesAgo(38), perm: { chosen: "allow", tool: "Bash" } },
+        {
+          kind: "perm",
+          ts: minutesAgo(37),
+          perm: {
+            input: { plan: "1. Paint it" },
+            answer: { message: "Sand first" },
+          },
+        },
+        {
+          kind: "user",
+          ts: minutesAgo(30),
+          text: "Go on \nwith the build",
+          blocks: [
+            { type: "image", uri: `att:${CHAT}/1.png`, name: "Plan.png", mime: "image/png" },
+            {
+              type: "link",
+              uri: `file://${folder}/notes.txt`,
+              name: "notes.txt",
+              mime: "text/plain",
+            },
+          ],
+        },
         { kind: "agent", ts: minutesAgo(29), text: "Fixed." },
         {
           kind: "user",
@@ -376,7 +447,21 @@ it.effect("takes over what only agentc knew, once", () =>
           ts: minutesAgo(27.5),
           text: '<agent-message from="a1">\nA report.\n</agent-message>',
         },
-        { kind: "user", ts: minutesAgo(27), text: "Show it to Dana", state: "failed" },
+        {
+          kind: "user",
+          ts: minutesAgo(27),
+          text: "Show it to Dana",
+          state: "failed",
+          blocks: [
+            { type: "image", uri: `att:${CHAT}/gone.png`, name: "gone.png", mime: "image/png" },
+            {
+              type: "link",
+              uri: `file://${home}/${agentc}/attachments/${CHAT}/2.pdf`,
+              name: "Offer for Dana.PDF",
+              mime: "application/pdf",
+            },
+          ],
+        },
       ],
     );
     const other = "01a2853e-0000-7000-8000-000000000001";
@@ -405,6 +490,12 @@ it.effect("takes over what only agentc knew, once", () =>
       "assistant: Fixed.",
       "user: Show it to Dana",
       "assistant: Shown.",
+      "assistant: Which color?\n\n- **Red** Like a brick\n- **Blue** Like the sea",
+      "user: Blue, but dark",
+      "assistant: Which day?\n\n- **Friday**",
+      "user: Friday",
+      "assistant: 1. Paint it",
+      "user: Sand first",
       "user: Go on\nwith the build\n\n/tmp/plan.md",
       "assistant: Fixed.",
       "user: From “Shop”, another Claude session:\n\nIt runs.",
@@ -413,6 +504,10 @@ it.effect("takes over what only agentc knew, once", () =>
       "assistant: An hour.",
     ];
     expect(yield* messagesOf(threadId)).toEqual(conversation);
+    expect(yield* filesOf(threadId)).toEqual([
+      "image Plan.png: a plan",
+      "file Offer for Dana.PDF: an offer",
+    ]);
     expect(yield* messagesOf(otherId)).toEqual([
       "user: Are you there?",
       "assistant: Yes.",
