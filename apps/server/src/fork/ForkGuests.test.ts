@@ -51,7 +51,7 @@ import * as ForkGuests from "./ForkGuests.ts";
 import * as ForkShares from "./ForkShares.ts";
 import * as ForkTrash from "./ForkTrash.ts";
 
-const CODEX = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
+const CODEX = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-made-up" };
 const OWN_SERVER = { instanceId: ProviderInstanceId.make("pi"), model: "own/model" };
 
 const accountOf = ({ instanceId, model }: ModelSelection, driver: string): ServerProvider => ({
@@ -505,17 +505,17 @@ it.effect("a link for everything shows the work, but no word of the other guests
     yield* say(threadId, "first question");
     yield* work(threadId, HIDDEN);
     const anna = yield* joinLink(threadId, { shows: "everything" });
-    const ben = yield* joinLink(threadId, { shows: "everything" }, "Ben");
+    const ben = yield* joinLink(threadId, { shows: "everything" }, "Benjamin");
     const pages = [yield* openPage(anna.token), yield* openPage(ben.token)] as const;
     yield* keepsToThemself(threadId);
     yield* guests.submit(anna.token, { shareId: anna.id, text: "from Anna" }, []);
-    yield* guests.submit(ben.token, { shareId: ben.id, text: "from Ben" }, []);
+    yield* guests.submit(ben.token, { shareId: ben.id, text: "from Benjamin" }, []);
     const [seenByAnna, seenByBen] = [
       JSON.stringify(yield* pages[0].until(has("from Anna"))),
-      JSON.stringify(yield* pages[1].until(has("from Ben"))),
+      JSON.stringify(yield* pages[1].until(has("from Benjamin"))),
     ];
     assert.include(seenByAnna, "cat hidden.txt");
-    assert.notInclude(seenByAnna, "Ben");
+    assert.notInclude(seenByAnna, "Benjamin");
     assert.notInclude(seenByBen, "Anna");
     for (const kept of ["hidden words", "hidden search", "hidden-branch", "/hidden/worktree"]) {
       assert.notInclude(seenByAnna, kept);
@@ -535,7 +535,7 @@ it.effect("a link for everything shows the work, but no word of the other guests
       ]),
       [
         ["from Anna", "pending", "Anna", anna.id],
-        ["from Ben", "pending", "Ben", ben.id],
+        ["from Benjamin", "pending", "Benjamin", ben.id],
       ],
     );
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
