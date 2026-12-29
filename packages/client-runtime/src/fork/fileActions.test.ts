@@ -100,7 +100,8 @@ function makeApp(names: ReadonlyArray<string>, answers: ReadonlyArray<TakenAnswe
 }
 
 it("deletes files at once with an undo, and asks before a folder and before a loss", async () => {
-  const names = ["a.txt", "docs", "stick/b.txt", "busy/c.txt"];
+  // On Linux a name can contain a backslash.
+  const names = ["a\\1.txt", "docs", "stick/b.txt", "busy/c.txt"];
   const { actions, asked, files, notices, registry, told } = makeApp(names, [false, true]);
   const changes = actions.changesAtom(root.environmentId);
   registry.mount(changes);
@@ -108,11 +109,11 @@ it("deletes files at once with an undo, and asks before a folder and before a lo
   expect(await actions.remove(root, [entry("docs", "directory")])).toEqual([]);
   expect([asked, told()]).toEqual([["Delete the folder “docs”?"], []]);
 
-  const chosen = [entry("a.txt"), entry("stick/b.txt"), entry("busy/c.txt")];
-  expect(await actions.remove(root, chosen)).toEqual([entry("a.txt"), entry("stick/b.txt")]);
+  const chosen = [entry("a\\1.txt"), entry("stick/b.txt"), entry("busy/c.txt")];
+  expect(await actions.remove(root, chosen)).toEqual([entry("a\\1.txt"), entry("stick/b.txt")]);
   expect(asked.at(-1)).toBe("Delete “b.txt” for good?");
   expect(told()).toEqual([
-    "Deleted “a.txt”",
+    "Deleted “a\\1.txt”",
     "Not deleted: “busy/c.txt” is in use.",
     "Deleted “b.txt”",
   ]);
@@ -120,7 +121,7 @@ it("deletes files at once with an undo, and asks before a folder and before a lo
 
   const { count: before } = registry.get(changes);
   notices[0]?.undo?.();
-  await expect.poll(() => [...files]).toEqual(["docs", "busy/c.txt", "a.txt"]);
+  await expect.poll(() => [...files]).toEqual(["docs", "busy/c.txt", "a\\1.txt"]);
   await expect.poll(() => registry.get(changes).count).toBe(before + 1);
 });
 

@@ -2,12 +2,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { FilesRoot } from "@t3tools/client-runtime/fork/fileCalls";
-import type { FileEntry } from "@t3tools/client-runtime/fork/files";
+import { type FileEntry, nameOf } from "@t3tools/client-runtime/fork/files";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { fileBasename } from "@t3tools/shared/path";
 import { cloneElement, type ReactElement, useState } from "react";
 import type { PressableProps } from "react-native";
 
@@ -95,7 +94,7 @@ export const chatItems = (panel: FilePanel, path: string): ReadonlyArray<Item> =
       `${leadingBoundary(target.text, target.start)}${link} `,
       target,
     );
-    const title = `“${fileBasename(path)}” is in your message`;
+    const title = `“${nameOf(path)}” is in your message`;
     tellAboutFile({ title, detail: null, isError: false });
   };
   return [{ id: "fork-add-to-chat", title: "Add to chat", icon: "text.bubble", onPress: add }];
@@ -185,7 +184,7 @@ function RowMenu({
     <Menu
       key={menuCount}
       actions={menuActionsFromAppBarItems(items)}
-      title={fileBasename(path)}
+      title={nameOf(path)}
       shouldOpenOnLongPress
       onPressAction={({ nativeEvent }) => findAppBarMenuItem(items, nativeEvent.event)?.onPress()}
     >

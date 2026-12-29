@@ -3,7 +3,6 @@
  * machine says how far it is, and the upload continues from that point.
  */
 import { FORK_UPLOAD_PATH, ForkUploadState } from "@t3tools/contracts/fork/files";
-import { fileBasename } from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -12,6 +11,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import { resolveAssetUrl } from "../state/assetUrlMinter.ts";
+import { nameOf } from "./files.ts";
 
 /** So many files go up at the same time. */
 const AT_ONCE = 4;
@@ -91,13 +91,12 @@ export class UploadError extends Schema.TaggedError<UploadError>()("UploadError"
       case "read":
         return unreadableText(this.what);
       case "blocked":
-        return `“${fileBasename(this.what)}” was blocked on the way to the machine (${String(this.cause)}).`;
+        return `“${nameOf(this.what)}” was blocked on the way to the machine (${String(this.cause)}).`;
     }
   }
 }
 
-export const unreadableText = (path: string) =>
-  `“${fileBasename(path)}” cannot be read on this device.`;
+export const unreadableText = (path: string) => `“${nameOf(path)}” cannot be read on this device.`;
 
 const decode = Schema.decodeUnknownEffect(ForkUploadState);
 const isOver = ({ path, refused }: ForkUploadState) => path !== undefined || refused !== undefined;

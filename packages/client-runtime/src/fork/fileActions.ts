@@ -1,7 +1,6 @@
 /** What a person does with the files of a machine: the same steps, questions and notices on every device. */
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ForkFileKind } from "@t3tools/contracts/fork/files";
-import { fileBasename } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
 
 import {
@@ -23,6 +22,7 @@ import {
   forGoodQuestion,
   MOVE_HINT,
   NAME_HINT,
+  nameOf,
   placeOf,
 } from "./files.ts";
 import { createUploads } from "./uploads.ts";
@@ -99,7 +99,7 @@ export function createFileActions(app: FilesApp) {
       onDone,
     }: { readonly check?: () => string | null; readonly onDone?: (to: string) => void } = {},
   ) => {
-    const name = fileBasename(path);
+    const name = nameOf(path);
     const ending = name.lastIndexOf(".");
     app.askForName({
       title: `Rename “${name}”`,

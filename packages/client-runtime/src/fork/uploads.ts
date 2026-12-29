@@ -5,7 +5,6 @@ import {
   type ForkUploadsStartInput,
   type ForkUploadsStartResult,
 } from "@t3tools/contracts/fork/files";
-import { fileBasename } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Atom from "effect/reactivity/Atom";
@@ -13,6 +12,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { callWith, type FileNews, type FilesApp, type FilesRoot } from "./fileCalls.ts";
 import {
   GIT_LEFT_OUT,
+  nameOf,
   pathIn,
   takenQuestion,
   uploadOverText,
@@ -142,7 +142,7 @@ export function createUploads(
         const again = yield* start([file], answers.get(file) ?? "ask");
         const [upload] = again.uploads;
         if (upload !== undefined) return { id: upload.id };
-        const isTaken = `“${fileBasename(file.path)}” already exists.`;
+        const isTaken = `“${nameOf(file.path)}” already exists.`;
         return { refused: again.refused[0]?.message ?? isTaken };
       });
       const sent = yield* sendFiles({ target, uploads, startAgain, onProgress: showProgress });

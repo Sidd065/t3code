@@ -25,6 +25,9 @@ export interface FileEntry {
 
 const LISTED = 5;
 
+/** The name of an entry. On Linux it can contain a `\\`, which `fileBasename` takes for the end of a folder. */
+export const nameOf = (path: string) => path.split("/").findLast((part) => part !== "") ?? path;
+
 /** The folder of an entry, and nothing for one at the top. */
 export const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
@@ -87,7 +90,7 @@ export function withOwnNames<File extends { readonly path: string }>(
   });
 }
 
-const quoted = (path: string) => `“${fileBasename(path)}”`;
+const quoted = (path: string) => `“${nameOf(path)}”`;
 const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
 const folders = (count: number) => `${count} ${count === 1 ? "folder" : "folders"}`;
 /** One by its name, several by their number. */
@@ -102,8 +105,7 @@ const named = (entries: ReadonlyArray<FileEntry>) => {
   ].join(" and ");
 };
 /** `top` is what the app calls the top folder. */
-export const folderName = (folder: string, top: string) =>
-  folder === "" ? top : fileBasename(folder);
+export const folderName = (folder: string, top: string) => (folder === "" ? top : nameOf(folder));
 
 /** What to ask before a deletion. Files alone need no question, because an undo brings them back. */
 export const deletionQuestion = (entries: ReadonlyArray<FileEntry>): FileQuestion | null =>
@@ -211,7 +213,7 @@ export const deletedFileTerms = (
 
 /** Says where it is, because another file can have the old name by now. */
 export const restoredFileText = (path: string) =>
-  `${quoted(path)} is back in ${fileBasename(folderOf(path))}`;
+  `“${fileBasename(path)}” is back in ${fileBasename(folderOf(path))}`;
 
 /** The deleted files of several machines in one list, the last one first. */
 export const deletedFiles = (machines: ReadonlyArray<TrashMachine>) =>

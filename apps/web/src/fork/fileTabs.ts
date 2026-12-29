@@ -1,10 +1,9 @@
 /** Keeps open tabs in step with the files that somebody makes, renames or deletes. */
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { FileNews, FilesRoot } from "@t3tools/client-runtime/fork/fileCalls";
-import { isIn, movedPath } from "@t3tools/client-runtime/fork/files";
+import { isIn, movedPath, nameOf } from "@t3tools/client-runtime/fork/files";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { fileBasename } from "@t3tools/shared/path";
 
 import { unsavedProjectFiles } from "../components/files/projectFilesQueryState";
 import { type RightPanelSurface, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
@@ -22,9 +21,7 @@ export function unsavedText({ environmentId, cwd }: FilesRoot, entryPath: string
   const unsaved = unsavedProjectFiles(environmentId, cwd)
     .map(projectEntryPath)
     .find((path) => isIn(path, entryPath));
-  return unsaved === undefined
-    ? null
-    : `“${fileBasename(unsaved)}” has changes that are not saved yet.`;
+  return unsaved === undefined ? null : `“${nameOf(unsaved)}” has changes that are not saved yet.`;
 }
 
 /** In the thread where the person made the file, also when another one is in front by now. */
