@@ -54,7 +54,10 @@ export function createAllThreadsAtom({
 }: {
   readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, unknown>>;
   readonly threadFamilies: Pick<ThreadFamilies, "mountRows">;
-  readonly olderSettledThreads: Pick<OlderSettledThreads, "pageRowsAtom" | "rowsKey">;
+  readonly olderSettledThreads: Pick<
+    OlderSettledThreads,
+    "pageRowsAtom" | "rowsKey" | "autoRetryPagesAtom"
+  >;
 }) {
   const machineAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -62,6 +65,9 @@ export function createAllThreadsAtom({
       const key = olderSettledThreads.rowsKey(scope, ALL_PAGES);
       const rows = olderSettledThreads.pageRowsAtom(scope, ALL_PAGES);
       get.addFinalizer(threadFamilies.mountRows(get.registry, environmentId, key, rows));
+
+      // Accounts has no shelf retry button.
+      get.mount(olderSettledThreads.autoRetryPagesAtom(scope, ALL_PAGES));
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`fork:all-threads:${environmentId}`)),
   );
   return Atom.make((get) => {

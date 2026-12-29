@@ -30,9 +30,11 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { createAllThreadsAtom } from "../fork/olderThreads.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
+import { createThreadFamilyAtoms } from "./threadFamilies.ts";
 import { applyShellStreamEvent, type ShellStreamEvent } from "./shellReducer.ts";
 import {
   createOlderSettledThreadAtoms,
@@ -288,6 +290,7 @@ const makeAtoms = Effect.fn(function* () {
     replies,
     requests,
     requestLog,
+    threadFamilies: createThreadFamilyAtoms(runtime, () => shellState),
     atoms: createOlderSettledThreadAtoms(runtime, () => shellState),
     registry,
     setShell: (state: Partial<EnvironmentShellState>) =>
@@ -413,6 +416,61 @@ describe("createOlderSettledThreadAtoms", () => {
       const retried = yield* until(onePage, (pages) => pages.status === "ready");
       expect(retried.reads).toHaveLength(1);
       expect(retried.frontier).toBeNull();
+    }),
+  );
+
+  it.effect("Accounts retries only the failed page and merges the remaining threads", () =>
+    Effect.gen(function* () {
+      const { replies, requests, atoms, threadFamilies, registry, setShell, until } =
+        yield* makeAtoms();
+      const full = Array.from({ length: 25 }, (_, index) =>
+        row(`old-${index}`, { settledDay: 40 - index }),
+      );
+      setShell({
+        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 26 }),
+        generation: 1,
+      });
+      const all = createAllThreadsAtom({
+        presentationsAtom: Atom.make(new Map([[environmentId, {}]])),
+        threadFamilies,
+        olderSettledThreads: atoms,
+      });
+      const merged = threadFamilies.snapshotAtom(environmentId);
+      registry.mount(merged);
+      registry.mount(all);
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ snapshotSequence: 3, threads: full, counts: [] }),
+      );
+      yield* until(merged, (snapshot) => snapshot?.threads.length === 26);
+      const pages = atoms.pagesAtom({ environmentId, projectIds: null }, 2);
+      registry.mount(pages);
+      const failure = Effect.fail(
+        new OrchestrationV2GetShellSnapshotError({ message: "read failed" }),
+      );
+      yield* Queue.offer(replies, failure);
+      yield* until(pages, (value) => value.status === "failed");
+      expect(requests).toHaveLength(2);
+      yield* TestClock.adjust("1 second");
+      expect(registry.get(pages).status).toBe("pending");
+
+      yield* Queue.offer(replies, failure);
+      yield* until(pages, (value) => value.status === "failed");
+      yield* TestClock.adjust("1 second");
+      expect(registry.get(pages).status).toBe("failed");
+      yield* TestClock.adjust("1 second");
+      expect(registry.get(pages).status).toBe("pending");
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({
+          snapshotSequence: 3,
+          threads: [row("oldest", { settledDay: 10 })],
+          counts: [],
+        }),
+      );
+      const result = yield* until(merged, (snapshot) => snapshot?.threads.length === 27);
+      expect(result?.threads.at(-1)?.id).toBe("oldest");
+      expect(requests.slice(2)).toEqual([requests[1], requests[1]]);
     }),
   );
 

@@ -497,6 +497,25 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     );
   };
 
+  const autoRetryPagesAtom = (scope: OlderSettledScope, pages: number) => {
+    const currentPages = pagesAtom(pagesKey(scope, pages));
+    let loaded = 0;
+    let delay = 1_000;
+    return runtime
+      .atom((get) => {
+        const { status, reads } = get(currentPages);
+        if (reads.length !== loaded || status === "ready") delay = 1_000;
+        loaded = reads.length;
+        if (status !== "failed") return Effect.void;
+        return Effect.gen(function* () {
+          yield* Effect.sleep(delay);
+          delay = Math.min(delay * 2, 60_000);
+          retryPages(get.registry, scope, pages);
+        });
+      })
+      .pipe(Atom.setIdleTTL(0));
+  };
+
   return {
     /** The environment's cut and current counts, or null when its shell keeps every settled thread. */
     olderSettledAtom,
@@ -510,6 +529,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         ),
       ),
     retryPages,
+    autoRetryPagesAtom,
     /** The first `pages` pages below the cut for one scope, read in order. */
     pagesAtom: (scope: OlderSettledScope, pages: number) => pagesAtom(pagesKey(scope, pages)),
     /** Their rows, for `createThreadFamilyAtoms(...).mountRows`, under `rowsKey`. */
