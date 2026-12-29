@@ -225,7 +225,7 @@ export const hasActiveWork = Effect.gen(function* () {
  * Whether a provider CLI may be in use: a run, including one waiting on a person, or background
  * work. Unlike keep-awake, a pull request watch does not count.
  */
-export const hasProviderWork = Effect.gen(function* () {
+const providerBusy = Effect.fn("KeepAwake.providerBusy")(function* (includeBackground: boolean) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly active: number }>`
     SELECT (
@@ -236,11 +236,15 @@ export const hasProviderWork = Effect.gen(function* () {
           AND NOT (status = 'queued' AND json_valid(payload_json)
             AND json_extract(payload_json, '$.queueHeld') IS 1)
       )
-      OR ${pendingBackgroundWork(sql)}
+      ${includeBackground ? sql`OR ${pendingBackgroundWork(sql)}` : sql.literal("")}
     ) AS active
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0]?.active === 1;
 });
+
+export const hasProviderWork = providerBusy(true);
+// Server updates inspect commands separately. A wakeup keeps the machine awake but can be restored.
+export const hasProviderRuns = providerBusy(false);
 
 /** Whether this server has active work, read again on every event that can change it. */
 export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (

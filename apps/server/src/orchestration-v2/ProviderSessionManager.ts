@@ -88,7 +88,8 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
-  latestStartedRun,
+  lostWorkRecipient,
+  workAfterHandoff,
   mergeRestartCancelledBackgroundWork,
 } from "./RestartBackgroundNote.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
@@ -1546,6 +1547,7 @@ export const layerWithOptions = (
               {
                 id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
                 type: "provider-thread.updated",
+                cleanup: true,
                 threadId,
                 driver: providerThread.driver,
                 providerInstanceId: providerThread.providerInstanceId,
@@ -1767,10 +1769,10 @@ export const layerWithOptions = (
           ];
           const workByRun = new Map<RunId, { run: OrchestrationV2Run; work: Array<Work> }>();
           for (const { providerThreadId, work } of lost) {
-            const run = latestStartedRun(runs, providerThreadId);
+            const run = lostWorkRecipient(runs, providerThreadId);
             if (run === undefined) continue;
             const entry = workByRun.get(run.id) ?? { run, work: [] };
-            entry.work.push(work);
+            entry.work.push(workAfterHandoff(work, providerThreadId, run));
             workByRun.set(run.id, entry);
           }
           if (workByRun.size === 0) return;

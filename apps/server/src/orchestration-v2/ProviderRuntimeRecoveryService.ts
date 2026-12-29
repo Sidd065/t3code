@@ -47,7 +47,8 @@ import {
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
   mergeRestartCancelledBackgroundWork,
-  latestStartedRun,
+  lostWorkRecipient,
+  workAfterHandoff,
   neverStarted,
 } from "./RestartBackgroundNote.ts";
 
@@ -407,10 +408,10 @@ export const make = Effect.gen(function* () {
           rosterTask?.awaited === true ? { ...work, awaited: true } : work,
         );
         if (nativeId != null) {
-          cancelledBackgroundNativeIds.add(nativeId);
+          cancelledBackgroundNativeIds.add(`${awaitingId}:${nativeId}`);
         }
         if (rosterTask !== undefined) {
-          cancelledBackgroundNativeIds.add(rosterTask.taskId);
+          cancelledBackgroundNativeIds.add(`${awaitingId}:${rosterTask.taskId}`);
         }
       };
       const unstartedRuns = runs.filter(
@@ -1104,12 +1105,12 @@ export const make = Effect.gen(function* () {
           for (const task of providerThread.pendingBackgroundTasks ?? []) {
             // A subagent already recorded covers the shells it started.
             if (
-              cancelledBackgroundNativeIds.has(task.taskId) ||
+              cancelledBackgroundNativeIds.has(`${providerThread.id}:${task.taskId}`) ||
               (task.parentTaskId !== undefined &&
-                cancelledBackgroundNativeIds.has(task.parentTaskId))
+                cancelledBackgroundNativeIds.has(`${providerThread.id}:${task.parentTaskId}`))
             )
               continue;
-            cancelledBackgroundNativeIds.add(task.taskId);
+            cancelledBackgroundNativeIds.add(`${providerThread.id}:${task.taskId}`);
             recordCancelledBackgroundWork(providerThread.id, cancelledRosterTaskWork(task));
           }
         }
@@ -1149,9 +1150,18 @@ export const make = Effect.gen(function* () {
           },
         });
       }
+      const byRecipient = new Map<
+        (typeof projection.runs)[number],
+        Array<OrchestrationV2RestartCancelledBackgroundWork>
+      >();
       for (const [providerThreadId, work] of cancelledBackgroundWork) {
-        const noteRun = latestStartedRun(projection.runs, providerThreadId);
-        if (noteRun === undefined) continue;
+        const recipient = lostWorkRecipient(projection.runs, providerThreadId);
+        if (recipient === undefined) continue;
+        const group = byRecipient.get(recipient) ?? [];
+        for (const task of work) group.push(workAfterHandoff(task, providerThreadId, recipient));
+        byRecipient.set(recipient, group);
+      }
+      for (const [noteRun, work] of byRecipient) {
         // Use a separate event; stale run snapshots can overwrite intervening lifecycle changes.
         events.push({
           id: yield* allocateEventId(),

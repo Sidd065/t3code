@@ -1755,6 +1755,7 @@ export function applyToProjection(
       return {
         ...base,
         thread:
+          event.cleanup !== true &&
           event.payload.appThreadId === base.thread.id &&
           !isQueuedProviderThreadPlaceholder(event.payload)
             ? {
@@ -4033,6 +4034,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json
             `);
               if (
+                event.cleanup !== true &&
                 event.payload.appThreadId !== null &&
                 !isQueuedProviderThreadPlaceholder(event.payload)
               ) {
@@ -4051,7 +4053,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   const updatedThread = {
                     ...thread,
                     activeProviderThreadId: event.payload.id,
-                    updatedAt: event.cleanup === true ? thread.updatedAt : event.payload.updatedAt,
+                    updatedAt: event.payload.updatedAt,
                   };
                   const updatedThreadPayloadJson = yield* encodeThreadPayload(updatedThread);
                   writes.push(sql`
@@ -8894,6 +8896,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT latest.rowid FROM orchestration_v2_projection_runs AS latest
                   WHERE latest.thread_id = ${threadId}
                   ORDER BY latest.ordinal DESC LIMIT 1
+                )
+                UNION
+                -- An earlier provider's work must never cross a fresh context.
+                SELECT rowid FROM (
+                  SELECT rowid FROM orchestration_v2_projection_runs
+                    INDEXED BY orchestration_v2_projection_runs_turn_start_idx
+                  WHERE thread_id = ${threadId} AND ${turnStartExceptions}
+                    AND status NOT IN ('queued', 'rolled_back')
+                    AND CASE WHEN json_valid(payload_json) THEN
+                      json_extract(payload_json, '$.freshContext') = 1
+                      AND json_extract(payload_json, '$.startedAt') IS NOT NULL END
+                  ORDER BY ordinal DESC LIMIT 1
                 )
                 UNION
                 -- Retain the latest ended run for each provider thread with lost

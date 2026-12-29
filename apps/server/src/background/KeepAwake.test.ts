@@ -211,6 +211,13 @@ it.effect("a provider thread with background tasks still running keeps the machi
     ]);
     expect(yield* KeepAwake.hasActiveWork).toBe(false);
 
+    yield* insertProviderThread("wakeup", [
+      { kind: "background_task", taskId: "claude-scheduled-wakeup" },
+    ]);
+    expect(yield* KeepAwake.hasActiveWork).toBe(true);
+    expect(yield* KeepAwake.hasProviderRuns).toBe(false);
+    yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id = 'wakeup'`;
+
     // The turn has ended (no run), but a Claude background subagent is still running.
     yield* insertProviderThread("background-agent", [
       {
@@ -247,6 +254,7 @@ it.effect("only preparing, starting, and running runs keep the machine awake", (
       WHERE run_id = 'run-queued'`;
     expect(yield* KeepAwake.hasProviderWork).toBe(true);
 
+    expect(yield* KeepAwake.hasProviderRuns).toBe(true);
     yield* insertRun("run-waiting", 3, "waiting");
     expect(yield* KeepAwake.hasActiveWork).toBe(false);
 

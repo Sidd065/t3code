@@ -10,6 +10,7 @@ import {
   makeForkStory,
   opens,
   SCHEDULED_JOB,
+  selectionOf,
   works,
 } from "../testkit/ForkKit.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -39,7 +40,32 @@ describe("Fork: agents hear of the work in the background that they lost", () =>
     );
   });
 
-  it.effect("reports lost work after a completed after /compact", () => {
+  it.effect("counts work left on another provider and wakes the current agent once", () => {
+    const { story, background } = makeForkStory("left-claude");
+    const { codex } = story.providers;
+    const t = Thread.ref("left-claude");
+    return story(
+      Story.runningTurn(t, "start the import"),
+      background(t, "npm run import"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "go on here", { modelSelection: selectionOf("codex") })),
+      Story.turnStarts(t, /go on here/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.shell(t, (shell) =>
+        assert.deepEqual(
+          shell.pendingBackgroundTasks?.map(({ taskId }) => taskId),
+          ["task-0"],
+        ),
+      ),
+      Story.reconcile("startup"),
+      Story.turnStarts(t, /- shell: npm run import/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.reconcile("startup"),
+      Story.runs(t, ["completed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("reports lost work after /compact finishes", () => {
     const { story, background } = makeForkStory("compacted");
     const { first } = story.providers;
     const t = Thread.ref("compacted");

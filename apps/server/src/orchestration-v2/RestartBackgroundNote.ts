@@ -457,6 +457,37 @@ export function latestStartedRun(
   );
 }
 
+/** A handoff can leave a command running on the old provider. Its loss belongs to the
+ * conversation that continued, unless the user started a fresh context in between. */
+export function lostWorkRecipient(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  providerThreadId: OrchestrationV2Run["providerThreadId"],
+) {
+  const owner = latestStartedRun(runs, providerThreadId);
+  if (!owner) return;
+  let recipient = owner;
+  for (const run of runs) {
+    if (run.status === "queued" || run.status === "rolled_back" || neverStarted(run)) continue;
+    if (run.freshContext && run.ordinal > owner.ordinal) return owner;
+    if (run.providerThreadId !== null && runRanAfter(run, recipient)) recipient = run;
+  }
+  return recipient;
+}
+
+/** Native task ids are local to one session. A different agent cannot restore its cron list. */
+export function workAfterHandoff(
+  work: Work,
+  from: OrchestrationV2Run["providerThreadId"],
+  recipient: OrchestrationV2Run,
+): Work {
+  if (recipient.providerThreadId === from) return work;
+  return {
+    ...work,
+    ...(work.id === undefined ? {} : { id: `${from}:${work.id}` }),
+    label: `${work.label} (previous provider)`,
+  };
+}
+
 /** Unstarted runs have no lost work to continue, except prepared continuations carrying a source run. */
 export function neverStarted(
   run: Pick<OrchestrationV2Run, "startedAt" | "restartContinuationOfRunId">,

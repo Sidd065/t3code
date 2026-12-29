@@ -113,7 +113,7 @@ export const layer = Layer.effectDiscard(
       Effect.repeat(Schedule.spaced(CHECK_AGAIN)),
       Effect.delay(QUIET),
     );
-    const activeWork = yield* KeepAwake.activeWork(KeepAwake.hasProviderWork);
+    const activeWork = yield* KeepAwake.activeWork(KeepAwake.hasProviderRuns);
     yield* forkParked(
       activeWork.pipe(
         Stream.changes,

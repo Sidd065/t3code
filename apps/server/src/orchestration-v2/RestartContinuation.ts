@@ -25,6 +25,7 @@ import {
   isRestartContinuationSource,
   cancelledBeforeStart,
   isRestartNoteSource,
+  lostWorkRecipient,
   neverStarted,
   restartCancelledBackgroundWorkNote,
   restartContinuationBlockReason,
@@ -148,6 +149,26 @@ export function restartContinuationRun(
   if (restartContinuationBlocked(projection, run, now, settled)) return;
   const liveTurnRequired = !preparedContinuation && !settled;
   if (projection.thread.providerInstanceId !== run.providerInstanceId) return;
+  if (
+    settled &&
+    projection.providerThreads.some(
+      (previous) =>
+        previous.id !== run.providerThreadId &&
+        previous.ownerNodeId === null &&
+        previous.appThreadId === projection.thread.id &&
+        previous.status !== "closed" &&
+        previous.status !== "archived" &&
+        hasOpenWork(projection, previous) &&
+        projection.providerSessions.some(
+          (session) =>
+            session.id === previous.providerSessionId &&
+            session.status !== "stopped" &&
+            session.status !== "error",
+        ) &&
+        lostWorkRecipient(projection.runs, previous.id)?.id === run.id,
+    )
+  )
+    return run;
   const providerThread = projection.providerThreads.find(
     (thread) => thread.id === run.providerThreadId,
   );

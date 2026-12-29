@@ -297,10 +297,12 @@ export function derivePendingBackgroundWork(input: {
 
   const byTaskId = new Map<string, PendingBackgroundWorkTask>();
 
+  // A handoff leaves busy sessions alive. Prefer the active session on a native id collision.
+  const active = input.providerThreads.find((thread) => thread.id === input.activeProviderThreadId);
   const providerThreads =
-    input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
+    active === undefined || input.providerThreads.length === 1
       ? input.providerThreads
-      : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
+      : [active, ...input.providerThreads.filter((thread) => thread !== active)];
 
   for (const providerThread of providerThreads) {
     for (const task of providerThread.pendingBackgroundTasks ?? []) {
