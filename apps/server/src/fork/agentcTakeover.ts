@@ -119,6 +119,7 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
     encode: encodeTakenOver,
   });
   const stateDir = path.join(env.XDG_STATE_HOME ?? path.join(homeDir, ".local", "state"), "agentc");
+  const settingsDir = path.join(env.XDG_CONFIG_HOME ?? path.join(homeDir, ".config"), "agentc");
   const runtimeDir = env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 0}`;
   const socketPath = path.join(runtimeDir, "agentc", "agentc.sock");
   const bringFiles = yield* agentcFiles.make(stateDir);
@@ -241,12 +242,19 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
     for (const folder of Option.getOrElse(projects, () => [])) {
       yield* attempt(folder, places.projectAt(folder));
     }
+    const read = yield* attempt("config.json", agentcThreads.readOwnModels(settingsDir));
+    const ownModels = Option.getOrElse(read, () => new Map<string, string>());
     const threads: Array<AgentcThread> = [];
     for (const file of files) {
-      const read = yield* attempt(path.basename(file), agentcThreads.readThread(file));
-      const thread = Option.getOrNull(read);
+      const thread = Option.getOrNull(
+        yield* attempt(path.basename(file), agentcThreads.readThread(file)),
+      );
       if (thread === null) continue;
-      threads.push({ ...thread, messages: yield* bringFiles(placeOf(thread), thread.messages) });
+      threads.push({
+        ...thread,
+        model: ownModels.get(thread.model ?? "") ?? thread.model,
+        messages: yield* bringFiles(placeOf(thread), thread.messages),
+      });
     }
     yield* attempt("codex-home", copyForCodex(threads));
     const known = new Map(

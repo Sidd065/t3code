@@ -143,6 +143,13 @@ const decodeProjects = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(Schema.Struct({ path: Schema.String }))),
 );
 
+const OwnServer = Schema.Struct({ slug: Schema.String, model: OptionalText });
+const decodeSettings = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ codexEndpoints: Schema.optional(Schema.NullOr(Schema.Array(OwnServer))) }),
+  ),
+);
+
 const iso = (epochMillis: number) => DateTime.formatIso(DateTime.makeUnsafe(epochMillis));
 
 function messagesOf(items: SavedThread["items"]): ReadonlyArray<AgentcMessage> {
@@ -262,12 +269,30 @@ export const listThreadFiles = Effect.fn("agentcThreads.listThreadFiles")(functi
   return names.filter((name) => name.endsWith(".json")).map((name) => path.join(folder, name));
 });
 
+const readOr = Effect.fnUntraced(function* (empty: string, folder: string, name: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const filePath = (yield* Path.Path).join(folder, name);
+  return (yield* fs.exists(filePath)) ? yield* fs.readFileString(filePath) : empty;
+});
+
 /** The folders that agentc had as projects. */
 export const readProjects = Effect.fn("agentcThreads.readProjects")(function* (stateDir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const projects = yield* fs
-    .readFileString(path.join(stateDir, "projects.json"))
-    .pipe(Effect.flatMap(decodeProjects));
+  const projects = yield* readOr("[]", stateDir, "projects.json").pipe(
+    Effect.flatMap(decodeProjects),
+  );
   return projects.map((project) => project.path);
+});
+
+/** What Pi calls the models of own servers. It takes the server's name for one, agentc had its own. */
+export const readOwnModels = Effect.fn("agentcThreads.readOwnModels")(function* (
+  settingsDir: string,
+) {
+  const { codexEndpoints } = yield* readOr("{}", settingsDir, "config.json").pipe(
+    Effect.flatMap(decodeSettings),
+  );
+  return new Map(
+    (codexEndpoints ?? []).flatMap(({ slug, model }) =>
+      model ? [[slug, `${slug.split("/")[0]}/${model}`]] : [],
+    ),
+  );
 });

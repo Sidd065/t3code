@@ -69,7 +69,11 @@ const transcript = (cwd: string, said: ReadonlyArray<Said>, sessionId = CHAT) =>
         uuid: entryAt(at),
         entrypoint: "cli",
         timestamp: DateTime.formatIso(DateTime.makeUnsafe(at)),
-        message: { role, content: [{ type: "text", text }] },
+        message: {
+          role,
+          content: [{ type: "text", text }],
+          ...(role === "assistant" && { model: "claude-old" }),
+        },
       }),
     )
     .join("\n");
@@ -261,7 +265,10 @@ const machineWith = Effect.fnUntraced(function* (accounts: ReadonlyArray<ServerP
   };
 });
 
-const machine = machineWith([]);
+const machine = machineWith([
+  accountOf("claudeAgent", "claude-old", "authenticated"),
+  accountOf("pi", "vendor/model-2", "authenticated"),
+]);
 
 const layerFiles = NodeServices.layer;
 
@@ -504,7 +511,7 @@ it.effect("takes over what only agentc knew, once", () =>
       other,
       {
         agent: "codex",
-        wantModel: "vendor/some-model",
+        wantModel: "vendor/the-model",
         title: "Another provider",
         createdAt: minutesAgo(60),
         updatedAt: minutesAgo(55),
@@ -525,6 +532,9 @@ it.effect("takes over what only agentc knew, once", () =>
         { kind: "user", ts: minutesAgo(56), text: "Hello from Sam", from: "Sam" },
       ],
     );
+
+    const codexEndpoints = [{ slug: "vendor/the-model", model: "model-2" }];
+    yield* save(".config/agentc/config.json", JSON.stringify({ codexEndpoints }), NOW);
 
     const { texts } = yield* start;
     const threadId = ThreadId.make(`import:claudeAgent:${CHAT}`);
@@ -559,8 +569,13 @@ it.effect("takes over what only agentc knew, once", () =>
       "assistant: Yes.",
       "user: From Sam, through a share link:\n\nHello from Sam",
     ]);
-    expect(yield* projections.findThread(threadId)).toMatchObject({ title: "The build" });
-    expect(yield* projections.findThread(otherId)).toMatchObject({ providerInstanceId: "pi" });
+    expect(yield* projections.findThread(threadId)).toMatchObject({
+      title: "The build",
+      modelSelection: { model: "claude-old" },
+    });
+    expect(yield* projections.findThread(otherId)).toMatchObject({
+      modelSelection: { instanceId: "pi", model: "vendor/model-2" },
+    });
     const known = yield* texts.changes(null).pipe(Stream.take(1), Stream.runCollect);
     expect([...known].flat().map(({ kind, text }) => `${kind}: ${text}`)).toEqual([
       "note: Ask about the tests",
