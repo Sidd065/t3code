@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { hasRunningTask } from "@t3tools/shared/fork/backgroundTasks";
 import * as Atom from "effect/reactivity/Atom";
 import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
@@ -33,7 +34,7 @@ const runningThreadCountAtom = Atom.family((environmentIds: string) =>
         (count, id) =>
           count +
           get(environmentThreadShells.environmentThreadsAtom(EnvironmentId.make(id))).filter(
-            (thread) => isRunning(thread.status),
+            (thread) => isRunning(thread.status) || hasRunningTask(thread),
           ).length,
         0,
       ),

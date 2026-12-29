@@ -3,6 +3,7 @@
  * with a copy of the database and a way back. The phone and the desktop app only offer theirs.
  */
 import type { ServerSelfUpdateProgressStage } from "@t3tools/contracts/server";
+import { hasRunningTask } from "@t3tools/shared/fork/backgroundTasks";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,7 @@ import { PinnedRuntimePreflightBlockedError } from "../cloud/pinnedRuntime.ts";
 import * as ServerSelfUpdate from "../cloud/selfUpdate.ts";
 import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
 import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -43,6 +45,7 @@ export const layer = Layer.effectDiscard(
     const terminals = yield* TerminalManager.TerminalManager;
     const keptTerminals = yield* KeptTerminals.KeptTerminals;
     const registry = yield* ProviderRegistry.ProviderRegistry;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
     const tried = yield* ForkDocument.open<typeof Tried.Type>({
       key: "updates",
       empty: { version: null },
@@ -50,7 +53,23 @@ export const layer = Layer.effectDiscard(
       encode: encodeTried,
     });
 
+    /** T3 Code does not call it work while an agent has a command in the background. */
+    const threadsAtWork = Effect.gen(function* () {
+      const threadIds = yield* projections.getRecoveryThreadIds("restart-continuations");
+      if (threadIds.length === 0) return [];
+      const { threads } = yield* projections.getShellSnapshot({ threadIds });
+      return threads.filter(hasRunningTask).map(({ id }) => id);
+    });
+    let waitsFor = "";
+
     const isInUse = Effect.gen(function* () {
+      const threadIds = yield* threadsAtWork;
+      const isNews = waitsFor !== threadIds.join();
+      waitsFor = threadIds.join();
+      if (threadIds.length > 0) {
+        if (isNews) yield* Effect.logInfo("fork.update-waits", { threadIds });
+        return true;
+      }
       const open = yield* terminals.listMetadata;
       const agents = yield* registry.getProviders;
       const since = DateTime.subtractDuration(yield* DateTime.now, QUIET);
@@ -65,7 +84,9 @@ export const layer = Layer.effectDiscard(
         // T3 Code installs a new version of an agent's program.
         agents.some(({ updateState }) => updateState?.status === "running")
       );
-    });
+    }).pipe(
+      Effect.catch((cause) => Effect.as(Effect.logWarning("fork.update-waits", { cause }), true)),
+    );
 
     /** The download can take minutes, in which someone may have opened a terminal. */
     const stopIfInUse = Effect.fnUntraced(function* (stage: ServerSelfUpdateProgressStage) {
