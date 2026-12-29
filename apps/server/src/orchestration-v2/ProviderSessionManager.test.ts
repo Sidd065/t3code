@@ -53,6 +53,7 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -1407,6 +1408,11 @@ it.effect("ProviderSessionManagerV2 releases sessions when their provider instan
     const state = yield* Ref.make(emptyState);
     const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
     const retired = yield* Deferred.make<void>();
+    // What an agent detached can only be told apart while the agent runs.
+    const closedBeforeJobsLeft = yield* Deferred.make<number>();
+    const keepJobs = Effect.flatMap(Ref.get(state), ({ closeCount }) =>
+      Deferred.succeed(closedBeforeJobsLeft, closeCount),
+    );
     const effect = Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1428,10 +1434,20 @@ it.effect("ProviderSessionManagerV2 releases sessions when their provider instan
       assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
       assert.isFalse(yield* manager.isLive(providerSessionId));
       assert.equal((yield* Ref.get(state)).closeCount, 1);
+      assert.equal(yield* Deferred.await(closedBeforeJobsLeft), 0);
     });
 
     yield* effect.pipe(
-      Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, eventStreamsEnded, retired })),
+      Effect.provide(
+        layerTest({ state, idleTimeoutMs: 60_000, eventStreamsEnded, retired }).pipe(
+          Layer.provide(
+            Layer.succeed(AgentScope, {
+              ...AgentScope.defaultValue(),
+              keepJobs: Effect.asVoid(keepJobs),
+            }),
+          ),
+        ),
+      ),
     );
   }),
 );
