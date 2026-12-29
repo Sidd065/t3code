@@ -7653,6 +7653,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const sessionSubagentsByTaskId = yield* Ref.make(new Map<string, ActiveClaudeSubagent>());
         // Ended by the exit handler, so a new process's own report of the loss is skipped.
         const crashedSubagentIds = new Set<string>();
+        // Single commands the user stops. Claude starts no turn for their end.
+        const userStoppedTaskIds = new Set<string>();
+        const endedByUserTaskIds = new Set<string>();
         const sessionSubagentTaskIdsByToolUseId = yield* Ref.make(new Map<string, string>());
         const subagentToolCalls = new Map<string, ActiveClaudeToolCall>();
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
@@ -8459,6 +8462,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           yield* Deferred.succeed(liveQuery.closed, undefined);
         });
 
+        // A turn can start with a copy of the list from just before the stop.
+        const withoutTasksEndedByUser = (
+          providerThread: OrchestrationV2ProviderThread,
+        ): OrchestrationV2ProviderThread => {
+          const tasks = providerThread.pendingBackgroundTasks ?? [];
+          return tasks.some(({ taskId }) => endedByUserTaskIds.has(taskId))
+            ? {
+                ...providerThread,
+                pendingBackgroundTasks: tasks.filter(
+                  ({ taskId }) => !endedByUserTaskIds.has(taskId),
+                ),
+              }
+            : providerThread;
+        };
+
         const rememberProviderThread =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (providerThread: OrchestrationV2ProviderThread) {
@@ -8466,7 +8484,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (nativeThreadId === undefined || nativeThreadId === null) {
               return;
             }
-            const enriched = withAdapterNativeMetadata(providerThread, nativeThreadId);
+            const enriched = withAdapterNativeMetadata(
+              withoutTasksEndedByUser(providerThread),
+              nativeThreadId,
+            );
             yield* Ref.update(lastProviderThreadByNativeThread, (current) =>
               new Map(current).set(nativeThreadId, enriched),
             );
@@ -13082,6 +13103,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
+        // Its end is not wake evidence, or the thread would wait for a turn that never comes.
+        const forgetUserStoppedTask = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          message: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
+        ) {
+          endedByUserTaskIds.add(message.task_id);
+          yield* clearTaskIdFromNativeThreadSet(
+            wakeEligibleBackgroundTasksByNativeThread,
+            nativeThreadId,
+            message.task_id,
+          );
+          const activeContext = yield* Ref.get(activeTurn);
+          const emitted = yield* applyBackgroundTaskRosterMessage({
+            nativeThreadId,
+            message,
+            activeContext,
+          });
+          if (!emitted) yield* emitRosterUpdate(nativeThreadId, activeContext);
+        });
+
         const findWorkflowMemberToolCall = Effect.fnUntraced(function* (toolUseId: string) {
           for (const member of (yield* Ref.get(workflowMemberStates)).values()) {
             const toolCall = member.toolCalls.get(toolUseId);
@@ -17200,6 +17241,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ) {
                     return;
                   }
+                  if (
+                    message.type === "system" &&
+                    message.subtype === "task_notification" &&
+                    userStoppedTaskIds.delete(message.task_id) &&
+                    message.status === "stopped"
+                  ) {
+                    return yield* forgetUserStoppedTask(context.nativeThreadId, message);
+                  }
                   // Tracked as frames arrive: handling can hold a start back, or replay an old one.
                   if (message.type === "system" && message.subtype === "task_started") {
                     if (message.is_backgrounded === false && !isClaudeNonSubagentTask(message)) {
@@ -19204,6 +19253,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const liveQuery = Option.getOrUndefined(
               yield* liveQueryForThread(providerThread).pipe(Effect.option),
             );
+            if (liveQuery !== undefined && (yield* Ref.get(listedBackgroundTaskIds)).has(taskId)) {
+              const isRunning = hasPendingBackgroundTaskOnNativeThread(
+                liveQuery.nativeThreadId,
+                taskId,
+              );
+              if (!(yield* isRunning)) return;
+              userStoppedTaskIds.add(taskId);
+              return yield* liveQuery.query.stopTask(taskId).pipe(
+                Effect.onError(() => Effect.sync(() => userStoppedTaskIds.delete(taskId))),
+                // Claude refuses for a command that ended just before.
+                Effect.catch((cause) =>
+                  Effect.flatMap(isRunning, (stillRunning) =>
+                    stillRunning
+                      ? Effect.fail(
+                          new ProviderAdapter.ProviderAdapterProtocolError({
+                            driver: CLAUDE_PROVIDER,
+                            detail: "Command stop request failed",
+                            cause,
+                          }),
+                        )
+                      : Effect.void,
+                  ),
+                ),
+              );
+            }
             const task = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
             if (
               liveQuery === undefined ||

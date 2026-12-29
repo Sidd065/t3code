@@ -38,6 +38,7 @@ import * as Stream from "effect/Stream";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import * as ForkCommandStops from "../src/fork/ForkCommandStops.ts";
 import * as ForkDatabase from "../src/fork/ForkDatabase.ts";
 import * as ForkFirebase from "../src/fork/ForkFirebase.ts";
 import * as ForkFollowUp from "../src/fork/ForkFollowUp.ts";
@@ -82,6 +83,7 @@ const CLAUDE: StoryProviderConfig = {
   scriptResumeThread: true,
   supportsResumeTurn: true,
   backgroundTasksEndWithProcess: true,
+  stopTask: ({ taskId }) => (taskId.startsWith("slow") ? Effect.sleep("30 seconds") : Effect.void),
 };
 const CODEX: StoryProviderConfig = { driver: "codex", continuationKey: "codex" };
 /** Pi with a server of the owner's own, which guests may reach. */
@@ -481,7 +483,7 @@ export function makeForkStory(name: string) {
     );
     const context = yield* Effect.context<never>();
     const database = yield* Layer.build(ForkDatabase.layerMemory).pipe(Effect.orDie);
-    const layer = Layer.merge(ForkPush.layer, ForkTrash.layer).pipe(
+    const layer = Layer.mergeAll(ForkPush.layer, ForkTrash.layer, ForkCommandStops.layer).pipe(
       Layer.provideMerge(ForkRuntime.layerServices),
       Layer.provide(
         Layer.mergeAll(
@@ -567,6 +569,21 @@ export function makeForkStory(name: string) {
         ),
       ),
     ],
+    /**
+     * The owner ends one background command. The agent answers at once, or for "slow…" after 30 s.
+     * A delegated thread has its id only once the story runs.
+     */
+    stopsCommand: (thread: ThreadId | (() => ThreadId), taskId: string): Steps =>
+      Story.run(
+        `the owner stops ${taskId}`,
+        use(
+          ForkCommandStops.ForkCommandStops.use(({ stop }) =>
+            Effect.forkDetach(
+              stop({ threadId: typeof thread === "string" ? thread : thread(), taskId }),
+            ),
+          ),
+        ),
+      ),
     /** Another agent waits for the end of the thread from now on. */
     waitFor: (threadId: ThreadId): Steps =>
       Story.run(

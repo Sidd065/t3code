@@ -21,6 +21,7 @@ It follows T3 Code's stable releases, and is built for the daily work of one per
 - **Every conversation of a machine.** What you started with Claude Code or Codex in a terminal is a thread as well.
 - **Undo for deleted threads.** You can [restore a thread](#restore-a-deleted-thread) for 30 days.
 - **Terminals that keep running.** What you start in a terminal [goes on](#keep-a-terminal-running) while the server restarts or updates.
+- **One command stopped, the rest untouched.** You can [end a single command](#stop-one-background-command) that an agent runs in the background.
 - **Files from every device.** [Create, rename, delete and upload files](#change-files) in a thread's file list, also from the phone. What you delete can be restored for 30 days.
 - **Links for others.** [Show a thread](#share-a-thread) to people without the app: only the messages or everything, read-only or with messages that wait for your yes. A link ends when you say, and you see who has it open.
 - **An address of your own.** A machine is reachable through your own Cloudflare tunnel, without an account anywhere else.
@@ -83,6 +84,15 @@ If the server is a background service on Linux (`t3 service install`), a termina
 - An update does not wait for a program in a terminal, only until nobody has typed there for three minutes.
 - After a restart of the machine you find the old text and a new shell.
 - A terminal ends when you close it, and with its thread as before. Removing the service ends all of them.
+
+### Stop one background command
+
+Agents run commands in the background, such as a dev server or a long test. A thread lists them with the time they have been running, also while the agent works. In the browser and in the desktop app, choose **Details** next to the line about them. On the phone, tap the branch icon at the top, then **Background work**, then the line above the message field.
+
+- **Stop** ends this one command. The agent learns of it with the next message.
+- **Stop and continue** is there for a command that the agent waits for. The agent continues at once, without the result.
+- With Codex, a command is listed once the turn that started it is over.
+- Claude Code, Codex, Cursor, GitHub Copilot and OpenCode can do this. With other agents you can only stop everything at once.
 
 ### Restore a deleted thread
 

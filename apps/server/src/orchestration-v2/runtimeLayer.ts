@@ -480,6 +480,7 @@ export const layerProduction = Layer.mergeAll(
         layerOrchestratorProvided,
         layerScheduledTaskProvided,
         layerAgentSessionScannerProvided,
+        layerProviderSessionManagerProvided,
         layerEventSink,
         IdAllocator.layer,
         ProviderSessionRuntime.layer,

@@ -619,6 +619,24 @@ describe("deriveThreadPendingBackgroundTasks", () => {
     ).toEqual([{ taskId: "b1htjkjev", kind: "monitor" }]);
   });
 
+  it("lists what a thread's first run left in the background while it still runs", () => {
+    expect(
+      deriveThreadPendingBackgroundTasks(
+        projection({
+          runs: [runOf(1, "running")],
+          providerThreads: [
+            {
+              id: "provider-thread-1",
+              providerInstanceId,
+              pendingBackgroundTasks: [{ taskId: "b1htjkjev", kind: "command" }],
+            },
+          ],
+          turnItems: [itemOf(1, "command_execution", "shell-1", "sleep 15")],
+        }),
+      ),
+    ).toEqual([{ taskId: "b1htjkjev", kind: "command" }]);
+  });
+
   it("keeps the provider roster while a follow-up run only waits in the queue", () => {
     expect(
       deriveThreadPendingBackgroundTasks(

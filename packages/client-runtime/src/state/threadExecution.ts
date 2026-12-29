@@ -971,8 +971,10 @@ export function deriveThreadPendingBackgroundTasks(
   const latestRun =
     usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
     latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
+  const [firstRun] = projection.runs;
   return derivePendingBackgroundWork({
-    latestRun,
+    // A thread's first run has none before it, but what it left in the background counts as well.
+    latestRun: latestRun ?? (firstRun ? { ...firstRun, status: "completed" } : null),
     providerThreads: projection.providerThreads.map((thread) => ({
       ...thread,
       pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter(

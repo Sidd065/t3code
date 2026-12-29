@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import type { OrchestratorV2DispatchResult } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ForkAccounts from "./ForkAccounts.ts";
+import * as ForkCommandStops from "./ForkCommandStops.ts";
 import * as ForkFiles from "./ForkFiles.ts";
 import * as ForkPush from "./ForkPush.ts";
 import * as ForkRuntime from "./ForkRuntime.ts";
@@ -228,6 +229,11 @@ export const layer = (sessionId: AuthSessionId) =>
           run(
             FORK_WS_METHODS.uploadsCancel,
             ForkUploads.ForkUploads.use(({ cancel }) => cancel(ids)),
+          ),
+        [FORK_WS_METHODS.commandsStop]: (input) =>
+          run(
+            FORK_WS_METHODS.commandsStop,
+            ForkCommandStops.ForkCommandStops.use(({ stop }) => stop(input)),
           ),
       });
     }),

@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState, type ComponentProps } from "react";
 
+import { CommandStopButton, useOffersToContinue } from "~/fork/CommandStopButton";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -209,8 +210,12 @@ export function BackgroundWorkDetailsTrigger(props: BackgroundWorkCommonProps) {
   if (probedItemId && probe.data && probe.data.output.text.length > 0) {
     setOutputSeenFor(probedItemId);
   }
+  const offersToContinue = useOffersToContinue(props, only?.task);
   const repeatsLine =
-    !!only && !only.addsToLine && (!only.outputItemId || only.outputItemId !== outputSeenFor);
+    !!only &&
+    !only.addsToLine &&
+    !offersToContinue &&
+    (!only.outputItemId || only.outputItemId !== outputSeenFor);
   return (
     <InlineButton
       aria-expanded={open}
@@ -329,13 +334,24 @@ function BackgroundWorkDetailsContent(
                     timing={
                       item?.startedAt
                         ? {
-                            status: waiting && item.status === "running" ? "waiting" : item.status,
+                            // Claude's row is over once the command runs in the background.
+                            status: waiting ? "waiting" : "running",
                             startedAt: DateTime.formatIso(item.startedAt),
                             completedAt: null,
                           }
                         : null
                     }
                   />
+                );
+                const statusAndStop = (
+                  <>
+                    {status}
+                    <CommandStopButton
+                      environmentId={props.environmentId}
+                      threadId={props.threadId}
+                      task={task}
+                    />
+                  </>
                 );
                 return (
                   <BackgroundWorkBranchRow key={task.taskId} isLast={isLast}>
@@ -345,13 +361,13 @@ function BackgroundWorkDetailsContent(
                           <span className="font-medium text-muted-foreground wrap-anywhere">
                             {title}
                           </span>
-                          {status}
+                          {statusAndStop}
                         </div>
                       ) : null}
                       {command || outputItemId ? (
                         <ShellCommandBlock
                           command={command && commandDisplayText(command)}
-                          status={commandAsTitle ? status : null}
+                          status={commandAsTitle ? statusAndStop : null}
                         >
                           {outputItemId ? (
                             <CommandOutputPanel

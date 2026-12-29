@@ -5460,6 +5460,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
   it.effect.each([
     { stop: "onStop" as const, woken: ["CODEX_BG_OTHER_DONE"] },
     { stop: "onStopAbandoned" as const, woken: ["CODEX_BG_OTHER_DONE", "CODEX_BG_WAKE_DONE"] },
+    { stop: "stopTask" as const, woken: ["CODEX_BG_OTHER_DONE"] },
   ])("wakes for every command except one the user stopped ($stop)", ({ stop, woken }) =>
     Effect.gen(function* () {
       const released = yield* Deferred.make<void>();
@@ -5532,7 +5533,12 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       const [watcher] = commandStopWatchers;
       assert.equal(watcher?.variable, "CODEX_TOOL_CALL_ID");
       yield* watcher!.onStop("unrelated");
-      yield* watcher!.onStop("cmd-stopped");
+      yield* stop === "stopTask"
+        ? harness.session.stopTask!({
+            providerThread: thread.currentProviderThread(),
+            taskId: "cmd-stopped",
+          })
+        : watcher!.onStop("cmd-stopped");
       if (stop === "onStopAbandoned") yield* watcher!.onStopAbandoned("cmd-stopped");
       yield* Deferred.succeed(released, undefined);
       for (let i = 0; i < woken.length; i++) {

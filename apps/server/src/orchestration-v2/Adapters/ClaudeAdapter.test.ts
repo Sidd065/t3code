@@ -8944,6 +8944,48 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("drops a single command that a person stopped, because Claude starts no turn", () =>
+    Effect.gen(function* () {
+      const shells = (...taskIds: ReadonlyArray<string>) =>
+        F.bgTasksChanged(
+          taskIds.map((task_id) => ({ task_id, task_type: "local_bash", description: task_id })),
+        );
+      const h = yield* makeClaudeHarness({
+        query: {
+          onStopTask: (taskId, controller) =>
+            controller.emitAll([
+              F.taskNotification({ taskId, status: "stopped" }),
+              shells("dev-server"),
+            ]),
+        },
+      });
+      yield* h.startTurn("Run tests and dev server.");
+      yield* h.claude.emit(shells("tests", "dev-server"));
+      yield* h.harness.awaitMatchingEvent(() => h.publishedRoster().length === 2);
+      yield* h.finishTurn();
+      const beforeStop = h.lastProviderThread();
+
+      yield* h.runtime.stopTask!({ providerThread: h.providerThread, taskId: "tests" });
+      yield* h.harness.awaitMatchingEvent(() => h.publishedRoster().length === 1);
+      assert.equal(h.publishedRoster()[0]?.taskId, "dev-server");
+      assert.isEmpty(h.continuationRequests);
+      // It has ended, so Claude is not asked again.
+      yield* h.runtime.stopTask!({ providerThread: h.providerThread, taskId: "tests" });
+      assert.deepEqual(h.claude.stoppedTaskIds(), ["tests"]);
+
+      // The next turn can start with a copy of the list from just before the stop.
+      const published = () => h.harness.eventsOf("provider_thread.updated");
+      const untilHere = published().length;
+      yield* h.startTurn("Go on.", { providerThread: beforeStop });
+      yield* h.finishTurn();
+      const listed = published()
+        .slice(untilHere)
+        .map(({ providerThread }) => providerThread.pendingBackgroundTasks?.map((t) => t.taskId));
+      assert.isAbove(listed.length, 1);
+      for (const taskIds of listed) assert.deepEqual(taskIds, ["dev-server"]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("does not match a wait on a task that dies with its foreground subagent", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();

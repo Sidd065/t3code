@@ -28,6 +28,7 @@ import {
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
+import { useBackgroundTasks } from "../../fork/backgroundTasks";
 import { SharedSign } from "../../fork/SharedSign";
 import { ThreadNoteBar } from "../../fork/ThreadNoteBar";
 import { ThreadNotices } from "../../fork/ThreadNotices";
@@ -743,11 +744,9 @@ function ThreadDetailBody(
       ? NO_RUN_STOP_ATOM
       : environmentThreadDetails.runStopAtom(props.selectedThreadDetailRef),
   );
+  const tasks = useBackgroundTasks(props.selectedThreadDetailRef, props.selectedThread);
   // A background Stop matters only while that work is still pending.
-  const runStop =
-    anyRunStop?.background && props.selectedThread.pendingBackgroundTasks.length === 0
-      ? null
-      : anyRunStop;
+  const runStop = anyRunStop?.background && tasks.length === 0 ? null : anyRunStop;
   const forceStopThread = useAtomCommand(orchestrationEnvironment.forceStopThread, {
     reportFailure: false,
   });
@@ -793,7 +792,7 @@ function ThreadDetailBody(
   const statusPending = isBackgroundWorkStopPending(
     statusRequest,
     selectedThreadKey,
-    props.selectedThread.pendingBackgroundTasks,
+    tasks,
     useDeadlinePassed(statusRequest?.retryAt ?? null),
   );
   const [lifecycleNow, setLifecycleNow] = useState(() => new Date().toISOString());
@@ -834,10 +833,7 @@ function ThreadDetailBody(
     if (statusPending || !permitted) return;
     const request: BackgroundWorkStopRequest = {
       threadKey: selectedThreadKey,
-      taskIds:
-        action === "stop"
-          ? props.selectedThread.pendingBackgroundTasks.map((task) => task.taskId)
-          : [],
+      taskIds: action === "stop" ? tasks.map((task) => task.taskId) : [],
       retryAt: null,
     };
     props.setStatusRequests((current) => ({ ...current, [request.threadKey]: request }));
@@ -891,7 +887,6 @@ function ThreadDetailBody(
     }
     setGoalCommandPending(false);
   };
-  const tasks = props.selectedThread.pendingBackgroundTasks;
   const { userAction, background } = splitPendingBackgroundWork(tasks, messages);
   const extensionStatus = props.extensionStatuses?.length
     ? {
@@ -930,7 +925,11 @@ function ThreadDetailBody(
         ? {
             label: statusPending ? gt`Stopping...` : gt({ context: "verb, button" })`Stop`,
             accessibilityLabel: gt`Stop background work`,
-            disabled: !props.canOperateThread || statusPending,
+            // While a turn runs, this Stop would end the turn first and not this work.
+            disabled:
+              !props.canOperateThread ||
+              statusPending ||
+              (props.activeThreadBusy && props.selectedThread.runtime?.status !== "waiting"),
             onPress: () => void runStatusAction("stop"),
           }
         : undefined,

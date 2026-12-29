@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ForkAccounts from "./ForkAccounts.ts";
+import * as ForkCommandStops from "./ForkCommandStops.ts";
 import * as ForkDatabase from "./ForkDatabase.ts";
 import * as ForkFirebase from "./ForkFirebase.ts";
 import * as ForkHistory from "./ForkHistory.ts";
@@ -20,6 +21,7 @@ import * as ForkWaits from "./ForkWaits.ts";
 
 export type ForkServices =
   | ForkAccounts.ForkAccounts
+  | ForkCommandStops.ForkCommandStops
   | ForkPush.ForkPush
   | ForkSettings.ForkSettings
   | ForkShares.ForkShares
@@ -46,7 +48,7 @@ export const layer = Layer.merge(
   ForkHistory.layer,
 ).pipe(
   Layer.provide(
-    Layer.merge(ForkPush.layer, ForkShares.layer).pipe(
+    Layer.mergeAll(ForkPush.layer, ForkShares.layer, ForkCommandStops.layer).pipe(
       Layer.provideMerge(ForkTrash.layer),
       Layer.provideMerge(layerServices),
     ),

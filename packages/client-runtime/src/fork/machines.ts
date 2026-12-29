@@ -30,6 +30,7 @@ import {
 import { sameData } from "../state/sameData.ts";
 import { accountNews } from "./accountNews.ts";
 import { answeringSignal } from "./answering.ts";
+import { COMMAND_STOPS_LEVEL } from "./commandStops.ts";
 import type { FileCommands } from "./fileCalls.ts";
 import { FILES_LEVEL } from "./files.ts";
 import { settingsToCopy } from "./settings.ts";
@@ -303,6 +304,19 @@ export function createForkMachineAtoms<R, E>(
     canChangeFilesAtom,
   );
 
+  /** Not in turn with the rest, because an agent can take seconds to end a command. */
+  const stopCommand = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:fork:commands:stop",
+    tag: FORK_WS_METHODS.commandsStop,
+  });
+  const canStopCommandsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(levelAtom(environmentId)) >= COMMAND_STOPS_LEVEL &&
+        get(stopCommand.permissionAtom(environmentId)),
+    ).pipe(Atom.withLabel(`fork:can-stop-commands:${environmentId}`)),
+  );
+
   /** Every machine that keeps deleted threads, or could, for all that is known without it. */
   const trashMachinesAtom = Atom.make((get): ReadonlyArray<TrashMachine> =>
     get(machinesAtom).flatMap(({ environmentId, label, machine, online }) => {
@@ -384,6 +398,8 @@ export function createForkMachineAtoms<R, E>(
     canChangeFilesAtom,
     fileCommands,
     deleteFilesForGood,
+    canStopCommandsAtom,
+    stopCommand,
     restoreDeleted: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:fork:trash:restore",
       tag: FORK_WS_METHODS.trashRestore,

@@ -457,6 +457,56 @@ describe("Fork: threads that stopped go on by themselves", () => {
     },
   );
 
+  it.effect("continues without a command that the owner stopped, if the agent waits for it", () => {
+    const { story, pass, stopsCommand } = makeForkStory("go-on-stopped-command");
+    const { first } = story.providers;
+    const t = Thread.ref("stopped-command");
+    return story(
+      Story.runningTurn(t, "work"),
+      // A message that left the queue stays the newest run of the thread, though it never ran.
+      Story.when(Thread.queue(t, "and the docs")),
+      Story.when(Thread.cancelQueued(t, 0)),
+      Story.emit(
+        Provider.backgroundTasks(t, [
+          { taskId: "server", kind: "command", description: "npm run dev" },
+          { taskId: "tests", kind: "command", description: "npm test", awaited: true },
+          { taskId: "lint", kind: "command", description: "npm run lint", awaited: true },
+          { taskId: "slow", kind: "command", description: "npm run build", awaited: true },
+          { taskId: "slow-too", kind: "command", description: "npm run docs", awaited: true },
+        ]),
+      ),
+      Story.emit(Provider.turnCompleted(t)),
+      stopsCommand(t, "server"),
+      pass("1 second"),
+      Story.runs(t, ["completed", "cancelled"]),
+
+      stopsCommand(t, "tests"),
+      Story.turnStarts(t, /user stopped the background command.*npm test/, { provider: first }),
+      stopsCommand(t, "lint"),
+      Story.runs(t, ["completed", "cancelled", "running", "queued"]),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /user stopped the background command.*npm run lint/, { provider: first }),
+      Story.emit(Provider.turnCompleted(t)),
+
+      stopsCommand(t, "slow"),
+      pass("20 seconds"),
+      Story.runs(t, ["completed", "cancelled", "completed", "completed"]),
+      pass("10 seconds"),
+      Story.turnStarts(t, /user stopped the background command.*npm run build/, {
+        provider: first,
+      }),
+      Story.emit(Provider.turnCompleted(t)),
+
+      // The owner stops the whole thread before the agent has ended the command.
+      stopsCommand(t, "slow-too"),
+      Story.when(Thread.stop(t)),
+      Story.call(first.interruptTurn, { threadId: t }),
+      Story.succeed(first.interruptTurn),
+      pass("1 minute"),
+      Story.runs(t, ["completed", "cancelled", "completed", "completed", "completed"]),
+    );
+  });
+
   it.effect("starts the messages that a restart held, once the cut-off turn is done", () => {
     const { story, pass, restart } = makeForkStory("go-on-held-queue");
     const { first } = story.providers;

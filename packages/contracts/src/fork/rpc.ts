@@ -45,6 +45,7 @@ import {
   ForkShares,
 } from "./shares.ts";
 import { ForkText, ForkTextsSubscribeInput, ForkTextWriteInput } from "./texts.ts";
+import { ForkCommandStopInput } from "./commandStops.ts";
 import { ForkDeletedThread, ForkDeletedThreadsInput } from "./trash.ts";
 import { ForkWait, ForkWaitActInput } from "./waits.ts";
 
@@ -52,7 +53,7 @@ import { ForkWait, ForkWaitActInput } from "./waits.ts";
  * What a client can call on a server, as `capabilities.fork`. It goes up when a call is added that
  * a screen depends on, so that a newer client hides the screen of an older server.
  */
-export const FORK_FEATURE_LEVEL = 4;
+export const FORK_FEATURE_LEVEL = 5;
 
 export const FORK_WS_METHODS = {
   settingsSubscribe: "fork.settings.subscribe",
@@ -81,6 +82,7 @@ export const FORK_WS_METHODS = {
   deletedFilesDelete: "fork.deletedFiles.delete",
   uploadsStart: "fork.uploads.start",
   uploadsCancel: "fork.uploads.cancel",
+  commandsStop: "fork.commands.stop",
 } as const;
 
 /** The calls that stream, which a client subscribes to. */
@@ -262,6 +264,12 @@ const WsForkUploadsCancelRpc = Rpc.make(FORK_WS_METHODS.uploadsCancel, {
   error: forkError,
 });
 
+/** It ends one background command of an agent. One that has ended already is no error. */
+const WsForkCommandsStopRpc = Rpc.make(FORK_WS_METHODS.commandsStop, {
+  payload: ForkCommandStopInput,
+  error: forkError,
+});
+
 export const ForkWsRpcGroup = RpcGroup.make(
   WsForkSettingsSubscribeRpc,
   WsForkSettingsUpdateRpc,
@@ -289,6 +297,7 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsForkDeletedFilesDeleteRpc,
   WsForkUploadsStartRpc,
   WsForkUploadsCancelRpc,
+  WsForkCommandsStopRpc,
 );
 
 /** The fork's part of `CLIENT_GUARDED_RPC_SCOPES`: calls that a client offers only with the scope. */
@@ -309,6 +318,7 @@ export const FORK_CLIENT_GUARDED_RPC_SCOPES = {
   [FORK_WS_METHODS.deletedFilesDelete]: AuthFilesystemWriteScope,
   [FORK_WS_METHODS.uploadsStart]: AuthFilesystemWriteScope,
   [FORK_WS_METHODS.uploadsCancel]: AuthFilesystemWriteScope,
+  [FORK_WS_METHODS.commandsStop]: AuthOrchestrationOperateScope,
   // Whoever sees the links can hand them on, so the list needs the same right as making them.
   [FORK_WS_METHODS.sharesSubscribe]: AuthAccessWriteScope,
   [FORK_WS_METHODS.sharesCreate]: AuthAccessWriteScope,

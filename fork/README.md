@@ -140,6 +140,19 @@ As a service on Linux, the server starts every terminal in a small process of it
 
 `systemctl --user stop 't3code-terminal-*.scope'` ends the terminals of every T3 home of this user, whether a server runs or not.
 
+## Stopping one background command
+
+`ForkCommandStops` ends one command with the adapter's `stopTask`. When T3 Code changes its background work, these have to stay true:
+
+- An agent that waits for the command (`awaited`) gets a message from the server, or the thread would stand still. The stop and this message belong together, so both run on when the app that asked goes away.
+- No message is sent after a turn that failed or was stopped (`goesOnAfter`). The button follows the same rule (`commandStopsOf`): it only says "Stop and continue" when the thread will.
+- Until the message is there, the agent waits for nothing. The parent of a delegated thread must not take that for its end, so the thread is marked for this moment (`toBeTold` in `ForkFollowUp`), and the parent looks again afterwards (`recoverDelegatedTask`).
+- Claude Code starts no turn for a command that a person stopped, it tells the agent with the next message. So its adapter must not list the command until that turn comes (`userStoppedTaskIds`).
+- A message and the start of a turn carry a copy of the list from a moment before. It must not bring a stopped command back (`keepStoredBackgroundTasks` in `EventSink`, `endedByUserTaskIds` in Claude's adapter). T3 Code solved a neighbouring case in #64956 and may solve these as well.
+- Codex's `stopTask` is ours. It gives Codex two seconds to report the end itself, because that report brings the last output.
+- The button only shows for the agents in `COMMAND_STOP_DRIVERS`. Others list their commands as well, but cannot stop a single one.
+- T3 Code's thread list leaves background work out while a turn runs. The open conversation has it (`deriveThreadPendingBackgroundTasks`), and the phone reads it with our `useBackgroundTasks`.
+
 ## Where things are
 
 | What                                | Server                     | Shared by web and phone                                           | Web                             | Phone                            |
@@ -154,6 +167,7 @@ As a service on Linux, the server starts every terminal in a small process of it
 | Notifications                       | `ForkPush`, `ForkFirebase` | `push`                                                            |                                 | `modules/fork-notifications`     |
 | Updates                             | `ForkUpdates`              |                                                                   |                                 | `modules/fork-updates`           |
 | Terminals that keep running         | `KeptTerminals`            |                                                                   |                                 |                                  |
+| Stopping one background command     | `ForkCommandStops`         | `commandStops`                                                    | `CommandStopButton`             | `CommandStopButton`              |
 | Share links                         | `ForkShares`, `ForkGuests` | `shares`                                                          | `ShareDialog`                   | `ShareSheet`                     |
 | Deleted threads and files           | `ForkTrash`, `ForkFiles`   | `trash`                                                           | `RecentlyDeletedPage`           | `RecentlyDeletedRouteScreen`     |
 | Files and uploads                   | `ForkFiles`, `ForkUploads` | `fileActions`, `upload`                                           | `useFileChanges`, `FileDialogs` | `FileMenu`, `modules/fork-files` |

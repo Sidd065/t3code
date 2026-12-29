@@ -10745,6 +10745,55 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               ),
           ),
+          stopTask: Effect.fn("CodexAdapter.stopTask")(
+            function* ({ providerThread, taskId }) {
+              const [nativeTurnId, items] =
+                [...(yield* Ref.get(runningCommandItemsByTurn))].find(([, items]) =>
+                  items.has(taskId),
+                ) ?? [];
+              const processId = items?.get(taskId)?.processId;
+              // It ended a moment ago.
+              if (nativeTurnId === undefined) return;
+              const context =
+                (yield* Ref.get(settledTurns)).get(nativeTurnId) ??
+                (yield* Ref.get(activeTurns)).get(nativeTurnId);
+              if (
+                context === undefined ||
+                processId === undefined ||
+                (context.providerThread.id !== providerThread.id &&
+                  !isSubagentOfProviderThread(context, providerThread.id))
+              ) {
+                return yield* toProtocolError(`Codex cannot stop the command ${taskId}.`);
+              }
+              yield* Ref.update(userStoppedCommandItemIds, (current) =>
+                new Set(current).add(taskId),
+              );
+              const nativeThreadId = yield* getNativeThreadId(context.providerThread);
+              yield* terminateBackgroundTerminal(nativeThreadId, processId).pipe(
+                Effect.onError(() =>
+                  Ref.update(userStoppedCommandItemIds, (current) => {
+                    const updated = new Set(current);
+                    updated.delete(taskId);
+                    return updated;
+                  }),
+                ),
+              );
+              // Codex reports the end with the output, though not in every version.
+              yield* settleExitedCommandItems(nativeThreadId, nativeTurnId).pipe(
+                Effect.delay("2 seconds"),
+                Effect.forkIn(scope),
+              );
+            },
+            Effect.mapError((cause) =>
+              cause._tag === "ProviderAdapterProtocolError"
+                ? cause
+                : new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CODEX_PROVIDER,
+                    detail: "Command stop request failed",
+                    cause,
+                  }),
+            ),
+          ),
           interruptTurn: Effect.fn("CodexAdapter.interruptTurn")(
             function* (requestedInput) {
               const nativeThreadId = requestedInput.providerThread.nativeThreadRef?.nativeId;

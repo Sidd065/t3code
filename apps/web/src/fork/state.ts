@@ -66,8 +66,11 @@ export function useActOnMachines(failureTitle: string) {
 }
 
 /** The same for a thread, which is on one machine. */
-export function useWriteToMachine(environmentId: EnvironmentId) {
-  const actOn = useActOnMachines("That did not work");
+export function useWriteToMachine(
+  environmentId: EnvironmentId,
+  failureTitle = "That did not work",
+) {
+  const actOn = useActOnMachines(failureTitle);
   return (write: () => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>) => {
     const machines = appAtomRegistry.get(forkMachines.machinesAtom);
     return actOn(

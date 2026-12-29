@@ -57,6 +57,66 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     );
   });
 
+  it.effect("keeps a parent waiting while a command of the delegated thread is stopped", () => {
+    const { story, pass, stopsCommand } = makeForkStory("go-on-delegated-command");
+    const { first } = story.providers;
+    const [parent, child] = [Thread.ref("parent"), Thread.ref("child")];
+    let childId = child;
+    const lists = (...taskIds: ReadonlyArray<string>) =>
+      Story.emit(
+        Provider.backgroundTasks(
+          child,
+          taskIds.map((taskId) => ({
+            taskId,
+            kind: "command",
+            description: taskId,
+            awaited: true,
+          })),
+        ),
+      );
+    const hasNoResult = (index: number) =>
+      Story.projection(parent, ({ subagents }) => assert.isNull(subagents[index]?.result));
+    return story(
+      Story.runningTurn(parent, "delegate the tests"),
+      Story.when(Thread.delegate(parent, "run them", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, ({ subagents }) => {
+        childId = subagents[0]!.childThreadId!;
+      }),
+      lists("slow tests"),
+      Story.emit(Provider.assistantMessage(child, "I WAIT")),
+      Story.emit(Provider.turnCompleted(child)),
+      stopsCommand(() => childId, "slow tests"),
+      // The agent does not list the command any more, but answers later.
+      lists(),
+      pass("20 seconds"),
+      hasNoResult(0),
+      pass("10 seconds"),
+      Story.turnStarts(child, /user stopped the background command.*slow tests/),
+      Story.emit(Provider.assistantMessage(child, "DONE WITHOUT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /DONE WITHOUT/, { provider: first }),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.send(child, "run them again")),
+      opens(child, first),
+      Story.turnStarts(child, "run them again"),
+      lists("slow build"),
+      Story.emit(Provider.assistantMessage(child, "I WAIT AGAIN")),
+      Story.emit(Provider.turnCompleted(child)),
+      stopsCommand(() => childId, "slow build"),
+      Story.when(Thread.stop(child)),
+      Story.call(first.interruptTurn, { threadId: child }),
+      Story.succeed(first.interruptTurn),
+      lists(),
+      pass("20 seconds"),
+      hasNoResult(1),
+      pass("10 seconds"),
+      Story.turnStarts(parent, /I WAIT AGAIN/, { provider: first }),
+    );
+  });
+
   it.effect("does not call a thread done that goes on by itself", () => {
     const { story, pass, act, waitFor, hears } = makeForkStory("go-on-waited-for");
     const { second } = story.providers;

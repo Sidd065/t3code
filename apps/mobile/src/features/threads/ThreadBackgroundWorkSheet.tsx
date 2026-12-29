@@ -25,6 +25,8 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useBackgroundTasks } from "../../fork/backgroundTasks";
+import { CommandStopButton } from "../../fork/CommandStopButton";
 import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useChildThreadInputs } from "../../state/entities";
@@ -64,7 +66,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const detail = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
-  const pendingTasks = thread?.pendingBackgroundTasks ?? [];
+  const pendingTasks = useBackgroundTasks(threadRef, thread);
   const turnItems = detail?.projection.turnItems ?? [];
   const presentation = presentPendingBackgroundWork(pendingTasks, m);
   const requests = useChildThreadInputs(threadRef);
@@ -212,7 +214,16 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
                 const showHeader = !!title || item.needsUserAction;
-                const elapsed = execution?.startedAt ? <AgentElapsed subagent={execution} /> : null;
+                // Claude's row is over once the command runs in the background.
+                const elapsed = execution?.startedAt ? (
+                  <AgentElapsed
+                    subagent={{
+                      status: "running",
+                      startedAt: execution.startedAt,
+                      completedAt: null,
+                    }}
+                  />
+                ) : null;
                 const actionLabel =
                   title ?? gt({ context: "noun, a running shell command" })`Command`;
                 return (
@@ -258,6 +269,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                         ) : null}
                       </View>
                     ) : null}
+                    {pending ? <CommandStopButton {...threadRef} task={pending} /> : null}
                   </View>
                 );
               })}
