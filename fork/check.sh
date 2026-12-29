@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks this branch before it is pushed, in about 4 minutes. T3 Code has tested its own release;
 # this looks at what differs from it, and at every story about threads, accounts and restarts.
-#   fork/check.sh
+#   fork/check.sh [upstream commit for a sync between stable releases]
 #
 # COMPANION_KEYS   private-words.txt: a commit that contains one of its lines fails  (~/.config/agent-companion)
 set -euo pipefail
@@ -10,6 +10,11 @@ cd "$(dirname "$0")/.."
 words=${COMPANION_KEYS:-$HOME/.config/agent-companion}/private-words.txt
 # v0.1.18 is T3 Code's, v0.1.18100 is ours.
 base=$(git tag --merged HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]{1,2}$' | sort -V | tail -n 1)
+if [ -n "${1:-}" ]; then
+  git merge-base --is-ancestor "$base" "$1"
+  git merge-base --is-ancestor "$1" HEAD
+  base=$(git rev-parse --verify "$1^{commit}")
+fi
 logs=$(mktemp -d)
 jobs=()
 

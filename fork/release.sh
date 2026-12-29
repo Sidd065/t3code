@@ -107,13 +107,28 @@ server_x64() {
   tar -xzf "$archive" -C "$work/server"
 }
 
-# Name and version of every package in a folder, without the ones made for one processor.
+# Compare every external helper, including architecture-specific variants and their patches.
+# Client patches are built from source and do not affect the helpers we reuse from upstream.
 package_versions() {
-  find "$1/node_modules" -name package.json -print0 | sort -z | xargs -0 node -e '
-    for (const file of process.argv.slice(1)) {
+  find "$1/node_modules" -name package.json -print0 | sort -z | (cd "$copy/apps/server" && xargs -0 node -e '
+    const { execFileSync } = require("node:child_process");
+    const lock = execFileSync("git", ["show", process.argv[1] + ":pnpm-lock.yaml"], {
+      encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+    });
+    const sections = require("yaml").parseAllDocuments(lock);
+    for (const { errors } of sections) if (errors.length) throw errors[0];
+    const patchedDependencies = sections.find(doc => doc.has("patchedDependencies"))
+      ?.get("patchedDependencies").toJSON();
+    if (!patchedDependencies) throw new Error("missing patch list");
+    for (const file of process.argv.slice(2)) {
       const { name, version } = JSON.parse(require("fs").readFileSync(file, "utf8"));
-      if (name && version && !/(?:x64|arm64)/.test(name)) console.log(`${name}@${version}`);
-    }' | sort
+      if (!name || !version) continue;
+      const patches = Object.entries(patchedDependencies)
+        .filter(([target]) => target === name || target.startsWith(name + "@"))
+        .map(([, hash]) => hash).sort();
+      const family = name.replace(/-(x64|arm64)(?=-|$)/g, "-arch");
+      console.log(`${family}@${version} ${patches.join(",")}`);
+    }' "$2") | sort
 }
 
 # Needs no ARM machine. The program and the pages are ours; the compiled packages beside them come from
@@ -121,7 +136,7 @@ package_versions() {
 server_arm64() {
   local name=t3-$base-linux-arm64.tar.gz downloads=$build/downloads folder=$work/arm/t3-linux-arm64
   local address=https://github.com/pingdotgg/t3code/releases/download/v$base
-  git diff --quiet "v$base" HEAD -- patches native/resource-monitor ||
+  git diff --quiet "v$base" HEAD -- native/resource-monitor ||
     fail "the ARM server cannot take its helpers from T3 Code v$base: they were changed here"
   mkdir -p "$downloads" "$work/arm"
   if [ ! -f "$downloads/$name" ]; then
@@ -131,10 +146,10 @@ server_arm64() {
   fi
   (cd "$downloads" && grep " $name\$" "$name.sums" | sha256sum --check)
   tar -xzf "$downloads/$name" -C "$work/arm"
-  package_versions "$work"/server/* > "$work/packages-x64"
-  package_versions "$folder" > "$work/packages-arm64"
+  package_versions "$work"/server/* HEAD > "$work/packages-x64"
+  package_versions "$folder" "v$base" > "$work/packages-arm64"
   diff "$work/packages-x64" "$work/packages-arm64" ||
-    fail "the ARM server cannot take its packages from T3 Code v$base: the versions differ"
+    fail "the ARM server cannot take its packages from T3 Code v$base: the versions or patches differ"
 
   cd "$copy"
   make_executable t3-linux-arm64 linux-arm64
