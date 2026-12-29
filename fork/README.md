@@ -124,7 +124,9 @@ In a browser and in the desktop app, Enter holds a message while its machine is 
 - It looks and ends like T3 Code's own held send (`preparingComposerImages.ts`), which waits for pictures.
 - `sendHeldMessage` repeats what `useComposerSend` does between Enter and the server. Compare the two when that part changes.
 - It keeps its command id in every try, so that a lost answer makes no second message.
-- It leaves only after the machine told its unsent texts, because another device can have sent the same one.
+- It leaves only after the machine told its unsent texts and its threads, because another device can have sent the same text or another message. A newer message of a person ends the hold, unless it can be one of this app that was still on its way.
+- Until it is out, `textSync` leaves its field alone and keeps another device's text for later.
+- Nothing counts as a refusal while the machine is not ready, whatever the error says.
 
 ## Where things are
 

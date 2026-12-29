@@ -26,6 +26,8 @@ export interface HeldMessage {
   readonly commandId: string;
   /** When the person sent it, in epoch milliseconds. */
   readonly at: number;
+  /** A message of this app may be on its way to the thread, so a new one there says nothing. */
+  readonly isAfterOwn?: boolean;
 }
 
 export type HeldMessageResult =
@@ -49,14 +51,20 @@ export interface HeldMessageApp<Held extends HeldMessage> {
     readonly all: () => ReadonlyArray<Held>;
     /** False when there was no room. Then it is held for as long as the app runs. */
     readonly save: (held: Held) => boolean;
-    readonly remove: (field: string) => void;
+    readonly remove: (held: Held) => void;
   };
   /** Whether the field still holds what the person sent. */
   readonly isUnchanged: (held: Held) => boolean;
-  /** Whether the machine is connected and has told what other devices did to the field. */
+  /** Whether the machine is connected and has told what other devices did meanwhile. */
   readonly isReady: (held: Held) => boolean;
-  /** Asks `isWanted` last, because its preparations take time. */
-  readonly send: (held: Held, isWanted: () => boolean) => Promise<HeldMessageResult>;
+  /** Whether the thread got another message since the person sent this one. */
+  readonly isOvertaken: (held: Held) => boolean;
+  /** Asks `isWanted` after its preparations, because they take time, and then calls `onLeave`. */
+  readonly send: (
+    held: Held,
+    isWanted: () => boolean,
+    onLeave: () => void,
+  ) => Promise<HeldMessageResult>;
   /** Empties the field of a message that is through. */
   readonly clear: (held: Held) => void;
   readonly onNotSent: (held: Held, reason: string) => void;
@@ -66,6 +74,7 @@ export interface HeldMessageApp<Held extends HeldMessage> {
 interface Waiting<Held> {
   readonly held: Held;
   readonly isSaved: boolean;
+  isAfterOwn: boolean;
   tries: number;
   notBefore: number;
   isOnItsWay: boolean;
@@ -78,11 +87,18 @@ export function createHeldMessages<Held extends HeldMessage>(app: HeldMessageApp
   const tellChange = () => app.onChange([...waiting.values()].map(({ held }) => held));
 
   const add = (held: Held, isSaved: boolean) =>
-    waiting.set(held.field, { held, isSaved, tries: 0, notBefore: 0, isOnItsWay: false });
+    waiting.set(held.field, {
+      held,
+      isSaved,
+      isAfterOwn: held.isAfterOwn ?? false,
+      tries: 0,
+      notBefore: 0,
+      isOnItsWay: false,
+    });
 
-  const end = ({ field }: Held) => {
-    if (!waiting.delete(field)) return;
-    app.storage.remove(field);
+  const end = (held: Held) => {
+    if (!waiting.delete(held.field)) return;
+    app.storage.remove(held);
     tellChange();
   };
 
@@ -94,13 +110,20 @@ export function createHeldMessages<Held extends HeldMessage>(app: HeldMessageApp
   const isEndedElsewhere = ({ held, isSaved }: Waiting<Held>) =>
     isSaved && !app.storage.all().some(({ commandId }) => commandId === held.commandId);
 
+  const isOvertaken = ({ held, isAfterOwn }: Waiting<Held>) => !isAfterOwn && app.isOvertaken(held);
+
   async function send(one: Waiting<Held>): Promise<void> {
     const { held } = one;
     const isStillHeld = () => waiting.get(held.field) === one;
+    const isWanted = () =>
+      isStillHeld() && app.isUnchanged(held) && !isEndedElsewhere(one) && !isOvertaken(one);
+    const onLeave = () => {
+      if (one.isAfterOwn) return;
+      one.isAfterOwn = true;
+      if (one.isSaved) app.storage.save({ ...held, isAfterOwn: true });
+    };
     one.isOnItsWay = true;
-    const attempt = await settlePromise(() =>
-      app.send(held, () => isStillHeld() && app.isUnchanged(held)),
-    );
+    const attempt = await settlePromise(() => app.send(held, isWanted, onLeave));
     one.isOnItsWay = false;
     const result: HeldMessageResult =
       attempt._tag === "Success" ? attempt.value : { reason: failureText(attempt), isFinal: false };
@@ -113,7 +136,8 @@ export function createHeldMessages<Held extends HeldMessage>(app: HeldMessageApp
     if (!isStillHeld()) return;
     if (result !== "busy") {
       one.tries += 1;
-      if (result.isFinal || (one.tries >= MOST_TRIES && app.isReady(held))) {
+      // A machine that has gone away meanwhile did not refuse it.
+      if (app.isReady(held) && (result.isFinal || one.tries >= MOST_TRIES)) {
         return giveUp(held, result.reason);
       }
     }
@@ -125,27 +149,35 @@ export function createHeldMessages<Held extends HeldMessage>(app: HeldMessageApp
   function look(): void {
     clearTimeout(timer);
     const now = Date.now();
-    let pause = Infinity;
+    let next = Infinity;
     for (const one of waiting.values()) {
       const { held } = one;
-      if (one.isOnItsWay) continue;
+      const oldAt = held.at + OLDEST_MS;
       if (!app.isUnchanged(held)) {
         end(held);
-      } else if (!app.isReady(held)) {
+      } else if (one.isOnItsWay) {
+        continue;
+      } else if (now < oldAt && !app.isReady(held)) {
         one.tries = 0;
         one.notBefore = 0;
-      } else if (now - held.at > OLDEST_MS) {
-        giveUp(held, "It waited for more than a day. Read it again before you send it.");
-      } else if (now < one.notBefore) {
-        pause = Math.min(pause, one.notBefore - now);
+        next = Math.min(next, oldAt);
+      } else if (now < oldAt && now < one.notBefore) {
+        next = Math.min(next, one.notBefore);
       } else if (isEndedElsewhere(one)) {
         waiting.delete(held.field);
         tellChange();
+      } else if (now >= oldAt) {
+        giveUp(held, "It waited for a day. Read it again before you send it.");
+      } else if (isOvertaken(one)) {
+        giveUp(
+          held,
+          "The thread got another message meanwhile. Read yours again before you send it.",
+        );
       } else {
         void send(one);
       }
     }
-    if (pause < Infinity) timer = setTimeout(look, pause);
+    if (next < Infinity) timer = setTimeout(look, next - now);
   }
 
   return {
@@ -161,7 +193,18 @@ export function createHeldMessages<Held extends HeldMessage>(app: HeldMessageApp
       if (one !== undefined) end(one.held);
     },
     start: () => {
-      for (const held of app.storage.all()) if (!waiting.has(held.field)) add(held, true);
+      for (const held of app.storage.all()) {
+        if (waiting.has(held.field)) continue;
+        if (app.isUnchanged(held)) {
+          add(held, true);
+          continue;
+        }
+        app.storage.remove(held);
+        app.onNotSent(
+          held,
+          "The app could not keep all of it while it was closed. Read it again before you send it.",
+        );
+      }
       if (waiting.size > 0) tellChange();
       look();
       return () => clearTimeout(timer);

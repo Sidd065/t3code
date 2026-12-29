@@ -71,7 +71,8 @@ T3 Code's page about guest links does not apply here.
 Press Enter as usual. In a browser and in the desktop app the text stays in its field, a clock marks the thread in the list, and the message goes out by itself once the app reaches the machine again, also after a restart of the app. This works for new threads too, and with pictures and files. The phone app puts such a message into the thread at once and marks it until it is sent.
 
 - To take the message back, press **Esc** or choose **Cancel**. A change of the text, the model or the permissions takes it back as well, and Enter makes it wait again.
-- If it waited for more than a day, or if the machine refuses it, it stays in its field and a notice says why.
+- If the thread got another message meanwhile, from your phone for example, or if yours waited for more than a day, it stays in its field and a notice asks you to read it again. The same happens when the machine refuses it.
+- Text that you left unsent in the same thread on another device stays there. It appears in this field once the waiting message is out.
 - Answers to questions, approvals, side chats and messages to several models at once need a connection.
 
 ### Restore a deleted thread

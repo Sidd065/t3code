@@ -137,6 +137,8 @@ export function createForkTexts<R, E>(
     /** Whether a machine has told on this connection what other devices did to its texts. */
     heardAtom,
     setNote: sync.setNote,
+    /** The threads whose unsent message goes out by itself, for as long as it waits for that. */
+    setHeld: sync.setHeld,
     /** For the moment before the app can be gone. */
     flush: sync.flush,
     start: (storage: TextStorage) => {

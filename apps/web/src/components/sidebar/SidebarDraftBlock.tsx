@@ -38,8 +38,8 @@ import {
   JumpHintBadge,
   sidebarCardHeightRem,
 } from "./SidebarThreadRow";
+import { useWaitsForMachine } from "../../fork/heldFields";
 import { HeldMessageSign, SENDS_ON_RECONNECT } from "../../fork/HeldMessageSign";
-import { useComposerSendHeld } from "../chat/preparingComposerImages";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
 
@@ -184,7 +184,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               other: part`${{ count: attachmentCount }} attachments`,
             },
           )}`;
-  const hasHeldMessage = useComposerSendHeld(draftId);
+  const hasHeldMessage = useWaitsForMachine(draftId);
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
     statusLabel: hasHeldMessage ? SENDS_ON_RECONNECT : gt`Unsent draft`,

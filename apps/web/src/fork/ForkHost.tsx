@@ -28,7 +28,7 @@ export function ForkHost() {
       forkMachines.keepInStep(appAtomRegistry),
       startForkTexts(),
       startHeldMessages({
-        send: async (held, isWanted) => (await delivery).sendHeldMessage(held, isWanted),
+        send: async (...args) => (await delivery).sendHeldMessage(...args),
         open: (place) =>
           void router.navigate(
             typeof place === "string"

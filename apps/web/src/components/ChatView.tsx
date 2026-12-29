@@ -50,6 +50,7 @@ import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import { canThreadWait } from "../fork/heldMessages";
 import { waitsForMachineBanner } from "../fork/HeldMessageSign";
 import { useNewThreadAccount } from "../fork/useNewThreadAccount";
 import { useThreadNotices } from "../fork/useThreadNotices";
@@ -1754,11 +1755,6 @@ export default function ChatView(props: ChatViewProps) {
   const onHeldRequestIdsChange = useStableCallback((requestIds: ReadonlySet<string>) => {
     setHeldApprovalRequestIds((current) => (shallow(current, requestIds) ? current : requestIds));
   });
-  const canHoldMessage =
-    activeEnvironmentUnavailable &&
-    !operateDenied &&
-    multipleModelSelections === null &&
-    pendingApprovals.every(({ requestId }) => heldApprovalRequestIds.has(requestId));
   // Answering an approval or question on any client resumes quota spending, so include it in the key.
   const usageLimitsKey =
     activeProviderInstanceId === null || (isServerThread && activeThread === undefined)
@@ -3686,6 +3682,12 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const canHoldMessage =
+    activeEnvironmentUnavailable &&
+    !operateDenied &&
+    multipleModelSelections === null &&
+    pendingApprovals.every(({ requestId }) => heldApprovalRequestIds.has(requestId)) &&
+    canThreadWait({ activeMessageCount, activeThread, draftThread, isServerThread, sendEnvMode });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
     workspaceMissing: missingWorkspace !== null,

@@ -21,6 +21,7 @@ import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/provide
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
+import { draftSendState } from "../components/chat/chatViewSend";
 import { armFreshSession } from "../components/chat/freshSessionArms";
 import { showComposerSendHeld } from "../components/chat/preparingComposerImages";
 import type { useComposerSend } from "../components/chat/useComposerSend";
@@ -45,7 +46,9 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { environmentSession, readEnvironmentScopeDenied } from "../state/session";
+import { environmentShell } from "../state/shell";
 import { DEFAULT_INTERACTION_MODE } from "../types";
+import { showWaiting } from "./heldFields";
 import { forkMachines } from "./state";
 import { forkTexts } from "./texts";
 
@@ -78,6 +81,9 @@ const HeldTurn = Schema.Struct({
   environmentId: EnvironmentId,
   commandId: CommandId,
   at: Schema.Number,
+  isAfterOwn: Schema.optionalKey(Schema.Boolean),
+  /** When the thread got its newest message, as far as the app knew. */
+  newestAt: Schema.NullOr(Schema.String),
   threadId: ThreadId,
   messageId: MessageId,
   text: Schema.String,
@@ -104,7 +110,8 @@ const NONE: ReadonlyArray<HeldTurn> = [];
 const storage: HeldMessageApp<HeldTurn>["storage"] = {
   all: () => readLocalStorageValue(STORAGE_KEY, NONE, HeldTurns),
   save: (held) => write([...storage.all().filter(({ field }) => field !== held.field), held]),
-  remove: (name) => void write(storage.all().filter(({ field }) => field !== name)),
+  // Another window can hold a later message of the same field.
+  remove: (held) => void write(storage.all().filter((one) => one.commandId !== held.commandId)),
 };
 
 function write(all: ReadonlyArray<HeldTurn>): boolean {
@@ -182,12 +189,19 @@ function isUnchanged(held: HeldTurn): boolean {
   );
 }
 
+/** Guests count as well. A queued message that was edited counts as new. */
+function isOvertaken(held: HeldTurn): boolean {
+  const newestAt = readThreadShell(threadOf(held))?.latestUserAuthoredMessageAt;
+  return newestAt != null && newestAt !== held.newestAt && Date.parse(newestAt) > held.at;
+}
+
 const heldAtom = Atom.make(NONE).pipe(Atom.keepAlive, Atom.withLabel("fork:held-messages"));
 const readyMachinesAtom = Atom.make((get) => {
   const isReady = (environmentId: EnvironmentId) =>
     get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected" &&
-    // Another device can have sent or changed the text meanwhile.
+    // Another device can have sent the text meanwhile, or another one.
     (get(forkTexts.heardAtom(environmentId)) || !get(forkMachines.hasForkAtom(environmentId))) &&
+    get(environmentShell.statusAtom(environmentId)) === "live" &&
     get(environmentSession.sessionStateAtom(environmentId))._tag !== "Initial";
   return new Set(
     get(heldAtom).flatMap(({ environmentId }) => (isReady(environmentId) ? [environmentId] : [])),
@@ -206,11 +220,9 @@ function showHeld() {
     end();
   }
   for (const [key, field] of fields) {
-    if (!shown.has(key))
-      shown.set(
-        key,
-        showComposerSendHeld(key, () => messages.release(field)),
-      );
+    if (shown.has(key)) continue;
+    const ends = [showComposerSendHeld(key, () => messages.release(field)), showWaiting(key)];
+    shown.set(key, () => ends.forEach((end) => end()));
   }
 }
 
@@ -226,7 +238,8 @@ const IS_AWAY =
 function onNotSent(held: HeldTurn, reason: string) {
   const place = placeOf(held);
   const thread = readThreadShell(threadOf(held));
-  const isInReach = thread !== null || typeof place === "string";
+  const isListKnown = appAtomRegistry.get(environmentShell.hasSnapshotAtom(held.environmentId));
+  const isInReach = thread !== null || typeof place === "string" || !isListKnown;
   const notice = toastManager.add(
     stackedThreadToast({
       type: "error",
@@ -254,10 +267,12 @@ const messages = createHeldMessages<HeldTurn>({
   storage,
   isUnchanged,
   isReady: ({ environmentId }) => appAtomRegistry.get(readyMachinesAtom).has(environmentId),
-  send: async (held, isWanted) => host?.send(held, isWanted) ?? "busy",
+  isOvertaken,
+  send: async (...args) => host?.send(...args) ?? "busy",
   clear: (held) => discardComposerDraftContent(placeOf(held)),
   onNotSent,
   onChange: (all) => {
+    forkTexts.setHeld(all.map(threadOf));
     appAtomRegistry.set(heldAtom, all);
     showHeld();
   },
@@ -282,6 +297,25 @@ export function startHeldMessages(app: HeldMessageHost) {
 type SendInput = Parameters<typeof useComposerSend>[0];
 type SendContext = ReturnType<NonNullable<SendInput["composerRef"]["current"]>["getSendContext"]>;
 
+/** Before the message, a pull request's checkout or a move to a worktree needs the machine. */
+export function canThreadWait({
+  activeMessageCount,
+  activeThread,
+  draftThread,
+  isServerThread,
+  sendEnvMode,
+}: Pick<
+  SendInput,
+  "activeMessageCount" | "activeThread" | "draftThread" | "isServerThread" | "sendEnvMode"
+>): boolean {
+  const movesToWorktree =
+    isServerThread &&
+    activeMessageCount === 0 &&
+    sendEnvMode === "worktree" &&
+    !activeThread?.worktreePath;
+  return !movesToWorktree && checkoutPullRequestUrlToLink(draftThread) === null;
+}
+
 /** Whether the message would go out the same way later, when nobody looks at it. */
 export function canWaitForMachine(
   input: SendInput,
@@ -289,16 +323,10 @@ export function canWaitForMachine(
   context: SendContext | undefined,
 ): boolean {
   if (context === undefined || input.queuedRunEdit.isEditing) return false;
-  const movesThreadToWorktree =
-    input.isServerThread &&
-    input.activeMessageCount === 0 &&
-    input.sendEnvMode === "worktree" &&
-    !input.activeThread?.worktreePath;
   return (
+    canThreadWait(input) &&
     context.multipleModelSelections === null &&
     context.shownPendingApprovalIds.length === 0 &&
-    !movesThreadToWorktree &&
-    checkoutPullRequestUrlToLink(input.draftThread) === null &&
     !(context.selectedProvider === "codex" && parseCodexFeedbackCommand(prompt.trim()) !== null) &&
     !readEnvironmentScopeDenied(input.environmentId, AuthOrchestrationOperateScope)
   );
@@ -328,11 +356,14 @@ export function holdMessage(input: SendInput, planned: PlannedMessage): void {
   // Otherwise T3 Code could still replace it with the default of the project.
   if (isNew) setDraftThreadContext(composerDraftTarget, { workspaceExplicit: true });
   const group = isNew ? draftSendGroup(draftThread?.group, environmentId) : undefined;
+  const ref = scopeThreadRef(environmentId, thread.id);
   messages.hold({
     field: composerTargetKey(composerDraftTarget),
     environmentId,
     commandId: CommandId.make(randomUUID()),
     at: Date.now(),
+    ...(draftSendState(scopedThreadKey(ref)).sendInFlight.current ? { isAfterOwn: true } : {}),
+    newestAt: readThreadShell(ref)?.latestUserAuthoredMessageAt ?? null,
     threadId: thread.id,
     messageId: newMessageId(),
     text: planned.text,

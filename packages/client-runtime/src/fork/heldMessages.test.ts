@@ -22,25 +22,31 @@ function makeLaptop({ hasRoom = true } = {}) {
   const kept = new Map<string, Message>();
   const received = new Map<string, string>();
   const notices: Array<string> = [];
-  let field = "";
   let isConnected = false;
+  let newestAt = 0;
   let answer: () => HeldMessageResult | Promise<HeldMessageResult> = () => "sent";
   let preparations = Promise.resolve();
   let tries = 0;
-  const open = () => {
+  const now = () => vi.getMockedSystemTime()?.valueOf() ?? 0;
+  const open = (field = "") => {
     let shown: ReadonlyArray<Message> = [];
     const messages = createHeldMessages<Message>({
       storage: {
         all: () => [...kept.values()],
         save: (held) => hasRoom && Boolean(kept.set(held.field, held)),
-        remove: (name) => kept.delete(name),
+        remove: ({ commandId }) => {
+          for (const [name, held] of kept) if (held.commandId === commandId) kept.delete(name);
+        },
       },
       isUnchanged: ({ text }) => field === text,
       isReady: () => isConnected,
-      send: async ({ commandId, text }, isWanted) => {
+      isOvertaken: ({ at }) => newestAt > at,
+      send: async ({ commandId, text }, isWanted, onLeave) => {
         await preparations;
         if (!isWanted()) return "busy";
+        onLeave();
         tries += 1;
+        if (!received.has(commandId)) newestAt = now();
         received.set(commandId, text);
         return answer();
       },
@@ -48,29 +54,37 @@ function makeLaptop({ hasRoom = true } = {}) {
       onNotSent: (_held, reason) => notices.push(reason),
       onChange: (all) => (shown = all),
     });
-    return { ...messages, stop: messages.start(), isHeld: () => shown.length > 0 };
+    return {
+      stop: messages.start(),
+      field: () => field,
+      isHeld: () => shown.length > 0,
+      type: (text: string) => {
+        field = text;
+        messages.look();
+      },
+      enter: () =>
+        messages.hold({
+          field: FIELD,
+          environmentId: EnvironmentId.make("machine"),
+          commandId: `command-${received.size + kept.size}-${field}`,
+          at: now(),
+          text: field,
+        }),
+      escape: () => messages.release(FIELD),
+      look: messages.look,
+    };
   };
   let app = open();
-  const laptop = {
+  return {
     notices,
     open,
-    field: () => field,
+    field: () => app.field(),
     isHeld: () => app.isHeld(),
     received: () => [...received.values()],
     tries: () => tries,
-    type: (text: string) => {
-      field = text;
-      app.look();
-    },
-    enter: () =>
-      app.hold({
-        field: FIELD,
-        environmentId: EnvironmentId.make("machine"),
-        commandId: `command-${received.size + kept.size}-${field}`,
-        at: vi.getMockedSystemTime()?.valueOf() ?? 0,
-        text: field,
-      }),
-    escape: () => app.release(FIELD),
+    type: (text: string) => app.type(text),
+    enter: () => app.enter(),
+    escape: () => app.escape(),
     connect: async () => {
       isConnected = true;
       app.look();
@@ -80,14 +94,14 @@ function makeLaptop({ hasRoom = true } = {}) {
       isConnected = false;
       app.look();
     },
-    restart: () => {
+    restart: (field = app.field()) => {
       app.stop();
-      app = open();
+      app = open(field);
     },
+    phoneSends: () => (newestAt = now()),
     machineAnswers: (next: typeof answer) => (answer = next),
     uploadsUntil: (done: Promise<void>) => (preparations = done),
   };
-  return laptop;
 }
 
 beforeEach(() => vi.useFakeTimers({ now: Date.parse("2026-12-28T12:00:00.000Z") }));
@@ -137,16 +151,32 @@ it("sends nothing that was changed, taken back, or taken back in another window"
 
   laptop.disconnect();
   laptop.enter();
-  laptop.open().release(FIELD);
+  laptop.open(laptop.field()).escape();
   await laptop.connect();
   expect(laptop.received()).toEqual([]);
   expect(laptop.field()).toBe("Delete everything");
   expect(laptop.isHeld()).toBe(false);
+
+  // What another window sent in the same thread is another message.
+  laptop.disconnect();
+  laptop.enter();
+  const other = laptop.open(laptop.field());
+  other.type("Delete nothing");
+  other.enter();
+  laptop.type("");
+  await laptop.connect();
+  other.look();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(laptop.received()).toEqual(["Delete nothing"]);
 });
 
 it("sends nothing that was changed or taken back while its pictures were uploaded", async () => {
   const laptop = makeLaptop();
-  for (const changeOfMind of [() => laptop.type("See the picture"), () => laptop.escape()]) {
+  for (const changeOfMind of [
+    () => laptop.type("See the picture"),
+    () => laptop.escape(),
+    () => laptop.open(laptop.field()).escape(),
+  ]) {
     const uploaded = Promise.withResolvers<void>();
     laptop.uploadsUntil(uploaded.promise);
     laptop.disconnect();
@@ -219,16 +249,67 @@ it("keeps the text and gives the reason when it cannot be sent", async () => {
 
   laptop.disconnect();
   laptop.enter();
-  await vi.advanceTimersByTimeAsync(25 * HOUR_MS);
-  await laptop.connect();
-  expect(laptop.tries()).toBe(6);
+  await vi.advanceTimersByTimeAsync(24 * HOUR_MS);
   expect(laptop.notices).toEqual([
     "The thread is archived.",
     "The connection broke.",
-    "It waited for more than a day. Read it again before you send it.",
+    "It waited for a day. Read it again before you send it.",
   ]);
   expect(laptop.field()).toBe("Go on");
   expect(laptop.isHeld()).toBe(false);
+
+  // The app could not save all of it, a big picture for example.
+  laptop.enter();
+  laptop.restart("Go");
+  laptop.restart();
+  await laptop.connect();
+  expect(laptop.isHeld()).toBe(false);
+  expect(laptop.notices).toHaveLength(4);
+  expect(laptop.tries()).toBe(6);
+});
+
+it("asks before it sends into a thread that has moved on", async () => {
+  const laptop = makeLaptop();
+  laptop.type("Yes, do that");
+  laptop.enter();
+  await vi.advanceTimersByTimeAsync(HOUR_MS);
+  laptop.phoneSends();
+  await laptop.connect();
+  expect(laptop.received()).toEqual([]);
+  expect(laptop.notices).toEqual([
+    "The thread got another message meanwhile. Read yours again before you send it.",
+  ]);
+  expect(laptop.field()).toBe("Yes, do that");
+
+  const uploaded = Promise.withResolvers<void>();
+  laptop.uploadsUntil(uploaded.promise);
+  laptop.enter();
+  await vi.advanceTimersByTimeAsync(1_000);
+  laptop.phoneSends();
+  uploaded.resolve();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(laptop.received()).toEqual([]);
+  expect(laptop.notices).toHaveLength(2);
+
+  // The newest message can be this one, when the answer to it was lost.
+  for (const isRestarted of [false, true]) {
+    laptop.disconnect();
+    laptop.type(`Yes, do that. ${isRestarted}`);
+    laptop.enter();
+    await vi.advanceTimersByTimeAsync(1_000);
+    laptop.machineAnswers(() => {
+      laptop.disconnect();
+      return { reason: "The connection broke in the middle of an answer.", isFinal: true };
+    });
+    await laptop.connect();
+    expect(laptop.isHeld()).toBe(true);
+    if (isRestarted) laptop.restart();
+    laptop.machineAnswers(() => "sent");
+    await laptop.connect();
+    expect(laptop.field()).toBe("");
+  }
+  expect(laptop.received()).toEqual(["Yes, do that. false", "Yes, do that. true"]);
+  expect(laptop.notices).toHaveLength(2);
 });
 
 it("waits for the message before it, and leaves what is typed while it is on its way", async () => {
@@ -252,5 +333,13 @@ it("waits for the message before it, and leaves what is typed while it is on its
   expect(laptop.isHeld()).toBe(false);
   expect(laptop.received()).toEqual(["And then push"]);
   expect(laptop.field()).toBe("And then push. Also tag it");
+
+  const refused = Promise.withResolvers<HeldMessageResult>();
+  laptop.machineAnswers(() => refused.promise);
+  laptop.enter();
+  await vi.advanceTimersByTimeAsync(0);
+  laptop.escape();
+  refused.resolve({ reason: "The thread is archived.", isFinal: true });
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(laptop.notices).toEqual([]);
 });

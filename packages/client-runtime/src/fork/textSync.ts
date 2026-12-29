@@ -64,9 +64,16 @@ interface Entry {
   readonly common?: Pick<ForkText, "text" | "at">;
   /** When it was changed here since then. */
   readonly changedAt?: number;
+  /** Was written and got no answer yet, so the server may have it. */
+  readonly unanswered?: string;
+  /** The common text is another device's. It gets the field once the message here is out. */
+  readonly isNext?: true;
 }
 
 const NOTHING: Entry = {};
+
+const lastChange = ({ common, changedAt }: Entry) =>
+  changedAt ?? (Date.parse(common?.at ?? "") || 0);
 
 const idOf = ({ kind, environmentId, threadId }: TextRef) =>
   `${kind} ${scopedThreadKey({ environmentId, threadId })}`;
@@ -82,10 +89,15 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
   let storage: TextStorage | undefined;
   const since = new Map<string, string>();
   const entries = new Map<string, Entry>();
-  /** What is being typed here. */
-  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** What goes to its server in a moment. */
+  const timers = new Map<
+    string,
+    { readonly timer: ReturnType<typeof setTimeout>; readonly isTyping: boolean }
+  >();
   /** What was sent, until its answer or the news of it is here. */
   const onItsWay = new Map<string, { readonly text: string }>();
+  /** Messages that go out by themselves. Nothing takes their place, and no other device gets them. */
+  let held: ReadonlyMap<string, TextRef> = new Map();
   /** What did not reach its server, though it can be the server that refused. */
   const failed = new Set<EnvironmentId>();
   let failedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -124,14 +136,20 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
     at !== null && at <= (entries.get(idOf(ref))?.common?.at ?? "");
 
   const isChanged = (ref: TextRef) => {
-    const { common, changedAt } = entries.get(idOf(ref)) ?? NOTHING;
+    const { common, changedAt, unanswered } = entries.get(idOf(ref)) ?? NOTHING;
+    const isCommon = read(ref) === (common?.text ?? "") && unanswered === undefined;
     // Without a change here, another text than the common one is an older one that the app saved.
-    return read(ref) !== (common?.text ?? "") && (!common || changedAt !== undefined);
+    return !isCommon && (!common || changedAt !== undefined);
   };
 
-  const agree = (ref: TextRef, { text, at }: ForkText) => {
+  const agree = (ref: TextRef, { text, at }: Pick<ForkText, "text" | "at">) => {
     const id = idOf(ref);
-    const { changedAt, ...entry } = entries.get(id) ?? NOTHING;
+    const {
+      changedAt,
+      unanswered: _answered,
+      isNext: _seen,
+      ...entry
+    } = entries.get(id) ?? NOTHING;
     // While another text is on its way, this one is a change even if it is the common one.
     const isSettled = read(ref) === text && !onItsWay.has(id);
     keep(ref, {
@@ -147,13 +165,23 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
     showNotes();
   };
 
-  const wait = (ref: TextRef, pause: number) => {
+  const take = (ref: TextRef, kept: Pick<ForkText, "text" | "at">) => {
+    agree(ref, kept);
+    onItsWay.delete(idOf(ref));
+    show(ref, kept.text);
+    // The text that stood here is no change any more.
+    agree(ref, kept);
+  };
+
+  const stopWaiting = (id: string) => {
+    clearTimeout(timers.get(id)?.timer);
+    timers.delete(id);
+  };
+
+  const wait = (ref: TextRef, pause: number, isTyping = false) => {
     const id = idOf(ref);
-    clearTimeout(timers.get(id));
-    timers.set(
-      id,
-      setTimeout(() => void send(ref), pause),
-    );
+    stopWaiting(id);
+    timers.set(id, { timer: setTimeout(() => void send(ref), pause), isTyping });
   };
 
   /** The server has another text than the one it had in common with this device. */
@@ -164,31 +192,41 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
       onItsWay.delete(id);
       return agree(ref, kept);
     }
-    const { changedAt } = entries.get(id) ?? NOTHING;
-    // Emptied here, it was most often sent, and that says nothing about a text that came later.
-    const keptAt = (read(ref) === "" ? undefined : kept.typedAt) ?? kept.at ?? "";
-    const isLater = kept.text === "" || Date.parse(keptAt) <= (changedAt ?? 0);
-    const staysHere = (changedAt !== undefined || isChanged(ref)) && (timers.has(id) || isLater);
-    agree(ref, kept);
-    if (!staysHere && read(ref) !== kept.text) {
-      onItsWay.delete(id);
-      show(ref, kept.text);
-      // The text here lost against a later one, and is no change any more.
-      agree(ref, kept);
+    const entry = entries.get(id) ?? NOTHING;
+    const here = read(ref);
+    if (kept.text === here || kept.text === entry.unanswered) return agree(ref, kept);
+    if (kept.text !== "" && (held.has(id) || entry.isNext)) {
+      const { text, at } = kept;
+      return keep(ref, { common: { text, at }, changedAt: lastChange(entry), isNext: true });
     }
+    const isLater =
+      kept.text === "" || Date.parse(kept.typedAt ?? kept.at ?? "") <= (entry.changedAt ?? 0);
+    // A field was emptied of the text that stood in it, not of one that nobody saw here.
+    const staysHere =
+      here !== "" &&
+      (entry.changedAt !== undefined || isChanged(ref)) &&
+      (timers.get(id)?.isTyping || isLater);
+    if (staysHere) agree(ref, kept);
+    else take(ref, kept);
   };
 
   async function send(ref: TextRef): Promise<void> {
     const id = idOf(ref);
-    clearTimeout(timers.get(id));
-    timers.delete(id);
+    stopWaiting(id);
     // One at a time. What was typed meanwhile goes when this one is through.
-    if (onItsWay.has(id) || !isChanged(ref)) return;
+    if (onItsWay.has(id) || held.has(id) || !isChanged(ref)) return;
     const { environmentId, threadId, kind } = ref;
     const sent = { text: read(ref) };
+    const entry = entries.get(id) ?? NOTHING;
+    const { common, changedAt } = entry;
+    if (common && entry.isNext) {
+      if (sent.text === "") take(ref, common);
+      return;
+    }
     if (sent.text.length > FORK_TEXT_MAX_LENGTH) return;
     onItsWay.set(id, sent);
-    const { common, changedAt } = entries.get(id) ?? NOTHING;
+    // The first one without an answer counts. Those after it did not even leave.
+    keep(ref, { unanswered: sent.text, ...entry });
     const kept = await write(environmentId, {
       threadId,
       kind,
@@ -213,6 +251,8 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
       if (kept.text === sent.text || read(ref) !== sent.text) agree(ref, kept);
       else hear(ref, kept);
     }
+    const { unanswered: _answered, ...answered } = entries.get(id) ?? NOTHING;
+    keep(ref, answered);
     if (!timers.has(id) && isChanged(ref)) wait(ref, SEND_AFTER_MS);
   }
 
@@ -220,14 +260,15 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
     if (isRemoved(ref.environmentId)) return;
     const id = idOf(ref);
     const text = read(ref);
-    const { changedAt: _before, ...entry } = entries.get(id) ?? NOTHING;
-    if (text === (entry.common?.text ?? "") && !onItsWay.has(id)) {
-      clearTimeout(timers.get(id));
-      timers.delete(id);
-      return keep(ref, entry);
+    const entry = entries.get(id) ?? NOTHING;
+    const isOpen = onItsWay.has(id) || entry.unanswered !== undefined;
+    if (text === (entry.common?.text ?? "") && !isOpen) {
+      stopWaiting(id);
+      const { changedAt: _before, isNext: _seen, ...settled } = entry;
+      return keep(ref, settled);
     }
     keep(ref, { ...entry, changedAt: Date.now() });
-    if (text !== "") return wait(ref, SEND_AFTER_MS);
+    if (text !== "") return wait(ref, SEND_AFTER_MS, true);
     // Most often it was sent, and must not come back when the app ends now.
     save();
     wait(ref, 0);
@@ -269,8 +310,7 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
       return () => {
         isRunning = false;
         stop();
-        for (const timer of timers.values()) clearTimeout(timer);
-        timers.clear();
+        for (const id of timers.keys()) stopWaiting(id);
         clearTimeout(failedTimer);
         if (saveTimer !== undefined) save();
       };
@@ -285,16 +325,26 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
       sendChanged(environmentId);
       saveSoon();
     },
+    /** A message that is not held any more is out, or is an unsent one like others again. */
+    setHeld: (threads: ReadonlyArray<ScopedThreadRef>) => {
+      const before = held;
+      held = new Map(
+        threads.map((thread): [string, TextRef] => {
+          const ref: TextRef = { kind: "unsent", ...thread };
+          return [idOf(ref), ref];
+        }),
+      );
+      // A moment later, because the field of a message that is out is emptied after this.
+      for (const [id, ref] of before) if (!held.has(id) && !timers.has(id)) wait(ref, 0);
+    },
     setNote: (thread: ScopedThreadRef, text: string) => {
       const ref: TextRef = { kind: "note", ...thread };
       show(ref, text);
       edited(ref);
     },
     /** When the thread's unsent message was changed last, on any device. */
-    unsentAt: (thread: ScopedThreadRef) => {
-      const { common, changedAt } = entries.get(idOf({ kind: "unsent", ...thread })) ?? NOTHING;
-      return changedAt ?? (Date.parse(common?.at ?? "") || 0);
-    },
+    unsentAt: (thread: ScopedThreadRef) =>
+      lastChange(entries.get(idOf({ kind: "unsent", ...thread })) ?? NOTHING),
     /** Sends and saves what still waits a moment, because the app can be gone the next. */
     flush: () => {
       for (const id of timers.keys()) {
@@ -307,8 +357,7 @@ export function createTextSync({ unsent, write, isRemoved, onNotes }: TextSyncIn
     forget: (environmentId: EnvironmentId) => {
       for (const ref of refsOf(environmentId)) {
         const id = idOf(ref);
-        clearTimeout(timers.get(id));
-        timers.delete(id);
+        stopWaiting(id);
         entries.delete(id);
       }
       since.delete(environmentId);

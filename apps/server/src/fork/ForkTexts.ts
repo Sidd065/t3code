@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -107,7 +108,12 @@ const make = Effect.gen(function* () {
           SELECT ${columns} FROM thread_text
           WHERE ${since === null ? sql`text <> ''` : sql`at > ${since}`}
           ORDER BY at
-        `.pipe(Effect.orDie);
+        `.pipe(
+          Effect.tapError((cause) => Effect.logWarning("fork.texts-unread", { cause })),
+          // oxlint-disable-next-line t3code/no-unbounded-retry -- a device sends no waiting message before it has heard these
+          Effect.retry(Schedule.spaced("5 seconds")),
+          Effect.orDie,
+        );
         return Stream.concat(
           Stream.make(present),
           Stream.map(Stream.fromSubscription(news), (text) => [text]),
