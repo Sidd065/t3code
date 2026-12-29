@@ -166,6 +166,7 @@ const EDITS = [
       '  {\n    id: "guest-links",\n    title: msg("Guest links"),\n    to: "/settings/labs",\n    scope: "environment-defaults",\n    searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],\n  },\n',
       "",
     ],
+    ['      "host-request-notifications",\n', ""],
   ],
   [
     "apps/web/src/components/settings/SettingsPanels.tsx",
@@ -177,7 +178,7 @@ const EDITS = [
   [
     "apps/web/src/components/settings/settingsSearch.ts",
     [
-      '  {\n    id: "host-request-notifications",\n    title: msg("T3 Connect join requests"),\n    to: "/settings/general",\n    desktopOnly: true,\n    searchTerms: [msg("Notifications"), msg("Add machine")],\n  },\n',
+      '  {\n    id: "host-request-notifications",\n    title: msg("T3 Connect join requests"),\n    to: "/settings/general",\n    desktopOnly: true,\n    searchTerms: [msg("Add machine")],\n  },\n',
       "",
     ],
   ],
