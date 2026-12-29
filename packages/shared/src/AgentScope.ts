@@ -66,6 +66,8 @@ export interface AgentScopeShape {
    * it, even when the next session runs without one (Cursor, OpenCode).
    */
   readonly clear: (threadId: string) => Effect.Effect<void>;
+  /** Lets go of what agents left running with nohup, setsid or "&", so that `stop` spares it. */
+  readonly keepJobs?: Effect.Effect<void>;
 }
 
 export function trackAgentProcess(

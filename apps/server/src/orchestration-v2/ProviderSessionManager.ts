@@ -2033,6 +2033,7 @@ export const layerWithOptions = (
                       input.detachedThreadId,
                     );
                   }
+                  yield* agentScope.keepJobs ?? Effect.void;
                   const closeExit = yield* closeScopeWithin(entry.scope, {
                     providerSessionId: input.providerSessionId,
                     reason: input.reason,
