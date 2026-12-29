@@ -7,10 +7,10 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { getMessages } from "gt-react";
 
-import { resolveDefaultWorktreeBaseBranch } from "../components/BranchToolbar.logic";
 import { boundAttachmentIds, withMessageContext } from "../components/ChatView.logic";
 import { draftSendState, prepareTurnAttachments } from "../components/chat/chatViewSend";
 import { disarmFreshSession, readFreshSessionArm } from "../components/chat/freshSessionArms";

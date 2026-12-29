@@ -52,7 +52,7 @@ export function ModelAndEffort({
           shown.model,
         )}
         triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-        triggerAriaLabel={label}
+        settingLabel={label}
         {...(value === null ? { triggerLabel: emptyLabel } : {})}
         onInstanceModelChange={(instanceId, model) =>
           onChange(pickModelSelection(value, instanceId, model))
