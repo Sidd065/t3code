@@ -3744,9 +3744,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    ["completed", "shell", false],
-    ["cancelled", "shell", false],
-    ["completed", "watchdog-monitor", false],
+    ["completed", "shell", true],
+    ["cancelled", "shell", true],
+    ["completed", "watchdog-monitor", true],
     ["failed", "awaited-monitor", false],
     ["completed", "awaited-monitor", true],
   ] as const)(

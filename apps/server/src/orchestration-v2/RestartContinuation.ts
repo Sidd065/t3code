@@ -20,10 +20,8 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
   awaitingProviderThreadId,
-  cancelledRosterTaskWork,
   cancelledTurnItemWork,
   continuationFailedBeforePrompt,
-  isAwaitedWork,
   isRestartContinuationSource,
   cancelledBeforeStart,
   isRestartNoteSource,
@@ -94,7 +92,7 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
 );
 
 /** App-owned delegations continue in their own threads and report back. */
-function hasOpenAwaitedWork(
+function hasOpenWork(
   projection: Pick<ProjectionRuntimeRecoveryState, "runs" | "turnItems">,
   providerThread: ProjectionRuntimeRecoveryState["providerThreads"][number],
 ): boolean {
@@ -107,19 +105,15 @@ function hasOpenAwaitedWork(
       (item.childThreadId !== null || item.remoteChild !== undefined)
     )
       return false;
-    const work = cancelledTurnItemWork(item);
     return (
-      work !== undefined &&
-      isAwaitedWork(work) &&
+      cancelledTurnItemWork(item) !== undefined &&
       awaitingProviderThreadId(item, projection.runs) === providerThread.id
     );
   });
   return (
     openItem ||
     (providerThread.ownerNodeId === null &&
-      (providerThread.pendingBackgroundTasks ?? []).some((task) =>
-        isAwaitedWork(cancelledRosterTaskWork(task)),
-      ))
+      (providerThread.pendingBackgroundTasks?.length ?? 0) > 0)
   );
 }
 
@@ -181,7 +175,7 @@ export function restartContinuationRun(
     (!preparedContinuation && (session.status === "stopped" || session.status === "error"))
   )
     return;
-  if (settled) return hasOpenAwaitedWork(projection, providerThread) ? run : undefined;
+  if (settled) return hasOpenWork(projection, providerThread) ? run : undefined;
   if (
     liveTurnRequired &&
     !projection.providerTurns.some(

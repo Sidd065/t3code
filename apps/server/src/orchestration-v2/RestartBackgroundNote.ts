@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
+import { isScheduledJob } from "@t3tools/shared/fork/backgroundTasks";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -148,19 +149,31 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
 
 const MAX_NOTE_ENTRIES = 10;
 
-/** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
-export type BackgroundWorkLossCause = "server_restart" | "provider_exit";
+/** Why background work stopped, for example the provider process exiting under a live server. */
+const LOSS_REASONS = {
+  server_restart: "the T3 server restarted",
+  provider_exit: "the agent runtime process exited",
+  account_change: "this thread moved to another account",
+};
+export type BackgroundWorkLossCause = keyof typeof LOSS_REASONS;
+
+/** An agent that creates them again has them twice. */
+const SCHEDULED_JOBS_NOTE =
+  "These scheduled jobs come back by themselves, except a one-time job whose time has passed. Look at CronList, and create again only what is missing:";
 
 /** Bounds entries and labels to protect the context budget. */
 export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
 ): string {
-  const omitted = work.length - MAX_NOTE_ENTRIES;
+  const lost = work.filter(({ id }) => !isScheduledJob(id));
+  const jobs = work.filter(({ id }) => isScheduledJob(id));
+  const omitted = lost.length - MAX_NOTE_ENTRIES;
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
+    `Note: ${LOSS_REASONS[cause]}${lost.length === 0 ? "." : ", and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:"}`,
+    ...lost.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
+    ...(jobs.length > 0 ? [SCHEDULED_JOBS_NOTE, ...jobs.map(({ label }) => `- ${label}`)] : []),
   ].join("\n");
 }
 
@@ -366,9 +379,9 @@ function isNoteSource(
 }
 
 /**
- * Matches the Working-section hold: a shell or monitor wakes it only when the agent said it
- * waits on it. Most are dev servers and their watchdogs, so their note waits for the next
- * user message.
+ * Matches the Working-section hold: a shell or monitor holds it only when the agent said it
+ * waits on it. Most are dev servers and their watchdogs, so nobody waits for the turn that
+ * starts them again.
  */
 export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
   return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
@@ -411,7 +424,9 @@ export function restartContinuedRunIds(
   source: Pick<OrchestrationV2Run, "id" | "status" | "restartCancelledBackgroundWork">,
 ): ReadonlyArray<RunId> {
   const owners = awaitedWorkOwners(source);
-  return source.status === "completed" && owners.length > 0 ? owners : [source.id, ...owners];
+  return source.status === "completed" && (source.restartCancelledBackgroundWork?.length ?? 0) > 0
+    ? owners
+    : [source.id, ...owners];
 }
 
 export function runOutcome(
@@ -695,7 +710,8 @@ export function answeringRestartContinuation(
   if (latest.status !== "interrupted" && latest.status !== "cancelled") return latest;
   let current = run;
   while (current.id !== latest.id) {
-    if (current.status === "completed" && otherLostWorkOwners(current).length > 0) return current;
+    if (current.status === "completed" && !restartContinuedRunIds(current).includes(current.id))
+      return current;
     const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
     if (next === undefined) break;
     current = next;
@@ -766,13 +782,12 @@ export function restartContinuationBlockReason(
   if (waitingSecret) return "secret-request";
 }
 
+/** Any lost work wakes its agent, which counted on hearing of the end of each command. */
 export function isRestartContinuationSource(
   source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
   providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
 ): boolean {
-  return isRestartNoteSource(source, providerTurns)
-    ? (source.restartCancelledBackgroundWork ?? []).some(isAwaitedWork)
-    : source.status === "cancelled";
+  return source.status === "cancelled" || isRestartNoteSource(source, providerTurns);
 }
 
 /** Built once per call so long threads are read a bounded number of times, not once per run. */

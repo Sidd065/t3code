@@ -239,7 +239,7 @@ describe("Spec: Run Execution", () => {
   });
 
   it.effect.each([true, false] as const)(
-    "records lost background work on idle session exit and wakes only when awaited (%s)",
+    "records lost background work on idle session exit and wakes the agent (awaited: %s)",
     (awaited) => {
       const idleExitStory = Story.make({
         name: `idle-exit-bg-${String(awaited)}`,
@@ -263,13 +263,9 @@ describe("Spec: Run Execution", () => {
         ),
         Story.emit(Provider.turnCompleted(t1)),
         Story.emit(Provider.streamEnded(t1)),
-        ...(awaited
-          ? [
-              Story.turnStarts(t1, new RegExp(taskId)),
-              Story.emit(Provider.turnCompleted(t1)),
-              Story.runs(t1, ["completed", "completed"]),
-            ]
-          : [Story.runs(t1, ["completed"])]),
+        Story.turnStarts(t1, new RegExp(taskId)),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed"]),
         Story.projection(t1, (p) => {
           assert.deepEqual(
             p.runs[0]?.restartCancelledBackgroundWork?.map((work) => work.id),

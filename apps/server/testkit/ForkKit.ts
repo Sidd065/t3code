@@ -136,6 +136,13 @@ export const weekOf = (week: {
   ...week,
 });
 
+/** What Claude Code lists for timers that its agent set. */
+export const SCHEDULED_JOB = {
+  taskId: "claude-session-cron:a1",
+  description: "Scheduled job (0 9 * * *)",
+};
+export const WAKEUP = { taskId: "claude-scheduled-wakeup", description: "Scheduled wakeup" };
+
 /** The agent got some work done, so the thread is no longer new when its account stops it. */
 export const works = (threadId: ThreadId, text = "long work"): Steps => [
   ...Story.runningTurn(threadId, text),
@@ -434,7 +441,7 @@ export function makeForkStory(name: string) {
       ),
     );
 
-  type OnThread = (threadId: ThreadId) => Effect.Effect<void, StepFailed>;
+  type OnThread = (threadId: ThreadId, turn?: number) => Effect.Effect<void, StepFailed>;
   let waitedFor: OnThread = () => Effect.fail(failed("The server does not run."));
   let takenOver: OnThread = waitedFor;
   const heard = new Map<ThreadId, string | undefined>();
@@ -446,12 +453,19 @@ export function makeForkStory(name: string) {
     const outer = yield* Effect.scope;
     inBackground = (work) => Effect.asVoid(Effect.forkIn(work, outer));
     waitedFor = Effect.fnUntraced(
-      function* (threadId) {
+      function* (threadId, turn) {
         const threads = yield* ThreadManagement.ThreadManagementService;
         const shell = yield* threads.getThreadShell(threadId);
         if (shell === null) return yield* failed(`${threadId} does not exist`);
+        const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+        const named = runs.find(({ ordinal }) => ordinal === turn);
         yield* threads
-          .waitForThread({ projectId: shell.projectId, threadId, timeoutMs: 24 * HOUR_MS })
+          .waitForThread({
+            projectId: shell.projectId,
+            threadId,
+            timeoutMs: 24 * HOUR_MS,
+            ...(named === undefined ? {} : { runId: named.id }),
+          })
           .pipe(
             Effect.tap(({ run }) => Effect.sync(() => heard.set(threadId, run?.status))),
             Effect.forkIn(outer),
@@ -550,21 +564,23 @@ export function makeForkStory(name: string) {
         `${threadId} has an old conversation`,
         Effect.suspend(() => takenOver(threadId)),
       ),
-    /** What runs in the background of the thread from now on. */
-    background: (threadId: ThreadId, ...commands: ReadonlyArray<string>): Steps => [
+    /** The commands in the background of the thread from now on, and its agent's timers. */
+    background: (
+      threadId: ThreadId,
+      ...tasks: ReadonlyArray<string | typeof SCHEDULED_JOB>
+    ): Steps => [
       Story.run(
-        `${commands.length} commands in the background`,
+        `${tasks.length} tasks in the background`,
         Effect.sync(() => {
-          hasBackgroundWork = commands.length > 0;
+          hasBackgroundWork = tasks.length > 0;
         }),
       ),
       Story.emit(
         Provider.backgroundTasks(
           threadId,
-          commands.map((description, index) => ({
-            taskId: `task-${index}`,
+          tasks.map((task, index) => ({
             kind: "command" as const,
-            description,
+            ...(typeof task === "string" ? { taskId: `task-${index}`, description: task } : task),
           })),
         ),
       ),
@@ -584,11 +600,11 @@ export function makeForkStory(name: string) {
           ),
         ),
       ),
-    /** Another agent waits for the end of the thread from now on. */
-    waitFor: (threadId: ThreadId): Steps =>
+    /** Another agent waits for the end of the thread from now on, or for one of its turns. */
+    waitFor: (threadId: ThreadId, turn?: number): Steps =>
       Story.run(
         `an agent waits for ${threadId}`,
-        Effect.suspend(() => waitedFor(threadId)),
+        Effect.suspend(() => waitedFor(threadId, turn)),
       ),
     /** What that agent heard. Undefined: it still waits. */
     hears: (threadId: ThreadId, expected: string | undefined): Steps =>

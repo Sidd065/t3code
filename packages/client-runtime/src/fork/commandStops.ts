@@ -1,5 +1,6 @@
 /** Stopping one background command of an agent, as web and phone offer it. */
 import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
+import { isScheduledJob } from "@t3tools/shared/fork/backgroundTasks";
 import { goesOnAfter, waitsForCommand } from "@t3tools/shared/fork/commandStops";
 
 import type { ThreadStructure } from "../state/models.ts";
@@ -37,10 +38,7 @@ export function commandStopsOf(structure: ThreadStructure | null): CommandStops 
 
 export const STOP_AND_CONTINUE = "Stop and continue";
 
-/** Claude Code lists its scheduled jobs as commands, but only the agent itself can end one. */
-const isScheduledJob = (taskId: string) => taskId.startsWith("claude-session-cron:");
-
-/** What the button for this command says, or null for no button. */
+/** What the button for this command says, or null for no button. Only the agent ends a scheduled job. */
 export function commandStopLabel(stops: CommandStops, task: OrchestrationV2PendingBackgroundTask) {
   const isCommand = task.kind === "command" || task.kind === "monitor";
   if (stops === "none" || !isCommand || isScheduledJob(task.taskId)) return null;

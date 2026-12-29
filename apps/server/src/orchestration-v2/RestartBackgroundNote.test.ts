@@ -20,6 +20,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 import {
+  answeringRestartContinuation,
   cancelledTurnItemWork,
   delegatedDeliveryFailedBeforePrompt,
   delegatedDeliveryStartRetry,
@@ -111,6 +112,20 @@ it("lists each native child once across unfinished restarts, including pre-upgra
   }
   const { work } = restartContinuationNote(runs.at(-1)!, runs, [], []);
   assert.deepEqual(work, [...runs[0]!.restartCancelledBackgroundWork!, shell]);
+});
+
+it("leaves a finished run its result when only its unawaited work starts again", () => {
+  const answering = (mark: { readonly awaited?: true }) => {
+    const finished = run(1, claudeThread, {
+      restartCancelledBackgroundWork: [{ kind: "shell", label: "npm run dev", ...mark }],
+    });
+    const stopped = run(2, claudeThread, {
+      status: "interrupted",
+      restartContinuationOfRunId: finished.id,
+    });
+    return answeringRestartContinuation([finished, stopped], finished).status;
+  };
+  assert.deepEqual([answering({}), answering({ awaited: true })], ["completed", "interrupted"]);
 });
 
 it("counts a prompted mid-turn or chained continuation as delivering the note", () => {
