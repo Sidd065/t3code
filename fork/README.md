@@ -146,4 +146,4 @@ In a browser and in the desktop app, Enter holds a message while its machine is 
 | Files and uploads                   | `ForkFiles`, `ForkUploads` | `fileActions`, `upload`                                           | `useFileChanges`, `FileDialogs` | `FileMenu`, `modules/fork-files` |
 | Tunnel                              | `ForkTunnel`               | `machineUrls`                                                     |                                 |                                  |
 
-Server files are in `apps/server/src/fork`. The stories in `apps/server/stories/*.fork.story.ts` show how the parts work together and are the best place to start reading.
+Server files are in `apps/server/src/fork`. The desktop app has one file of ours, `apps/desktop/src/fork/ConnectionsWithoutKeyring.ts`: T3 Code itself cannot add a machine on a Linux desktop without a keyring. The stories in `apps/server/stories/*.fork.story.ts` show how the parts work together and are the best place to start reading.

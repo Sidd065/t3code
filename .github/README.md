@@ -39,7 +39,7 @@ t3 service install   # runs now, and whenever the machine starts
 t3 pair              # a link and a QR code for each device
 ```
 
-**Desktop app** (Linux x64): the AppImage or the `.deb` package. It has a server of its own and can also connect to other machines.
+**Desktop app** (Linux x64): the AppImage or the `.deb` package. It has a server of its own and can also connect to other machines. Their keys are kept in the keyring of your desktop, or in a file that only you can read if it has none.
 
 **Phone app** (Android): the `.apk` file. It tells you about new versions and installs them. Notifications come through Firebase, and the released app only listens to its owner's project. For your own, [build the app](../fork/README.md#building) with your own `google-services.json`.
 
