@@ -34,6 +34,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as Config from "../config.ts";
+import { perThread } from "../fork/detachedJobs.ts";
 import { macAgentUsage } from "./Model.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 import { readWindowsFixedDrivesNative, type WindowsFixedDrive } from "./windowsFixedDrives.ts";
@@ -1307,7 +1308,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     };
     return {
       ...pressure,
-      heaviestAgents: heaviestAgents(agentUsage, hostPressureRanking(pressure)),
+      heaviestAgents: heaviestAgents(perThread(agentUsage), hostPressureRanking(pressure)),
     } satisfies HostPressure;
   });
 

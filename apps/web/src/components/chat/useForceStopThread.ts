@@ -31,7 +31,8 @@ export function useForceStopThread(environmentId: EnvironmentId) {
     setStoppingThreadId(threadId);
     const result = await forceStop({
       environmentId,
-      input: runId === undefined ? { threadId } : { threadId, runId },
+      // Without a run it is to free the machine.
+      input: runId === undefined ? { threadId, withJobs: true } : { threadId, runId },
     });
     setStoppingThreadId(null);
     if (result._tag === "Failure") {

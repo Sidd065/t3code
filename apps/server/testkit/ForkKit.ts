@@ -70,6 +70,7 @@ import {
   type StoryServer,
   type Steps,
 } from "./story/Story.ts";
+import type { StubTurn } from "./story/StubAdapter.ts";
 
 export const HOUR_MS = 60 * 60_000;
 export const MODEL = "test-model";
@@ -139,10 +140,43 @@ export const weekOf = (week: {
 
 /** What Claude Code lists for timers that its agent set. */
 export const SCHEDULED_JOB = {
+  kind: "command",
   taskId: "claude-session-cron:a1",
   description: "Scheduled job (0 9 * * *)",
-};
-export const WAKEUP = { taskId: "claude-scheduled-wakeup", description: "Scheduled wakeup" };
+} as const;
+export const WAKEUP = {
+  kind: "background_task",
+  taskId: "claude-scheduled-wakeup",
+  description: "Scheduled wakeup",
+} as const;
+
+/** The text of a command, or a timer. */
+type BackgroundTask = string | typeof SCHEDULED_JOB | typeof WAKEUP;
+const tasksOf = (tasks: ReadonlyArray<BackgroundTask>) =>
+  tasks.map((task, index) =>
+    typeof task === "string"
+      ? { kind: "command" as const, taskId: `task-${index}`, description: task }
+      : task,
+  );
+
+/** What Claude's adapter says when its process ended and took this along. */
+export const lostWork = (
+  { driver, providerThreadId, threadId }: StubTurn,
+  ...tasks: ReadonlyArray<BackgroundTask>
+) => ({
+  type: "background_work.lost" as const,
+  driver,
+  threadId,
+  providerThreadId,
+  tasks: tasksOf(tasks),
+});
+export const losesWork = (threadId: ThreadId, ...tasks: ReadonlyArray<BackgroundTask>): Steps =>
+  Story.emit({
+    _tag: "ProviderEventBuilder",
+    label: `${tasks.length} tasks are lost`,
+    threadId,
+    build: (turn) => Effect.succeed({ events: [lostWork(turn, ...tasks)] }),
+  });
 
 /** The agent got some work done, so the thread is no longer new when its account stops it. */
 export const works = (threadId: ThreadId, text = "long work"): Steps => [
@@ -447,6 +481,7 @@ export function makeForkStory(name: string) {
   type OnThread = (threadId: ThreadId, turn?: number) => Effect.Effect<void, StepFailed>;
   let waitedFor: OnThread = () => Effect.fail(failed("The server does not run."));
   let takenOver: OnThread = waitedFor;
+  let forceStopped: OnThread = waitedFor;
   const heard = new Map<ThreadId, string | undefined>();
   /** What the owner heard about each thread that they deleted. */
   const deletions = new Map<ThreadId, "kept" | "refused" | "no answer">();
@@ -498,6 +533,14 @@ export function makeForkStory(name: string) {
       Effect.mapError(({ message }) => failed(message)),
       Effect.provideContext(server),
     );
+    forceStopped = (threadId) =>
+      ThreadManagement.ThreadManagementService.use((threads) =>
+        threads.forceStopThread({ threadId }),
+      ).pipe(
+        Effect.asVoid,
+        Effect.mapError(({ message }) => failed(message)),
+        Effect.provideContext(server),
+      );
     const context = yield* Effect.context<never>();
     const database = yield* Layer.build(ForkDatabase.layerMemory).pipe(Effect.orDie);
     const layer = Layer.mergeAll(ForkPush.layer, ForkTrash.layer, ForkCommandStops.layer).pipe(
@@ -579,25 +622,14 @@ export function makeForkStory(name: string) {
         }),
       ),
     /** The commands in the background of the thread from now on, and its agent's timers. */
-    background: (
-      threadId: ThreadId,
-      ...tasks: ReadonlyArray<string | typeof SCHEDULED_JOB>
-    ): Steps => [
+    background: (threadId: ThreadId, ...tasks: ReadonlyArray<BackgroundTask>): Steps => [
       Story.run(
         `${tasks.length} tasks in the background`,
         Effect.sync(() => {
           hasBackgroundWork = tasks.length > 0;
         }),
       ),
-      Story.emit(
-        Provider.backgroundTasks(
-          threadId,
-          tasks.map((task, index) => ({
-            kind: "command" as const,
-            ...(typeof task === "string" ? { taskId: `task-${index}`, description: task } : task),
-          })),
-        ),
-      ),
+      Story.emit(Provider.backgroundTasks(threadId, tasksOf(tasks))),
     ],
     /**
      * The owner ends one background command. The agent answers at once, or for "slow…" after 30 s.
@@ -613,6 +645,12 @@ export function makeForkStory(name: string) {
             ),
           ),
         ),
+      ),
+    /** "Force stop". The story says what the kill does, with an `AgentScope` of its own. */
+    forceStops: (threadId: ThreadId): Steps =>
+      Story.run(
+        `the owner ends the agent of ${threadId} by force`,
+        Effect.suspend(() => forceStopped(threadId)),
       ),
     /** Another agent waits for the end of the thread from now on, or for one of its turns. */
     waitFor: (threadId: ThreadId, turn?: number): Steps =>

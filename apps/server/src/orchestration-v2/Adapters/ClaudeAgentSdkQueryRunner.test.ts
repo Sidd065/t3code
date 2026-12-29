@@ -720,6 +720,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       alive.resume();
 
       const stopped = yield* Deferred.make<string>();
+      let couldKeepJobs = false;
       const session = yield* openFakeCli(cli).pipe(
         Effect.provide(
           realQueryRunner.pipe(
@@ -729,6 +730,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
                 wrap: ({ command, args }) =>
                   Effect.succeed({ command, args, unit: "t3code-claude-test.scope" }),
                 stop: (unit) => Deferred.succeed(stopped, unit).pipe(Effect.asVoid),
+                keepJobs: Effect.sync(() => void (couldKeepJobs = !alive.closed)),
               }),
             ),
           ),
@@ -738,6 +740,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       yield* session.close;
       yield* Effect.promise(() => leftoverStopped);
       assert.strictEqual(yield* Deferred.await(stopped), "t3code-claude-test.scope");
+      assert.isTrue(couldKeepJobs);
     }),
   );
 

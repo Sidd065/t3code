@@ -2652,7 +2652,11 @@ export const makeClaudeQueryRunner = (
           // because the SDK then rejects every interrupt.
           if (processExit && sessionId && !stopped && !closed) noteClosing(sessionId, processExit);
           closed = true;
-          return processExited || descendants === undefined ? Effect.void : descendants.refresh;
+          if (processExited) return Effect.void;
+          const keepJobs = agentScope.keepJobs ?? Effect.void;
+          return descendants === undefined
+            ? keepJobs
+            : Effect.andThen(keepJobs, descendants.refresh);
         }).pipe(
           Effect.andThen(Queue.shutdown(promptQueue)),
           Effect.andThen(closeStdio),
@@ -9024,6 +9028,52 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
+        /** Before this state is cleared. With `dropWakes`, nothing will replay the buffered wakes. */
+        const reportLostBackgroundWork = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          options?: { readonly dropWakes?: boolean | undefined },
+        ) {
+          const remembered = (yield* Ref.get(lastProviderThreadByNativeThread)).get(nativeThreadId);
+          if (remembered === undefined || remembered.appThreadId === null) return;
+          // Idle outcomes reach Claude only through a wake; a requested one still delivers its buffer.
+          const replayed =
+            options?.dropWakes !== true &&
+            (yield* Ref.get(requestedContinuations)).has(nativeThreadId)
+              ? ((yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [])
+              : [];
+          const tasks = [
+            ...publishedPendingBackgroundTasks(
+              nativeThreadId,
+              rosterForNativeThread(
+                yield* Ref.get(pendingBackgroundTasksByNativeThread),
+                nativeThreadId,
+              ),
+              taskIdSetForNativeThread(
+                yield* Ref.get(awaitedBackgroundTasksByNativeThread),
+                nativeThreadId,
+              ),
+              new Set(),
+            ),
+            ...(yield* owedWakeTasksForNativeThread(nativeThreadId)),
+          ].filter(
+            ({ taskId }) =>
+              !replayed.some(
+                (message) =>
+                  message.type === "system" &&
+                  message.subtype === "task_notification" &&
+                  message.task_id === taskId,
+              ),
+          );
+          if (tasks.length === 0) return;
+          yield* emitProviderEvent({
+            type: "background_work.lost",
+            driver: CLAUDE_PROVIDER,
+            threadId: remembered.appThreadId,
+            providerThreadId: remembered.id,
+            tasks,
+          });
+        });
+
         // The SDK emits no initial roster; reset roster and wake eligibility when opening a live query.
         const resetBackgroundTaskStateForNativeThreadProcess = Effect.fnUntraced(function* (
           nativeThreadId: string,
@@ -9058,21 +9108,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const preservedOpaqueTombstones = [...priorOpaqueTombstones].filter((taskId) =>
             bufferedTaskNotificationIds.has(taskId),
           );
-          // Idle outcomes reach Claude only through a wake; a requested one still delivers its buffer.
-          const wakeRequested = (yield* Ref.get(requestedContinuations)).has(nativeThreadId);
-          const lostBackgroundTasks =
-            options?.exitedUnexpectedly === true
-              ? [
-                  ...claudePendingBackgroundTasksFromRoster(
-                    roster,
-                    taskIdSetForNativeThread(
-                      yield* Ref.get(awaitedBackgroundTasksByNativeThread),
-                      nativeThreadId,
-                    ),
-                  ),
-                  ...(yield* owedWakeTasksForNativeThread(nativeThreadId)),
-                ].filter((task) => !(wakeRequested && bufferedTaskNotificationIds.has(task.taskId)))
-              : [];
+          if (options?.exitedUnexpectedly) yield* reportLostBackgroundWork(nativeThreadId, options);
           if (options?.dropWakes) yield* clearWakeStateForNativeThread(nativeThreadId);
           scheduledWakeupsByNativeThread.delete(nativeThreadId);
           sessionCronsByNativeThread.delete(nativeThreadId);
@@ -9094,19 +9130,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               preservedOpaqueTombstones,
             );
           }
-          if (remembered === undefined) {
-            return;
-          }
-          if (lostBackgroundTasks.length > 0 && remembered.appThreadId !== null) {
-            yield* emitProviderEvent({
-              type: "background_work.lost",
-              driver: CLAUDE_PROVIDER,
-              threadId: remembered.appThreadId,
-              providerThreadId: remembered.id,
-              tasks: lostBackgroundTasks,
-            });
-          }
-          if (!hadRoster && !hadPersistedRoster) {
+          if (remembered === undefined || (!hadRoster && !hadPersistedRoster)) {
             return;
           }
           const activeContext = yield* Ref.get(activeTurn);
@@ -12286,6 +12310,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }
                 }
                 if (input.status !== "completed" && !processKeepsTasks) {
+                  // Only a turn that somebody stopped ends its work on purpose.
+                  if (input.status === "failed" && (liveQuery === null || liveQuery.stopping)) {
+                    yield* reportLostBackgroundWork(nativeThreadId);
+                  }
                   heldTurnNotificationsByNativeThread.delete(nativeThreadId);
                   // Stop cancels Claude's wakeup and an exited process loses it; a failed
                   // turn on a live process leaves it pending. Process exits null the query first.

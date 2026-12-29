@@ -366,6 +366,11 @@ export interface ProviderSessionManagerV2Shape {
     readonly reason: ProviderSessionReleaseReason;
     readonly detail?: string;
   }) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
+  /** For the kill of a Force stop: nothing that ends with the agent then wakes the thread. */
+  readonly killOnRequest: (
+    threadId: ThreadId,
+    kill: Effect.Effect<boolean>,
+  ) => Effect.Effect<boolean>;
   /**
    * Other threads with a run or background work on this session's shared process; empty when
    * it serves one thread.
@@ -1438,6 +1443,8 @@ export const layerWithOptions = (
         }
       });
 
+      const killedOnRequest = new WeakSet<ProviderAdapter.ProviderAdapterSessionRuntime>();
+
       // Read the session's provider threads as soon as it leaves the live map, before a
       // replacement reports its own tasks. Keep OpenCode's background work: its background
       // subagents share a server and can outlive the session.
@@ -1458,7 +1465,9 @@ export const layerWithOptions = (
           }
           const providerSessionId = input.entry.runtime.providerSessionId;
           // No agent expects that its account gets a new token either.
-          const isUnexpected = input.reason === "runtime_error" || input.reconfigured === true;
+          const isUnexpected =
+            (input.reason === "runtime_error" && !killedOnRequest.has(input.entry.runtime)) ||
+            input.reconfigured === true;
           const released = [];
           for (const threadId of releasedThreadIds(input)) {
             const projection = yield* projectionStore.getThreadRecords(threadId, [
@@ -1746,14 +1755,14 @@ export const layerWithOptions = (
           const lost = [
             ...lostTasks.map((task) => ({
               providerThreadId: released.providerThreadId,
-              work: cancelledRosterTaskWork(task),
+              work: { ...cancelledRosterTaskWork(task), cause: "provider_exit" as const },
             })),
             ...turnItems.flatMap((item) => {
               const work = lostItemIds.has(item.id) ? cancelledTurnItemWork(item) : undefined;
               const providerThreadId = awaitingProviderThreadId(item, runs);
               return work === undefined || providerThreadId == null
                 ? []
-                : [{ providerThreadId, work }];
+                : [{ providerThreadId, work: { ...work, cause: "provider_exit" as const } }];
             }),
           ];
           const workByRun = new Map<RunId, { run: OrchestrationV2Run; work: Array<Work> }>();
@@ -3693,6 +3702,7 @@ export const layerWithOptions = (
             }
             // A query process can exit under a live session, after the run's last event.
             if (nativeEvent.type === "background_work.lost") {
+              if (killedOnRequest.has(entry.runtime)) return Effect.void;
               return writeReleasedWorkNote({
                 threadId: nativeEvent.threadId,
                 providerSessionId: entry.runtime.providerSessionId,
@@ -4416,7 +4426,18 @@ export const layerWithOptions = (
             before !== undefined && (yield* Ref.get(sessions)).get(key)?.scope !== before.scope;
           // The stopped turn's markBusy cancelled the idle timer and its markIdle may never come.
           if (!released) yield* scheduleIdleReleaseInternal(input.providerSessionId);
+          if (!released && before !== undefined) killedOnRequest.delete(before.runtime);
           return released;
+        }),
+        killOnRequest: Effect.fnUntraced(function* (threadId, kill) {
+          const runtimes = [...(yield* Ref.get(sessions)).values()].flatMap((entry) =>
+            entry.attachedThreadIds.has(threadId) ? [entry.runtime] : [],
+          );
+          for (const runtime of runtimes) killedOnRequest.add(runtime);
+          const killed = yield* kill;
+          // Without a kill the session is released as after any Stop.
+          if (!killed) for (const runtime of runtimes) killedOnRequest.delete(runtime);
+          return killed;
         }),
         otherWorkingThreads: Effect.fn("ProviderSessionManager.otherWorkingThreads")(
           function* (input) {

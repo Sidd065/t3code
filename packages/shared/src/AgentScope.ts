@@ -54,7 +54,11 @@ export interface AgentScopeShape {
    * the kernel throttles them. Shared scopes serve other threads and are never
    * killed here. Succeeds with whether a scope was killed.
    */
-  readonly kill: (threadId: string) => Effect.Effect<boolean>;
+  readonly kill: (
+    threadId: string,
+    /** Also what the agent left running with nohup, setsid or "&", which goes on otherwise. */
+    options?: { readonly withJobs?: boolean | undefined },
+  ) => Effect.Effect<boolean>;
   /**
    * Where agents' memory can be read: the cgroup of the agents slice and of each
    * live agent scope, with the thread that owns it. Undefined without scopes.

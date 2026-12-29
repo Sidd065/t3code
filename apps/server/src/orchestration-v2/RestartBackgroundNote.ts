@@ -169,8 +169,9 @@ export function restartCancelledBackgroundWorkNote(
   const lost = work.filter(({ id }) => !isScheduledJob(id));
   const jobs = work.filter(({ id }) => isScheduledJob(id));
   const omitted = lost.length - MAX_NOTE_ENTRIES;
+  const reasons = new Set(work.map((entry) => LOSS_REASONS[entry.cause ?? cause]));
   return [
-    `Note: ${LOSS_REASONS[cause]}${lost.length === 0 ? "." : ", and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:"}`,
+    `Note: ${[...reasons].join(" and ")}${lost.length === 0 ? "." : ", and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:"}`,
     ...lost.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
     ...(jobs.length > 0 ? [SCHEDULED_JOBS_NOTE, ...jobs.map(({ label }) => `- ${label}`)] : []),

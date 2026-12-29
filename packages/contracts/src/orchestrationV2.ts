@@ -914,6 +914,8 @@ export const OrchestrationV2RestartCancelledBackgroundWork = Schema.Struct({
   awaited: Schema.optional(Schema.Literal(true)),
   /** The run that started this work, which can be earlier than the run this note is recorded on. */
   runId: Schema.optional(RunId),
+  /** Without one, the server restarted. */
+  cause: Schema.optional(Schema.Literal("provider_exit")),
 });
 export type OrchestrationV2RestartCancelledBackgroundWork =
   typeof OrchestrationV2RestartCancelledBackgroundWork.Type;
@@ -5140,6 +5142,8 @@ export const OrchestrationV2ForceStopThreadInput = Schema.Struct({
   threadId: ThreadId,
   /** The run the user saw ignore Stop; Force stop refuses once a newer run has started. */
   runId: Schema.optionalKey(RunId),
+  /** To free the machine: ends what the agent left running with nohup, setsid or "&" too. */
+  withJobs: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2ForceStopThreadInput = typeof OrchestrationV2ForceStopThreadInput.Type;
 

@@ -571,6 +571,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             connection: {
               ...connection,
               terminate: Effect.sync(stopper.beginTeardown).pipe(
+                Effect.andThen(agentScope.keepJobs ?? Effect.void),
                 Effect.andThen(connection.terminate),
               ),
             },

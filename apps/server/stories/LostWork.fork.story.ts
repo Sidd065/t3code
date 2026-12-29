@@ -1,7 +1,19 @@
 import { assert, describe, it } from "@effect/vitest";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 
-import { makeForkStory, opens, SCHEDULED_JOB, works } from "../testkit/ForkKit.ts";
+import {
+  losesWork,
+  lostWork,
+  makeForkStory,
+  opens,
+  SCHEDULED_JOB,
+  works,
+} from "../testkit/ForkKit.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import type { StubTurn } from "../testkit/story/StubAdapter.ts";
 
 describe("Fork: agents hear of the work in the background that they lost", () => {
   it.effect("wakes the agent for a command that nobody waits for", () => {
@@ -53,6 +65,60 @@ describe("Fork: agents hear of the work in the background that they lost", () =>
       opens(stopped, second),
       Story.turnStarts(stopped, /- shell: npm test/, { provider: second }),
     );
+  });
+
+  it.effect("tells the agent at its next try what ended with its process", () => {
+    const { story, background, pass } = makeForkStory("lost-in-a-turn");
+    const t = Thread.ref("lost-in-a-turn");
+    return story(
+      works(t),
+      background(t, "npm run import"),
+      losesWork(t, "npm run import"),
+      background(t),
+      Story.emit(Provider.turnFailed(t, { message: "Killed", class: "transport_error" })),
+      pass("30 seconds"),
+      Story.turnStarts(t, /the agent runtime process exited, and[^]*- shell: npm run import/),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("7 hours"),
+      Story.runs(t, ["failed", "completed"]),
+    );
+  });
+
+  it.effect("leaves an agent at rest that the owner ended by force", () => {
+    const { story, background, forceStops, pass } = makeForkStory("force-stopped");
+    const [t, other] = [Thread.ref("process-ends"), Thread.ref("session-ends")];
+    const ends = new Map<string, () => unknown>();
+    const kill = (threadId: string) =>
+      Effect.sync(() => {
+        ends.get(threadId)!();
+        return true;
+      });
+    const onKill = (threadId: ThreadId, end: (turn: StubTurn) => unknown) =>
+      Story.emit({
+        _tag: "ProviderEventBuilder",
+        label: "a process that can be killed",
+        threadId,
+        build: (turn) =>
+          Effect.sync(() => {
+            ends.set(turn.threadId, () => end(turn));
+            return { events: [] };
+          }),
+      });
+    return story(
+      Story.runningTurn(t, "start the shop"),
+      background(t, "npm run dev"),
+      onKill(t, (turn) => Queue.offerUnsafe(turn.session, lostWork(turn, "npm run dev"))),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.runningTurn(other, "start the shop"),
+      background(other, "npm run dev"),
+      onKill(other, ({ session }) => Queue.endUnsafe(session)),
+      Story.emit(Provider.turnCompleted(other)),
+      forceStops(t),
+      forceStops(other),
+      pass("1 hour"),
+      Story.runs(t, ["completed"]),
+      Story.runs(other, ["completed"]),
+    ).pipe(Effect.provideService(AgentScope, { ...AgentScope.defaultValue(), kill }));
   });
 
   it.effect("does not report the finished work of a delegated thread again", () => {

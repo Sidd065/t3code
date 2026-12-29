@@ -324,7 +324,7 @@ function HostPressureAgentRow(props: {
     setStopping(true);
     const result = await forceStopThread({
       environmentId: props.environmentId,
-      input: runId === null ? { threadId: target } : { threadId: target, runId },
+      input: { threadId: target, withJobs: true, ...(runId === null ? {} : { runId }) },
     });
     setStopping(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

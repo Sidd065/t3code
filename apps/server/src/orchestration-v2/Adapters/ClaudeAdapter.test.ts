@@ -9397,6 +9397,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
         assert.deepEqual(h.publishedRoster(), []);
         assert.isFalse(yield* h.hasPendingBackgroundWork);
+        assert.deepEqual(
+          h.harness
+            .eventsOf("background_work.lost")
+            .flatMap(({ tasks }) => tasks.map(({ taskId }) => taskId)),
+          exitsDuringTurn ? ["claude-session-cron:35f28405"] : [],
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -9768,6 +9774,65 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           roster: [],
           pending: false,
         },
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { end: "an exit while idle", isConfirmed: false, isLost: true },
+    { end: "an exit during a turn", isConfirmed: false, isLost: true },
+    { end: "the last retry", isConfirmed: false, isLost: true },
+    { end: "the last retry", isConfirmed: true, isLost: true },
+    { end: "Stop", isConfirmed: false, isLost: false },
+    { end: "Stop", isConfirmed: true, isLost: false },
+  ])("$end reports the work it ends: $isLost (confirmed=$isConfirmed)", (input) =>
+    Effect.gen(function* () {
+      const { end, isConfirmed, isLost } = input;
+      const h = yield* makeClaudeHarness({
+        query: {
+          closeEndsStream: true,
+          onInterrupt: (claude) =>
+            isConfirmed
+              ? claude.emitAndWait(F.result({ result: "", terminalReason: "aborted_streaming" }))
+              : Effect.void,
+        },
+      });
+      yield* startScheduleWakeupTurn(h);
+      yield* h.startTurn("Run build.", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      if (end === "an exit while idle") {
+        yield* h.finishTurn("Started.");
+        yield* h.claude.endStream;
+      } else if (end === "an exit during a turn") {
+        yield* h.claude.endStream;
+      } else if (end === "Stop") {
+        const active = yield* h.harness.awaitEventOf(
+          "provider_turn.updated",
+          (e) => e.providerTurn.status === "running" && e.providerTurn.ordinal === 2,
+        );
+        yield* h.runtime.interruptTurn({
+          providerThread: h.providerThread,
+          providerTurnId: active.providerTurn.id,
+          requestRuntimeRestart: true,
+        });
+      } else {
+        yield* h.claude.emit(F.apiRetry({ attempt: 1, errorStatus: 529, error: "server_error" }));
+        yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "error" && e.turnItem.status === "running",
+        );
+        yield* TestClock.adjust("10 minutes");
+      }
+      yield* h.awaitTerminal(2);
+      yield* h.harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.deepEqual(
+        h.harness
+          .eventsOf("background_work.lost")
+          .map(({ tasks }) => tasks.map(({ taskId }) => taskId)),
+        isLost ? [[WAKE_TASK_ID, "claude-scheduled-wakeup"]] : [],
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
