@@ -25,12 +25,11 @@ import { spokenMessages } from "./conversationText.ts";
 import type * as conversationWriter from "./conversationWriter.ts";
 import * as ForkDocument from "./ForkDocument.ts";
 import * as ForkTexts from "./ForkTexts.ts";
+import { inOrder, mergedMessages, wordsOf } from "./mergedMessages.ts";
 import type { PickOldThreadModel } from "./oldThreadModel.ts";
 import type { ThreadPlaces } from "./threadPlaces.ts";
 import { listCodexParts } from "./transcriptFiles.ts";
 
-/** The clocks of agentc's list and of the agent's file differ by the time a message took to start. */
-const SAME_TIME_MS = 60_000;
 /** Its service is killed when it needs longer than that to stop. */
 const SAVES_WITHIN = "1 minute";
 
@@ -42,9 +41,6 @@ const TakenOver = Schema.Struct({
 type TakenOver = typeof TakenOver.Type;
 const decodeTakenOver = Schema.decodeUnknownEffect(Schema.fromJsonString(TakenOver));
 const encodeTakenOver = Schema.encodeEffect(Schema.fromJsonString(TakenOver));
-
-const inOrder = (messages: ReadonlyArray<ImportedHistoryMessage>) =>
-  [...messages].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 
 const stateOf = ({ updatedAt, named, pinned, settled, archived }: AgentcThread) => {
   const at = DateTime.makeUnsafe(updatedAt);
@@ -58,9 +54,6 @@ const stateOf = ({ updatedAt, named, pinned, settled, archived }: AgentcThread) 
 
 const spokenIn = ({ driver, messages }: AgentcThread) =>
   spokenMessages(driver === "codex" ? "codex" : "claudeAgent", messages);
-
-/** The two write the same message with other spaces and line ends. */
-const wordsOf = (text: string) => text.trim().replace(/\s+/g, " ");
 
 const lastRequest = (messages: ReadonlyArray<ImportedHistoryMessage>) =>
   wordsOf(messages.findLast(({ role }) => role === "user")?.text ?? "");
@@ -81,16 +74,6 @@ export function withAgentc(
         ({ createdAt }) => Date.parse(createdAt) <= Date.parse(rewoundTo),
       )
     : conversation.messages;
-  const start = Date.parse(own[0]?.createdAt ?? conversation.createdAt) - SAME_TIME_MS;
-  const said = new Set(own.map(({ role, text }) => `${role}:${wordsOf(text)}`));
-  const asked = own.flatMap(({ role, text }) => (role === "user" ? [wordsOf(text)] : []));
-  const others = theirs.filter(({ role, text, createdAt }) => {
-    const words = wordsOf(text);
-    if (said.has(`${role}:${words}`)) return false;
-    if (Date.parse(createdAt) < start) return true;
-    // One that never got through, or that came from another Claude session.
-    return role === "user" && !asked.some((longer) => longer.includes(words));
-  });
   return {
     ...conversation,
     title: old.named ? old.title : conversation.title,
@@ -98,7 +81,7 @@ export function withAgentc(
       Date.parse(old.createdAt) < Date.parse(conversation.createdAt)
         ? old.createdAt
         : conversation.createdAt,
-    messages: inOrder([...others, ...own, ...old.sideQuestions]),
+    messages: inOrder([...mergedMessages(own, theirs), ...old.sideQuestions]),
     resumeAt: isRewound ? old.resumeAt : null,
     known: stateOf(old),
   };
@@ -190,7 +173,7 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
       title: thread.title,
       createdAt: thread.createdAt,
       updatedAt: thread.updatedAt,
-      messages: inOrder([...spokenIn(thread), ...thread.sideQuestions]),
+      messages: inOrder([...mergedMessages([], spokenIn(thread)), ...thread.sideQuestions]),
       notice: isGone
         ? `The folder of this conversation is gone: ${folder}. It continues in ${project.workspaceRoot}.`
         : null,

@@ -337,6 +337,8 @@ it.effect("takes over what only agentc knew, once", () =>
     yield* save(
       `.claude/projects/work/${CHAT}.jsonl`,
       transcript(folder, [
+        { role: "user", text: "Show it to Dana", at: minutesAgo(45) },
+        { role: "assistant", text: "Shown.", at: minutesAgo(44) },
         { role: "user", text: "Go on\nwith the build\n\n/tmp/plan.md", at: minutesAgo(30) },
         { role: "assistant", text: "Fixed.", at: minutesAgo(29) },
       ]),
@@ -356,9 +358,12 @@ it.effect("takes over what only agentc knew, once", () =>
         queue: [{ blocks: [{ type: "text", text: "And then deploy" }] }],
       },
       [
-        { kind: "user", ts: minutesAgo(90), text: "Fix the build" },
+        { kind: "user", ts: minutesAgo(90), text: "Go on with the build" },
         { kind: "tool", ts: minutesAgo(89), payload: { deep: [{ output: "…" }] } },
-        { kind: "agent", ts: minutesAgo(88), text: "I found the reason." },
+        // agentc read this one once more later on
+        { kind: "agent", ts: minutesAgo(25), text: "Fixed." },
+        { kind: "user", ts: minutesAgo(45), text: "Show it to Dana" },
+        { kind: "agent", ts: minutesAgo(25), text: "Shown." },
         { kind: "user", ts: minutesAgo(30), text: "Go on \nwith the build" },
         { kind: "agent", ts: minutesAgo(29), text: "Fixed." },
         {
@@ -387,7 +392,7 @@ it.effect("takes over what only agentc knew, once", () =>
       [
         { kind: "user", ts: minutesAgo(60), text: "Are you there?", state: "failed" },
         { kind: "user", ts: minutesAgo(58), text: "Are you there?" },
-        { kind: "agent", ts: minutesAgo(57), text: "Yes." },
+        { kind: "agent", ts: minutesAgo(55), text: "Yes." },
         { kind: "user", ts: minutesAgo(56), text: "Hello from Sam", from: "Sam" },
       ],
     );
@@ -396,8 +401,10 @@ it.effect("takes over what only agentc knew, once", () =>
     const threadId = ThreadId.make(`import:claudeAgent:${CHAT}`);
     const otherId = ThreadId.make(`import:agentc:${other}`);
     const conversation = [
-      "user: Fix the build",
-      "assistant: I found the reason.",
+      "user: Go on with the build",
+      "assistant: Fixed.",
+      "user: Show it to Dana",
+      "assistant: Shown.",
       "user: Go on\nwith the build\n\n/tmp/plan.md",
       "assistant: Fixed.",
       "user: From “Shop”, another Claude session:\n\nIt runs.",
