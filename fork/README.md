@@ -85,6 +85,12 @@ On a Linux machine, as the user who runs the agents:
 
 Then open Settings → Accounts on any device. Accounts that the new machine lacks have a button that adds them; it asks for the token again, because tokens never leave a machine.
 
+Three of T3 Code's own settings start differently from what this fork is meant for. Search for them in the settings of the new machine:
+
+- "Compact idle threads": Never. Otherwise a message to a Claude thread of over 200,000 tokens, written after an hour, first shortens the conversation to a summary.
+- "Suggest next prompt": off. Each suggestion is a request.
+- "Delete worktrees with deleted threads": on. A deleted thread keeps its worktree for the 30 days in which it can come back; this clears it away afterwards.
+
 ## Share links
 
 T3 Code's own guest links are off. Ours use its page, its routes and its service, and each guest gets an instance of that service that reads through `guestWorld`. When T3 Code changes something there, these have to stay true:
