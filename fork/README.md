@@ -63,7 +63,7 @@ Publishing cannot be undone: machines install a release by themselves. Only a pe
 1. Push the branch.
 2. Write `notes.md` into the results folder: what is new, in plain words, most important first.
 3. `fork/publish.sh <results folder>`.
-4. A day later, check that every machine has the new version. A server installs it once nothing has run on it for three minutes, so a machine that is always busy needs a person to choose a moment. The desktop app and the phone app offer it.
+4. A day later, check that every machine has the new version. A server installs it once nothing has run on it for three minutes, commands in the background included. Its log names the threads it waits for (`fork.update-waits`). A machine that is always busy needs a person to choose a moment: `t3 update`. The desktop app and the phone app offer their update.
 
 **When a release is bad:** publish a fixed one with a higher number. Do not delete the bad one, since machines may be fetching it. A server that cannot start with a new version goes back to the old one with the database from before, and does not try that version again. A phone cannot go back to a lower version without removing the app.
 
@@ -146,6 +146,18 @@ As a service on Linux, the server starts every terminal in a small process of it
 
 `systemctl --user stop 't3code-terminal-*.scope'` ends the terminals of every T3 home of this user, whether a server runs or not.
 
+## Long-running work
+
+An agent often starts something that takes hours and ends its turn. T3 Code ends such work together with the agent, and the agent only hears of it with the next message. Here a detached job goes on, and for everything else the agent is told at once. When T3 Code changes how it ends agents, or what it writes down about lost work, these have to stay true:
+
+- What an agent detached with `nohup`, `setsid` or `&` moves to a systemd scope of its own, so it outlives the agent, the thread and the server. `detachedJobs` looks every ten seconds, and right before anything ends the agent (`keepJobs`). A process belongs to the agent while its chain of parents leads there. Nothing moves once the agent has ended, because then its ordinary commands look the same.
+- Any other work in the background wakes its thread when it is lost with a restart, with a crash of the agent or with a new token for the account, whether the agent waits for it or not. Claude Code reports the end of each command, so its agent relies on hearing of it. Threads that are settled, snoozed, archived or stopped stay at rest.
+- The turn that starts lost work again takes the place of the finished one before it only when somebody waits for that work (`restartContinuedRunIds`). Otherwise the parent of a delegated thread would get the same result twice.
+- Claude Code brings scheduled jobs back by itself as soon as a turn runs, also on another account. The note has to say so, or the agent creates them a second time.
+- `isRunningTask` says what an update waits for, and a change of account while its waiting time lasts: commands, monitors and helpers inside the agent. Timers, delegated threads, watched pull requests and detached jobs hold nothing up.
+
+`systemctl --user list-units 't3code-job-*'` shows the detached jobs of every T3 home of this user.
+
 ## Stopping one background command
 
 `ForkCommandStops` ends one command with the adapter's `stopTask`. When T3 Code changes its background work, these have to stay true:
@@ -172,6 +184,7 @@ As a service on Linux, the server starts every terminal in a small process of it
 | Conversations started elsewhere     | `ForkHistory`              |                                                                   |                                 |                                  |
 | Notifications                       | `ForkPush`, `ForkFirebase` | `push`                                                            |                                 | `modules/fork-notifications`     |
 | Updates                             | `ForkUpdates`              |                                                                   |                                 | `modules/fork-updates`           |
+| Long-running work                   | `detachedJobs`             | `shared/src/fork/backgroundTasks`                                 |                                 |                                  |
 | Terminals that keep running         | `KeptTerminals`            |                                                                   |                                 |                                  |
 | Stopping one background command     | `ForkCommandStops`         | `commandStops`                                                    | `CommandStopButton`             | `CommandStopButton`              |
 | Share links                         | `ForkShares`, `ForkGuests` | `shares`                                                          | `ShareDialog`                   | `ShareSheet`                     |

@@ -21,11 +21,12 @@ It follows T3 Code's stable releases, and is built for the daily work of one per
 - **Every conversation of a machine.** What you started with Claude Code or Codex in a terminal is a thread as well.
 - **Undo for deleted threads.** You can [restore a thread](#restore-a-deleted-thread) for 30 days.
 - **Terminals that keep running.** What you start in a terminal [goes on](#keep-a-terminal-running) while the server restarts or updates.
+- **Jobs that take hours.** What an agent starts with `nohup` [keeps running](#let-an-agent-work-for-hours), whatever happens to its session, its thread or the server. If a restart ends another command, the agent is told at once.
 - **One command stopped, the rest untouched.** You can [end a single command](#stop-one-background-command) that an agent runs in the background.
 - **Files from every device.** [Create, rename, delete and upload files](#change-files) in a thread's file list, also from the phone. What you delete can be restored for 30 days.
 - **Links for others.** [Show a thread](#share-a-thread) to people without the app: only the messages or everything, read-only or with messages that wait for your yes. A link ends when you say, and you see who has it open.
 - **An address of your own.** A machine is reachable through your own Cloudflare tunnel, without an account anywhere else.
-- **Updates that wait.** A server installs a new release once no agent works on it. If the new version does not start, it goes back to the old one with the database from before.
+- **Updates that wait.** A server installs a new release once no agent works on it and no agent has a command in the background. If the new version does not start, it goes back to the old one with the database from before.
 
 T3 Connect, app.t3.codes and the store apps belong to T3 Code and are not part of this. The rest of [T3 Code's user guide](../docs/user/README.md) applies here too.
 
@@ -84,6 +85,14 @@ If the server is a background service on Linux (`t3 service install`), a termina
 - An update does not wait for a program in a terminal, only until nobody has typed there for three minutes.
 - After a restart of the machine you find the old text and a new shell.
 - A terminal ends when you close it, and with its thread as before. Removing the service ends all of them.
+
+### Let an agent work for hours
+
+On a Linux machine with systemd:
+
+- **A job that the agent detached**, with `nohup`, `setsid` or `&`, keeps running after the agent's session ends, after you delete the thread, and while the server restarts, updates or crashes. Codex is stricter: it ends all jobs but those with `setsid` once its command is over. The app does not list a detached job. On the machine, `systemctl --user list-units 't3code-job-*'` shows these jobs, and `systemctl --user stop <name>` ends one.
+- **The commands that a thread lists** end together with the agent. If a restart or a crash ends them, the agent is told at once and can start them again. Claude Code brings its scheduled jobs back by itself.
+- **An update waits** until no agent works and no listed command runs. For a command that never ends, such as a dev server, choose the moment yourself: run `t3 update` on the machine, or use **Settings → Environments** in an app that already has the new version.
 
 ### Stop one background command
 
