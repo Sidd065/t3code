@@ -11,6 +11,7 @@ import {
   makeForkStory,
   opens,
   resumesOn,
+  SCHEDULED_JOB,
   selectionOf,
   usedUp,
   works,
@@ -390,7 +391,9 @@ describe("Fork: threads do not wait for the owner without an end", () => {
       waits(t, { reason: "accountUsedUp", inMinutes: 10, running: ["python train.py"] }),
       pass("10 minutes"),
       opens(t, second),
-      Story.turnStarts(t, /ended the work[^]*- python train\.py/, { provider: second }),
+      Story.turnStarts(t, /moved to another account[^]*- shell: python train\.py/, {
+        provider: second,
+      }),
     );
   });
 
@@ -415,13 +418,14 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     return story(
       settings({ waits: { backgroundCommand: null } }),
       works(t),
-      background(t, "python train.py"),
+      background(t, "python train.py", SCHEDULED_JOB),
       usedUp(t, 3 * HOUR_MS),
       pass("1 hour"),
       waits(t, { reason: "backgroundCommand", inMinutes: 120.5, running: ["python train.py"] }),
-      background(t),
+      background(t, SCHEDULED_JOB),
       pass("1 second"),
-      resumesOn(t, second),
+      opens(t, second),
+      Story.turnStarts(t, /come back by themselves[^]*- Scheduled job/, { provider: second }),
     );
   });
 });

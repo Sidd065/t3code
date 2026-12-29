@@ -9,8 +9,10 @@ import {
   makeForkStory,
   opens,
   resumesOn,
+  SCHEDULED_JOB,
   selectionOf,
   usedUp,
+  WAKEUP,
   works,
 } from "../testkit/ForkKit.ts";
 import { Provider, type Steps, Story, Thread } from "../testkit/story/Story.ts";
@@ -102,15 +104,53 @@ describe("Fork: threads that the owner moves", () => {
     const t = Thread.ref("background");
     return story(
       Story.runningTurn(t, "work"),
-      background(t, "python train.py"),
+      background(t, "python train.py", SCHEDULED_JOB),
       Story.emit(Provider.turnCompleted(t)),
       pass("1 hour"),
       move(t, toSecond!),
       pass("1 second"),
       waits(t, { reason: "backgroundCommand", inMinutes: 10, running: ["python train.py"] }),
-      pass("10 minutes"),
+
+      // A turn that the work itself starts does not make its wait longer.
+      pass("7 minutes"),
+      Story.when(
+        Thread.queue(t, "Epoch 3", {
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: { source: { kind: "monitor" }, outcome: "updated", summary: "Epoch 3" },
+        }),
+      ),
+      Story.turnStarts(t, "Epoch 3"),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("3 minutes"),
       opens(t, second),
-      Story.turnStarts(t, /ended the work[^]*- python train\.py/, { provider: second }),
+      Story.turnStarts(
+        t,
+        /moved to another account[^]*- shell: python train\.py[^]*come back by themselves[^]*- Scheduled job/,
+        { provider: second },
+      ),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("1 second"),
+      waits(t),
+      isOn(t, selectionOf("second")),
+    );
+  });
+
+  it.effect("does not wait for the timers of the agent", () => {
+    const { story, background, move, pass, waits } = makeForkStory("move-timers");
+    const { second } = story.providers;
+    const t = Thread.ref("timers");
+    return story(
+      Story.runningTurn(t, "work"),
+      background(t, SCHEDULED_JOB, WAKEUP),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("1 hour"),
+      move(t, toSecond!),
+      pass("1 second"),
+      opens(t, second),
+      Story.turnStarts(t, /Scheduled wakeup[^]*come back by themselves[^]*- Scheduled job/, {
+        provider: second,
+      }),
       Story.emit(Provider.turnCompleted(t)),
       pass("1 second"),
       waits(t),

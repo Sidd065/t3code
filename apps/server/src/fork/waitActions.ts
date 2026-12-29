@@ -12,6 +12,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
+  OrchestrationV2PendingBackgroundTask,
   OrchestrationV2PlanArtifact,
   OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
@@ -21,6 +22,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import {
+  cancelledRosterTaskWork,
+  restartCancelledBackgroundWorkNote,
+} from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { autoAnswers } from "./autoAnswer.ts";
 
@@ -30,21 +35,17 @@ export type WaitActionError =
   | ProjectionStore.ProjectionStoreV2Error
   | Effect.Error<ReturnType<Threads["dispatch"] | Threads["recoverDelegatedTask"]>>;
 
-/** The session that ends when a thread leaves its account, and what still runs in it. */
+/** The session that ends when a thread leaves its account, and what is open in it. */
 export interface EndingSession {
   readonly id: ProviderSessionId;
-  readonly tasks: ReadonlyArray<string>;
+  readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
 }
 
 /** What the agent has to know about the work that its new session does not have. */
 const endedWork = ({ tasks }: EndingSession) =>
   tasks.length === 0
     ? "Note: this thread moved to another account. Work that still ran in the background has ended and does not report back. Start again what you still need."
-    : [
-        "Note: this thread moved to another account, and that ended the work that still ran in the background:",
-        ...tasks.map((task) => `- ${task}`),
-        "It does not report back. Start again what you still need.",
-      ].join("\n");
+    : restartCancelledBackgroundWorkNote(tasks.map(cancelledRosterTaskWork), "account_change");
 
 const BY_SERVER = { createdBy: "agent", creationSource: "server" } as const;
 

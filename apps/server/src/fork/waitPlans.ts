@@ -19,6 +19,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import { offersModel, roomFor } from "@t3tools/shared/fork/accounts";
+import { isRunningTask } from "@t3tools/shared/fork/backgroundTasks";
 import { guestsMayReach } from "@t3tools/shared/fork/shares";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
@@ -121,7 +122,13 @@ function describeTask({ kind, description, taskId }: OrchestrationV2PendingBackg
   return text ? text : `${kind.replaceAll("_", " ")} ${taskId}`;
 }
 
-/** The session that ends when the thread goes on with `selection`, and what still runs in it. */
+/** What is worth a wait before the session ends. A timer comes back, or the agent sets it again. */
+function runningIn({ tasks }: waitActions.EndingSession, isBusy: boolean): ReadonlyArray<string> {
+  const running = tasks.filter(isRunningTask).map(describeTask);
+  return running.length === 0 && isBusy ? ["background work"] : running;
+}
+
+/** The session that ends when the thread goes on with `selection`, and what is open in it. */
 function endingSession(
   { thread, providerThreads }: Records,
   accounts: Accounts,
@@ -135,10 +142,7 @@ function endingSession(
   const next = accountOf(accounts, selection.instanceId)?.continuation?.groupKey;
   // Another provider starts a session of its own, and the old one keeps what it runs.
   if (history === undefined || history !== next) return null;
-  return {
-    id: from.providerSessionId,
-    tasks: (from.pendingBackgroundTasks ?? []).map(describeTask),
-  };
+  return { id: from.providerSessionId, tasks: from.pendingBackgroundTasks ?? [] };
 }
 
 /** The same model on the other account, or what the thread uses there when that has no such model. */
@@ -421,9 +425,10 @@ export const make = Effect.gen(function* () {
           now,
         });
 
+    const isBusy = input.busy(run.id);
     const inTheWay = (selection: ModelSelection | null) => {
       const session = selection === null ? null : endingSession(records, accounts, selection);
-      return session !== null && (session.tasks.length > 0 || input.busy(run.id)) ? session : null;
+      return session !== null && (session.tasks.length > 0 || isBusy) ? session : null;
     };
     const forGuest = yield* isForGuest(projections.getThreadRecords, run);
     const needsOwner = ({ selection }: GoOnPlan) =>
@@ -439,11 +444,11 @@ export const make = Effect.gen(function* () {
       return needsOwner(stays) ? { ...stays, at: null } : stays;
     };
     let plan = planFrom(way.leavesAt);
-    let running: ReadonlyArray<string> | undefined;
     let waitId = id;
     let reason: ForkWait["reason"] = way.reason;
     const session = inTheWay(plan.selection);
-    if (session !== null) {
+    const running = session === null ? [] : runningIn(session, isBusy);
+    if (running.length > 0) {
       // Leaving the account would end work that still runs in the background, which waits as well.
       const workId = `background:${stoppedRun.id}`;
       const endsAt = input.held(workId) ? null : yield* dueAt("backgroundCommand", since);
@@ -451,7 +456,6 @@ export const make = Effect.gen(function* () {
         waitId = workId;
         reason = "backgroundCommand";
       }
-      running = session.tasks.length > 0 ? session.tasks : ["background work"];
       plan = planFrom(
         endsAt === null || way.leavesAt === null ? null : Math.max(way.leavesAt, endsAt),
       );
@@ -495,7 +499,7 @@ export const make = Effect.gen(function* () {
           ...(plan.freeAt === null ? {} : { instanceFreeAt: iso(plan.freeAt) }),
           ...heldMark(input.held(waitId)),
           ...(needsOwner(rested(way.leavesAt)) ? { guest: true } : {}),
-          ...(running === undefined ? {} : { running }),
+          ...(running.length === 0 ? {} : { running }),
           ...(passes ? { attempt: row.length, failingSince: iso(first.at) } : {}),
           ...(passes || move !== undefined || way.unasked === true ? {} : { othersFollow: true }),
           goOn,
@@ -540,20 +544,43 @@ export const make = Effect.gen(function* () {
     } satisfies ThreadPlan;
   });
 
+  /** When the last turn ended that the thread's work in the background did not start by itself. */
+  const restedAt = Effect.fnUntraced(function* ({ thread, runs }: Records) {
+    const ended = executedRuns(runs).flatMap(({ completedAt, userMessageId }) =>
+      completedAt === null ? [] : [{ at: millis(completedAt), userMessageId }],
+    );
+    const { messages } = yield* projections.getThreadRecords(thread.id, ["messages"], {
+      messageIds: ended.map(({ userMessageId }) => userMessageId),
+    });
+    const wakes = new Set(
+      messages.flatMap(({ id, notification }) =>
+        notification === undefined || notification.source.kind === "system" ? [] : [id],
+      ),
+    );
+    const last = ended.find(({ userMessageId }) => !wakes.has(userMessageId)) ?? ended.at(-1);
+    return last?.at ?? 0;
+  });
+
   /** An idle thread that changes its account only after work in the background ended. */
   const planBackgroundWork = Effect.fnUntraced(function* (
     input: PlanInput,
-    thread: OrchestrationV2AppThread,
+    records: Records,
     work: {
       readonly id: string;
-      readonly since: number;
+      /** When the owner moved the thread. */
+      readonly movedAt?: number;
       readonly session: waitActions.EndingSession;
+      readonly isBusy: boolean;
       readonly selection: ModelSelection;
       readonly summary: string;
     },
   ) {
-    const { id, since, session, selection, summary } = work;
-    const due = input.held(id) ? null : yield* dueAt("backgroundCommand", since);
+    const { id, movedAt = 0, session, selection, summary } = work;
+    const { thread } = records;
+    const running = runningIn(session, work.isBusy);
+    const since = Math.max(movedAt, yield* restedAt(records));
+    const ends = running.length === 0 ? since : yield* dueAt("backgroundCommand", since);
+    const due = input.held(id) ? null : ends;
     return {
       waits: [
         {
@@ -564,7 +591,7 @@ export const make = Effect.gen(function* () {
           goesOnAt: isoOrNull(due),
           step: { type: "goOn", selection },
           ...heldMark(input.held(id)),
-          running: session.tasks.length > 0 ? session.tasks : ["background work"],
+          ...(running.length === 0 ? {} : { running }),
           goOn: () => actions.endWork({ threadId: thread.id, selection, ends: session, summary }),
         },
       ],
@@ -581,7 +608,6 @@ export const make = Effect.gen(function* () {
     records: Records,
     messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
     accounts: Accounts,
-    run: EndedRun,
   ) {
     const { thread, runs } = records;
     const next = queuedRunsInDeliveryOrder({ runs, messages })[0];
@@ -596,10 +622,10 @@ export const make = Effect.gen(function* () {
     if (accountOf(accounts, selection.instanceId) === undefined) return NOTHING_TO_DO;
     const session = endingSession(records, accounts, selection);
     if (session !== null && session.tasks.length > 0) {
-      return yield* planBackgroundWork(input, thread, {
+      return yield* planBackgroundWork(input, records, {
         id: `background:${next.id}`,
-        since: millis(run.completedAt),
         session,
+        isBusy: false,
         selection,
         summary: `Continued with ${nameOf(accounts, selection.instanceId)}.`,
       });
@@ -657,7 +683,7 @@ export const make = Effect.gen(function* () {
     // In a thread that left the archive after that, the queue is the owner's to resume.
     const isOver = endedRun !== null && millis(endedRun.completedAt) > input.backAt;
     return isOver && queued.some(({ queueHeld }) => queueHeld === true)
-      ? yield* planHeldQueue(input, records, messages, accounts, endedRun)
+      ? yield* planHeldQueue(input, records, messages, accounts)
       : NOTHING_TO_DO;
   });
 
@@ -695,11 +721,11 @@ export const make = Effect.gen(function* () {
     const isBusy = latest !== undefined && input.busy(latest.id);
     const session = running ? null : endingSession(records, accounts, to);
     if (session !== null && (session.tasks.length > 0 || isBusy)) {
-      const endedAt = latest?.completedAt == null ? 0 : millis(latest.completedAt);
-      return yield* planBackgroundWork(input, thread, {
+      return yield* planBackgroundWork(input, records, {
         id: `background:${thread.id}:${at}`,
-        since: Math.max(Date.parse(at), endedAt),
+        movedAt: Date.parse(at),
         session,
+        isBusy,
         selection: to,
         summary: `Moved to ${nameOf(accounts, to.instanceId)}.`,
       });

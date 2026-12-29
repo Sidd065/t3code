@@ -9,6 +9,7 @@ import type {
 } from "@t3tools/contracts/fork/accounts";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { offersModel } from "@t3tools/shared/fork/accounts";
+import { isRunningTask } from "@t3tools/shared/fork/backgroundTasks";
 
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "../state/models.ts";
 import type { AtomCommandResult } from "../state/runtime.ts";
@@ -143,7 +144,9 @@ export function moveThreadsPlan(offer: MoveThreadsOffer, choice: MoveThreadsChoi
     account !== undefined && (choice.model !== null || from !== null || elsewhere.length > 0);
   const working = threads.filter(({ runtime }) => threadRuntimeIsActive(runtime)).length;
   const running = elsewhere.flatMap(({ pendingBackgroundTasks }) =>
-    pendingBackgroundTasks.map(({ description, taskId }) => description ?? taskId),
+    pendingBackgroundTasks
+      .filter(isRunningTask)
+      .map(({ description, taskId }) => description ?? taskId),
   );
   const hints: string[] = [];
   if (isMove && working > 0) {
