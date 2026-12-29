@@ -1177,12 +1177,9 @@ export const make = Effect.gen(function* () {
             )
           : undefined;
       let processLossCount = 1;
-      // Normal upgrades must not exhaust an unfinished turn's crash allowance.
-      if (
-        continuationRun?.restartContinuationOfRunId !== undefined &&
-        continuationRun.status !== "completed" &&
-        continuationRun.status !== "waiting"
-      ) {
+      // Finishing a turn does not end the chain if its background job crashes the server.
+      // Planned restarts prepare their own effect with a fresh allowance.
+      if (continuationRun?.restartContinuationOfRunId !== undefined) {
         const previous = yield* outbox
           .get(`effect:restart-continuation:${continuationRun.restartContinuationOfRunId}`)
           .pipe(

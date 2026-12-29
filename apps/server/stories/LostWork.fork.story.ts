@@ -39,6 +39,45 @@ describe("Fork: agents hear of the work in the background that they lost", () =>
     );
   });
 
+  it.effect("reports lost work after a completed after /compact", () => {
+    const { story, background } = makeForkStory("compacted");
+    const { first } = story.providers;
+    const t = Thread.ref("compacted");
+    return story(
+      Story.runningTurn(t, "start the import"),
+      background(t, "npm run import"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "/compact")),
+      Story.call(first.compactThread, { threadId: t }),
+      Story.succeed(first.compactThread),
+      Story.emit(Provider.turnRunning(t)),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.runs(t, ["completed", "completed"]),
+      Story.reconcile("startup"),
+      Story.turnStarts(t, /- shell: npm run import/),
+    );
+  });
+
+  it.effect("limits repeated crashes even if the turn finishes before its job crashes", () => {
+    const { story, background } = makeForkStory("crash-loop");
+    const t = Thread.ref("crash-loop");
+    return story(
+      Story.runningTurn(t, "start the import"),
+      ...Array.from({ length: 3 }, () => [
+        background(t, "npm run import"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.advance("8 minutes"),
+        Story.reconcile("startup"),
+        Story.turnStarts(t, /- shell: npm run import/),
+      ]).flat(),
+      background(t, "npm run import"),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.advance("8 minutes"),
+      Story.reconcile("startup"),
+      Story.runs(t, ["completed", "completed", "completed", "completed"]),
+    );
+  });
+
   it.effect("wakes the agent when its account gets a new token", () => {
     const { story, act, background, getsNewTokens, pass } = makeForkStory("lost-new-token");
     const { first, second } = story.providers;

@@ -252,7 +252,11 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       run?.restartContinuationOfRunId !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
       run = projection.runs.find((candidate) => candidate.id === run?.restartContinuationOfRunId)
     ) {
-      if (DateTime.toEpochMillis(run.requestedAt) < loopWindowStart) break;
+      if (
+        input.cause !== "provider_exit" &&
+        DateTime.toEpochMillis(run.requestedAt) < loopWindowStart
+      )
+        break;
       chainLength += 1;
     }
     if (
@@ -270,14 +274,15 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],
     })).messages.find((message) => message.id === source.userMessageId);
-    if (sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage))
-      return yield* skip("maintenance-command");
     const note = restartContinuationNote(
       source,
       projection.runs,
       projection.providerTurns,
       projection.attempts,
     );
+    // Never replay /compact, but a completed one can own a separate lost-work notice.
+    if (!note.settled && sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage))
+      return yield* skip("maintenance-command");
     const noteText =
       note.work.length === 0
         ? undefined
