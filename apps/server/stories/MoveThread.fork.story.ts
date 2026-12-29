@@ -56,6 +56,38 @@ describe("Fork: threads that the owner moves", () => {
     );
   });
 
+  it.effect.each([
+    { kind: "command", taskId: "train" },
+    SCHEDULED_JOB,
+    { kind: "monitor", taskId: "watch" },
+  ] as const)("keeps $taskId running on the old provider after a move", (task) => {
+    const { story, hiddenWork, move, pass, waits } = makeForkStory(`handoff-${task.taskId}`);
+    const { codex } = story.providers;
+    const t = Thread.ref("handoff");
+    return story(
+      works(t),
+      hiddenWork(),
+      Story.emit(Provider.backgroundTasks(t, [task])),
+      Story.emit(Provider.turnCompleted(t)),
+      move(t, toCodex!),
+      pass("1 second"),
+      waits(t),
+      isOn(t, selectionOf("codex")),
+      Story.when(Thread.send(t, "continue")),
+      Story.turnStarts(t, /continue/, { provider: codex }),
+      Story.projection(t, ({ providerThreads }) => {
+        const original = providerThreads.find(
+          (thread) => thread.providerInstanceId === selectionOf("first").instanceId,
+        );
+        assert.isOk(original?.providerSessionId);
+        assert.deepEqual(
+          original?.pendingBackgroundTasks?.map(({ taskId }) => taskId),
+          [task.taskId],
+        );
+      }),
+    );
+  });
+
   it.effect("moves a running thread after its turn, and takes its queued messages along", () => {
     const { story, move, pass, waits } = makeForkStory("move-running");
     const { second } = story.providers;

@@ -524,6 +524,30 @@ describe("Fork: threads that stopped go on by themselves", () => {
     );
   });
 
+  it.effect("counts the account wait from queueing during a monitor turn", () => {
+    const { story, background, pass, waits } = makeForkStory("queue-monitor");
+    const t = Thread.ref("queue-monitor");
+    return story(
+      works(t),
+      background(t, "python train.py"),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("3 hours"),
+      Story.when(
+        Thread.queue(t, "Epoch 3", {
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: { source: { kind: "monitor" }, outcome: "updated", summary: "Epoch 3" },
+        }),
+      ),
+      Story.turnStarts(t, "Epoch 3"),
+      Story.when(Thread.queue(t, "and the docs", { modelSelection: selectionOf("second") })),
+      pass("2 minutes"),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("1 second"),
+      waits(t, { reason: "backgroundCommand", inMinutes: 8, running: ["python train.py"] }),
+    );
+  });
+
   it.effect("starts a message for another account although the old one has a timer", () => {
     const { story, background, pass } = makeForkStory("go-on-queue-timer");
     const { second } = story.providers;

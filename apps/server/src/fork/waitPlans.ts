@@ -567,18 +567,18 @@ export const make = Effect.gen(function* () {
     records: Records,
     work: {
       readonly id: string;
-      /** When the owner moved the thread. */
-      readonly movedAt?: number;
+      /** When the owner requested the move or queued the message. */
+      readonly requestedAt: number;
       readonly session: waitActions.EndingSession;
       readonly isBusy: boolean;
       readonly selection: ModelSelection;
       readonly summary: string;
     },
   ) {
-    const { id, movedAt = 0, session, selection, summary } = work;
+    const { id, requestedAt, session, selection, summary } = work;
     const { thread } = records;
     const running = runningIn(session, work.isBusy);
-    const since = Math.max(movedAt, yield* restedAt(records));
+    const since = Math.max(requestedAt, yield* restedAt(records));
     const ends = running.length === 0 ? since : yield* dueAt("backgroundCommand", since);
     const due = input.held(id) ? null : ends;
     return {
@@ -624,6 +624,7 @@ export const make = Effect.gen(function* () {
     if (session !== null && session.tasks.length > 0) {
       return yield* planBackgroundWork(input, records, {
         id: `background:${next.id}`,
+        requestedAt: millis(next.requestedAt),
         session,
         isBusy: false,
         selection,
@@ -723,7 +724,7 @@ export const make = Effect.gen(function* () {
     if (session !== null && (session.tasks.length > 0 || isBusy)) {
       return yield* planBackgroundWork(input, records, {
         id: `background:${thread.id}:${at}`,
-        movedAt: Date.parse(at),
+        requestedAt: Date.parse(at),
         session,
         isBusy,
         selection: to,
