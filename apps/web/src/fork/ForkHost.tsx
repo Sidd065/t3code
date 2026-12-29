@@ -16,6 +16,9 @@ import { forkTexts, startForkTexts } from "./texts";
 
 setLinkOrigins(linkOrigins(() => appAtomRegistry.get(environmentCatalog.catalogValueAtom)));
 
+// The React Compiler does not compile a component with an import() in it.
+const loadDelivery = () => import("./sendHeldMessage");
+
 /** What the fork keeps open next to every page. */
 export function ForkHost() {
   const router = useRouter();
@@ -23,7 +26,7 @@ export function ForkHost() {
   useEffect(() => {
     const answering = forkMachines.answeringSignal(appAtomRegistry);
     // Loaded now, because the machine that is away may be the one that serves this page.
-    const delivery = import("./sendHeldMessage");
+    const delivery = loadDelivery();
     const stops = [
       forkMachines.keepInStep(appAtomRegistry),
       startForkTexts(),
