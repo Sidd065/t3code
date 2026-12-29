@@ -383,7 +383,7 @@ function isNoteSource(
  * waits on it. Most are dev servers and their watchdogs, so nobody waits for the turn that
  * starts them again.
  */
-export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
+function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
   return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
 }
 
