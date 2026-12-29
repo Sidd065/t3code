@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import type { ImportedHistoryMessage } from "../orchestration-v2/importedHistory.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as agentcFiles from "./agentcFiles.ts";
 import * as agentcThreads from "./agentcThreads.ts";
 import type { AgentcThread } from "./agentcThreads.ts";
@@ -109,6 +110,7 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
   const env = yield* HostProcess.Environment;
   const homeDir = yield* HostProcess.HomeDirectory;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
   const texts = yield* ForkTexts.ForkTexts;
   const taken = yield* ForkDocument.open<TakenOver>({
     key: "agentc",
@@ -149,6 +151,14 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
     }
   });
 
+  /** Where nobody is signed in to ChatGPT, agentc took OpenAI's models from OpenRouter. */
+  const isCodexReady = Effect.map(registry.getProviders, (accounts) =>
+    accounts.some(
+      ({ driver, enabled, installed, auth }) =>
+        driver === "codex" && enabled && installed && auth.status !== "unauthenticated",
+    ),
+  );
+
   /** Writes a thread whose agent has nothing of its own that it could go on with here. */
   const writeText = Effect.fnUntraced(function* (thread: AgentcThread, threadId: ThreadId) {
     const { folder } = thread;
@@ -157,7 +167,8 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
       ? places.projectAround(folder)
       : places.projectAt(root);
     const isGone = root === undefined;
-    const driver = ProviderDriverKind.make(thread.driver);
+    const inPi = thread.driver === "pi" || (thread.driver === "codex" && !(yield* isCodexReady));
+    const driver = ProviderDriverKind.make(inPi ? "pi" : thread.driver);
     const model = thread.model;
     yield* writer.write({
       threadId,
@@ -169,7 +180,10 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
         driver,
         account: null,
         // Pi names a model of OpenRouter after it, and one of an own server as agentc did.
-        models: driver === "pi" && model !== null ? [model, `openrouter/${model}`] : [model],
+        models:
+          inPi && model !== null
+            ? [model, `openrouter/${model}`, `openrouter/openai/${model}`]
+            : [model],
         effort: thread.effort,
       }),
       folder: isGone ? project.workspaceRoot : folder,

@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -126,8 +128,26 @@ const rollout = (
     .map((record) => `${JSON.stringify(record)}\n`)
     .join("");
 
+const accountOf = (
+  driver: string,
+  model: string,
+  status: "authenticated" | "unauthenticated",
+): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(driver),
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status },
+  checkedAt: "1970-01-01T00:00:00.000Z",
+  models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+  slashCommands: [],
+  skills: [],
+});
+
 /** A machine with a home folder of its own, on which the server can start more than once. */
-const machine = Effect.gen(function* () {
+const machineWith = Effect.fnUntraced(function* (accounts: ReadonlyArray<ServerProvider>) {
   yield* TestClock.setTime(NOW);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -179,13 +199,19 @@ const machine = Effect.gen(function* () {
     ),
   );
   const projections = Context.get(server, ProjectionStore.ProjectionStoreV2);
+  const layerAccounts = Layer.effect(
+    ProviderRegistry.ProviderRegistry,
+    Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+      ProviderRegistry.ProviderRegistry.of({ ...empty, getProviders: Effect.succeed(accounts) }),
+    ),
+  ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
 
   const start = Effect.gen(function* () {
     const services = yield* Layer.build(
       ForkRuntime.layerServices.pipe(
         Layer.provideMerge(
           Layer.mergeAll(
-            ProviderRegistry.layerEmpty,
+            layerAccounts,
             ProviderInstanceRegistry.layerEmpty,
             ForkFollowUp.layer,
             AgentSessionScanner.layer.pipe(Layer.provide(HistorySources.layer)),
@@ -234,6 +260,8 @@ const machine = Effect.gen(function* () {
         .pipe(Effect.map(({ messages }) => messages.map(({ role, text }) => `${role}: ${text}`))),
   };
 });
+
+const machine = machineWith([]);
 
 const layerFiles = NodeServices.layer;
 
@@ -549,9 +577,15 @@ it.effect("takes over what only agentc knew, once", () =>
   }).pipe(Effect.scoped, Effect.provide(layerFiles)),
 );
 
-it.effect("takes over a fork of Codex with every file it builds on", () =>
+it.effect.each([
+  ["authenticated", { instanceId: "codex", model: "gpt-5" }],
+  ["unauthenticated", { instanceId: "pi", model: "openrouter/openai/gpt-5" }],
+] as const)("takes over a fork of Codex with every file it builds on (%s)", ([status, other]) =>
   Effect.gen(function* () {
-    const { folder, save, start, projections, messagesOf } = yield* machine;
+    const { folder, save, start, projections, messagesOf } = yield* machineWith([
+      accountOf("codex", "gpt-5", status),
+      accountOf("pi", "openrouter/openai/gpt-5", "authenticated"),
+    ]);
     const original = rollout(ORIGINAL, folder, ["Look around"]);
     const fork = rollout(FORK, folder, ["Build it"], { base: { id: ORIGINAL, file: original } });
     const files = {
@@ -593,9 +627,12 @@ it.effect("takes over a fork of Codex with every file it builds on", () =>
       "assistant: Which color?",
       "assistant: Built in blue.",
     ]);
-    // Codex could not open this one, so it gets the text.
-    expect(yield* messagesOf(ThreadId.make(`import:codex:${FROM_ELSEWHERE}`))).toEqual([
-      "user: What agentc knew",
-    ]);
+    // Codex could not open this one. Its text goes to whoever has the model, on this machine.
+    const fromElsewhere = ThreadId.make(`import:codex:${FROM_ELSEWHERE}`);
+    expect(yield* messagesOf(fromElsewhere)).toEqual(["user: What agentc knew"]);
+    expect(yield* projections.findThread(fromElsewhere)).toMatchObject({ modelSelection: other });
+    expect(yield* projections.findThread(ThreadId.make(`import:codex:${FORK}`))).toMatchObject({
+      modelSelection: { instanceId: "codex", model: "gpt-5" },
+    });
   }).pipe(Effect.scoped, Effect.provide(layerFiles)),
 );
