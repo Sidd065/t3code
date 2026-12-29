@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 export type HistoryDriver = "claudeAgent" | "codex";
@@ -124,6 +125,30 @@ export const listCodexParts = Effect.fn("transcriptFiles.listCodexParts")(functi
   }
   const parts = new Set([...chains.values()].flatMap((chain) => [...chain]));
   return [...parts].map((file) => ({ ...file, isOwn: chains.has(file.nativeId) }));
+});
+
+const decodeEntry = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ uuid: Schema.String, timestamp: Schema.String })),
+);
+
+/** When Claude wrote an entry. Null when it cannot go back there, because it compacted what came before. */
+export const whenClaudeWrote = Effect.fn("transcriptFiles.whenClaudeWrote")(function* (
+  filePath: string,
+  uuid: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.stream(filePath, { chunkSize: 1024 * 1024 }).pipe(
+    Stream.decodeText(),
+    Stream.splitLines,
+    Stream.runFold(
+      (): string | null => null,
+      (at, line) => {
+        const entry = line.includes(uuid) ? Option.getOrUndefined(decodeEntry(line)) : undefined;
+        if (entry?.uuid === uuid) return entry.timestamp;
+        return line.includes('"subtype":"compact_boundary"') ? null : at;
+      },
+    ),
+  );
 });
 
 /**

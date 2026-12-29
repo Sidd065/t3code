@@ -16,6 +16,8 @@ export interface AgentcThread {
   readonly driver: "claudeAgent" | "codex" | "pi";
   /** The agent's own id of the conversation, when the same agent goes on with it here. */
   readonly nativeId: string | null;
+  /** The entry of Claude's file that the owner went back to. It counts until the next answer. */
+  readonly resumeAt: string | null;
   readonly folder: string;
   readonly branch: string | null;
   readonly title: string;
@@ -48,11 +50,13 @@ const SavedThread = Schema.Struct({
     branch: OptionalText,
     title: Schema.String,
     titleAuto: Flag,
+    titleLocked: Flag,
     createdAt: Schema.Number,
     updatedAt: Schema.Number,
     wantModel: OptionalText,
     wantThought: OptionalText,
     codexThreadId: OptionalText,
+    resumeAt: OptionalText,
     note: OptionalText,
     draft: OptionalText,
     pinned: Flag,
@@ -143,10 +147,12 @@ function threadOf({ meta, items }: SavedThread): AgentcThread | null {
   return {
     ...agent,
     id: meta.id,
+    resumeAt: meta.resumeAt || null,
     folder: meta.cwd,
     branch: meta.branch || null,
     title: meta.title.trim(),
-    named: meta.titleAuto !== true && meta.title.trim() !== "",
+    // A person's own title sets `titleLocked` and leaves an older `titleAuto` as it is.
+    named: (meta.titleLocked === true || meta.titleAuto !== true) && meta.title.trim() !== "",
     model: meta.wantModel || null,
     effort: meta.wantThought || null,
     createdAt: iso(meta.createdAt),

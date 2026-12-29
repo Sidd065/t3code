@@ -45,6 +45,8 @@ export interface Conversation {
   readonly driver: ProviderDriverKind;
   /** The agent's own id, to go on with its own memory. Without one, it gets the text to read. */
   readonly nativeId: string | null;
+  /** The entry of the agent's own file to go on at, when that is not its last one. */
+  readonly resumeAt?: string | null;
   /** The file that the agent keeps, as it was when it was read. */
   readonly source: AgentSessionImportSource | null;
   readonly selection: ModelSelection;
@@ -141,7 +143,7 @@ export const make = Effect.gen(function* () {
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
 
   const create = Effect.fnUntraced(function* (conversation: Conversation) {
-    const { threadId, driver, nativeId, selection } = conversation;
+    const { threadId, driver, nativeId, resumeAt = null, selection } = conversation;
     const { instanceId } = selection;
     const createdAt = utc(conversation.createdAt);
     const updatedAt = utc(conversation.updatedAt);
@@ -160,7 +162,8 @@ export const make = Effect.gen(function* () {
             appThreadId: threadId,
             ownerNodeId: null,
             nativeThreadRef: { driver, nativeId, strength: "strong" },
-            nativeConversationHeadRef: null,
+            nativeConversationHeadRef:
+              resumeAt === null ? null : { driver, nativeId: resumeAt, strength: "weak" },
             status: "idle",
             firstRunOrdinal: null,
             lastRunOrdinal: null,

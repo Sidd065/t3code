@@ -54,19 +54,41 @@ interface Said {
   readonly at: number;
 }
 
-const transcript = (cwd: string, said: ReadonlyArray<Said>) =>
+const entryAt = (at: number) => `entry-${at}`;
+
+const transcript = (cwd: string, said: ReadonlyArray<Said>, sessionId = CHAT) =>
   said
     .map(({ role, text, at }) =>
       JSON.stringify({
         type: role,
         cwd,
-        sessionId: CHAT,
+        sessionId,
+        uuid: entryAt(at),
         entrypoint: "cli",
         timestamp: DateTime.formatIso(DateTime.makeUnsafe(at)),
         message: { role, content: [{ type: "text", text }] },
       }),
     )
     .join("\n");
+
+/** What Codex writes for its own words: most of them twice, those between two steps once. */
+const answer = (text: string, delivery?: "async") => [
+  ...(delivery === undefined
+    ? [
+        {
+          type: "response_item",
+          payload: { type: "message", role: "assistant", content: [{ type: "output_text", text }] },
+        },
+      ]
+    : []),
+  {
+    type: "event_msg",
+    payload: {
+      type: "item_completed",
+      item: { type: "AgentMessage", content: [{ type: "Text", text }], delivery },
+    },
+  },
+];
 
 /** What Codex writes. `base` is the file it builds on, with its id. */
 const rollout = (
@@ -76,6 +98,7 @@ const rollout = (
   options: {
     readonly provider?: string;
     readonly base?: { readonly id: string; readonly file: string };
+    readonly answers?: ReadonlyArray<object>;
   } = {},
 ) =>
   [
@@ -97,6 +120,7 @@ const rollout = (
       },
     },
     ...texts.map((message) => ({ type: "event_msg", payload: { type: "user_message", message } })),
+    ...(options.answers ?? []),
   ]
     .map((record) => `${JSON.stringify(record)}\n`)
     .join("");
@@ -239,6 +263,68 @@ it.effect("shows a conversation from a terminal, follows it there, and forgets a
   }).pipe(Effect.scoped, Effect.provide(layerFiles)),
 );
 
+it.effect("goes on where the owner went back to in agentc, unless something followed", () =>
+  Effect.gen(function* () {
+    const { folder, save, start, projections, messagesOf } = yield* machine;
+    const kept: ReadonlyArray<Said> = [
+      { role: "user", text: "Fix the build", at: minutesAgo(30) },
+      { role: "assistant", text: "Fixed.", at: minutesAgo(29) },
+    ];
+    const takenBack: ReadonlyArray<Said> = [
+      { role: "user", text: "Delete the old one", at: minutesAgo(20) },
+      { role: "assistant", text: "Deleting it.", at: minutesAgo(19) },
+    ];
+    const next: Said = { role: "user", text: "Keep the old one", at: minutesAgo(10) };
+    const compacted = `\n${JSON.stringify({ type: "system", subtype: "compact_boundary" })}`;
+    const rewound = Effect.fnUntraced(function* (
+      id: string,
+      shown: ReadonlyArray<Said>,
+      written: ReadonlyArray<Said>,
+      end = "",
+    ) {
+      const meta = {
+        id,
+        cwd: folder,
+        agent: "claude",
+        title: "The build",
+        resumeAt: entryAt(minutesAgo(29)),
+        createdAt: minutesAgo(30),
+        updatedAt: minutesAgo(5),
+      };
+      const items = shown.map(({ role, text, at }) => ({
+        kind: role === "user" ? "user" : "agent",
+        ts: at,
+        text,
+      }));
+      const file = `${transcript(folder, written, id)}${end}`;
+      yield* save(`.claude/projects/work/${id}.jsonl`, file, minutesAgo(5));
+      yield* save(`.local/state/agentc/sessions/${id}.json`, JSON.stringify({ meta, items }), NOW);
+      return ThreadId.make(`import:claudeAgent:${id}`);
+    });
+    const open = yield* rewound(CHAT, kept, [...kept, ...takenBack]);
+    const all = [...kept, ...takenBack, next];
+    const goneOn = yield* rewound(FORK, [...kept, next], all);
+    const gone = yield* rewound(ORIGINAL, kept, [...kept, ...takenBack], compacted);
+
+    yield* start;
+    const headOf = (threadId: ThreadId) =>
+      projections
+        .getThreadRecords(threadId, ["providerThreads"])
+        .pipe(
+          Effect.map(
+            ({ providerThreads }) => providerThreads[0]?.nativeConversationHeadRef ?? null,
+          ),
+        );
+    const texts = (said: ReadonlyArray<Said>) => said.map(({ role, text }) => `${role}: ${text}`);
+    expect(yield* messagesOf(open)).toEqual(texts(kept));
+    expect(yield* headOf(open)).toMatchObject({ nativeId: entryAt(minutesAgo(29)) });
+    expect(yield* messagesOf(goneOn)).toEqual(texts(all));
+    expect(yield* headOf(goneOn)).toBeNull();
+    expect(yield* messagesOf(gone)).toEqual(texts([...kept, ...takenBack]));
+    expect(yield* headOf(gone)).toBeNull();
+  }).pipe(Effect.scoped, Effect.provide(layerFiles)),
+);
+
 it.effect("takes over what only agentc knew, once", () =>
   Effect.gen(function* () {
     const { folder, save, start, projections, messagesOf } = yield* machine;
@@ -251,7 +337,7 @@ it.effect("takes over what only agentc knew, once", () =>
     yield* save(
       `.claude/projects/work/${CHAT}.jsonl`,
       transcript(folder, [
-        { role: "user", text: "Go on with the build", at: minutesAgo(30) },
+        { role: "user", text: "Go on\nwith the build\n\n/tmp/plan.md", at: minutesAgo(30) },
         { role: "assistant", text: "Fixed.", at: minutesAgo(29) },
       ]),
       minutesAgo(29),
@@ -261,6 +347,8 @@ it.effect("takes over what only agentc knew, once", () =>
       {
         agent: "claude",
         title: "The build",
+        titleAuto: true,
+        titleLocked: true,
         note: "Ask about the tests",
         createdAt: minutesAgo(90),
         updatedAt: minutesAgo(25),
@@ -271,8 +359,19 @@ it.effect("takes over what only agentc knew, once", () =>
         { kind: "user", ts: minutesAgo(90), text: "Fix the build" },
         { kind: "tool", ts: minutesAgo(89), payload: { deep: [{ output: "…" }] } },
         { kind: "agent", ts: minutesAgo(88), text: "I found the reason." },
-        { kind: "user", ts: minutesAgo(30), text: "Go on with the build" },
+        { kind: "user", ts: minutesAgo(30), text: "Go on \nwith the build" },
         { kind: "agent", ts: minutesAgo(29), text: "Fixed." },
+        {
+          kind: "user",
+          ts: minutesAgo(28),
+          text: '<cross-session-message from="uds:/1.sock" from-name="Shop" from-mode="bypass">\nIt runs.\n</cross-session-message>',
+        },
+        {
+          kind: "user",
+          ts: minutesAgo(27.5),
+          text: '<agent-message from="a1">\nA report.\n</agent-message>',
+        },
+        { kind: "user", ts: minutesAgo(27), text: "Show it to Dana", state: "failed" },
       ],
     );
     const other = "01a2853e-0000-7000-8000-000000000001";
@@ -299,8 +398,10 @@ it.effect("takes over what only agentc knew, once", () =>
     const conversation = [
       "user: Fix the build",
       "assistant: I found the reason.",
-      "user: Go on with the build",
+      "user: Go on\nwith the build\n\n/tmp/plan.md",
       "assistant: Fixed.",
+      "user: From “Shop”, another Claude session:\n\nIt runs.",
+      "user: Show it to Dana",
       "user: Side question: How long?",
       "assistant: An hour.",
     ];
@@ -341,6 +442,7 @@ it.effect("takes over a fork of Codex with every file it builds on", () =>
           id: FORK,
           file: rollout(FORK, folder, [], { base: { id: ORIGINAL, file: original } }),
         },
+        answers: [...answer("Which color?", "async"), ...answer("Built in blue.")],
       }),
       [FROM_ELSEWHERE]: rollout(FROM_ELSEWHERE, folder, ["Hello"], { provider: "somebody" }),
     };
@@ -368,6 +470,8 @@ it.effect("takes over a fork of Codex with every file it builds on", () =>
     expect(yield* messagesOf(ThreadId.make(`import:codex:${FORK}`))).toEqual([
       "user: Look around",
       "user: Build it better",
+      "assistant: Which color?",
+      "assistant: Built in blue.",
     ]);
     // Codex could not open this one, so it gets the text.
     expect(yield* messagesOf(ThreadId.make(`import:codex:${FROM_ELSEWHERE}`))).toEqual([

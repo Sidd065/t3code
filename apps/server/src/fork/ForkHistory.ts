@@ -30,6 +30,7 @@ import {
   isByPerson,
   listTranscripts,
   type TranscriptFile,
+  whenClaudeWrote,
 } from "./transcriptFiles.ts";
 
 const LOOK_EVERY = "1 minute";
@@ -172,9 +173,10 @@ export const make = Effect.gen(function* () {
           ? null
           : `${missing} earlier ${missing === 1 ? "message is" : "messages are"} not shown here. The agent still has the whole conversation.`,
     };
-    yield* writer.write(
-      old === undefined ? conversation : agentcTakeover.withAgentc(conversation, old),
-    );
+    if (old === undefined) return yield* writer.write(conversation);
+    const rewoundTo =
+      old.resumeAt === null ? null : yield* whenClaudeWrote(file.filePath, old.resumeAt);
+    yield* writer.write(agentcTakeover.withAgentc(conversation, old, rewoundTo));
   });
 
   const read = Effect.fn("ForkHistory.read")(function* (

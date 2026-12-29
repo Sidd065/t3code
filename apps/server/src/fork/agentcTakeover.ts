@@ -56,18 +56,41 @@ const stateOf = ({ updatedAt, named, pinned, settled, archived }: AgentcThread) 
   };
 };
 
+const spokenIn = ({ driver, messages }: AgentcThread) =>
+  spokenMessages(driver === "codex" ? "codex" : "claudeAgent", messages);
+
+/** The two write the same message with other spaces and line ends. */
+const wordsOf = (text: string) => text.trim().replace(/\s+/g, " ");
+
+const lastRequest = (messages: ReadonlyArray<ImportedHistoryMessage>) =>
+  wordsOf(messages.findLast(({ role }) => role === "user")?.text ?? "");
+
 /** The agent's own conversation with what only agentc has of it. */
 export function withAgentc(
   conversation: conversationWriter.Conversation,
   old: AgentcThread,
+  /** When the entry was written that the owner went back to. */
+  rewoundTo: string | null,
 ): conversationWriter.Conversation {
-  const own = conversation.messages;
+  const theirs = spokenIn(old);
+  // Claude's file keeps what was taken back at its end until something else follows.
+  const isRewound =
+    rewoundTo !== null && lastRequest(conversation.messages) !== lastRequest(theirs);
+  const own = isRewound
+    ? conversation.messages.filter(
+        ({ createdAt }) => Date.parse(createdAt) <= Date.parse(rewoundTo),
+      )
+    : conversation.messages;
   const start = Date.parse(own[0]?.createdAt ?? conversation.createdAt) - SAME_TIME_MS;
-  const said = new Set(own.map(({ role, text }) => `${role}:${text.trim()}`));
-  const before = old.messages.filter(
-    ({ role, text, createdAt }) =>
-      Date.parse(createdAt) < start && !said.has(`${role}:${text.trim()}`),
-  );
+  const said = new Set(own.map(({ role, text }) => `${role}:${wordsOf(text)}`));
+  const asked = own.flatMap(({ role, text }) => (role === "user" ? [wordsOf(text)] : []));
+  const others = theirs.filter(({ role, text, createdAt }) => {
+    const words = wordsOf(text);
+    if (said.has(`${role}:${words}`)) return false;
+    if (Date.parse(createdAt) < start) return true;
+    // One that never got through, or that came from another Claude session.
+    return role === "user" && !asked.some((longer) => longer.includes(words));
+  });
   return {
     ...conversation,
     title: old.named ? old.title : conversation.title,
@@ -75,7 +98,8 @@ export function withAgentc(
       Date.parse(old.createdAt) < Date.parse(conversation.createdAt)
         ? old.createdAt
         : conversation.createdAt,
-    messages: inOrder([...before, ...own, ...old.sideQuestions]),
+    messages: inOrder([...others, ...own, ...old.sideQuestions]),
+    resumeAt: isRewound ? old.resumeAt : null,
     known: stateOf(old),
   };
 }
@@ -166,10 +190,7 @@ export const make = Effect.fn("agentcTakeover.make")(function* (tools: {
       title: thread.title,
       createdAt: thread.createdAt,
       updatedAt: thread.updatedAt,
-      messages: inOrder([
-        ...spokenMessages(thread.driver === "codex" ? "codex" : "claudeAgent", thread.messages),
-        ...thread.sideQuestions,
-      ]),
+      messages: inOrder([...spokenIn(thread), ...thread.sideQuestions]),
       notice: isGone
         ? `The folder of this conversation is gone: ${folder}. It continues in ${project.workspaceRoot}.`
         : null,

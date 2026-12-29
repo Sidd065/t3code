@@ -171,6 +171,13 @@ const TranscriptRecord = Schema.Struct({
       history_base: Schema.optional(Schema.Unknown),
       content: Schema.optional(Schema.Array(TranscriptContentBlock)),
       internal_chat_message_metadata_passthrough: Schema.optional(Schema.Unknown),
+      item: Schema.optional(
+        Schema.Struct({
+          type: Schema.optional(Schema.String),
+          delivery: Schema.optional(Schema.String),
+          content: Schema.optional(Schema.Array(TranscriptContentBlock)),
+        }),
+      ),
     }),
   ),
 });
@@ -427,6 +434,13 @@ function normalizeTimestamp(value: string | undefined, fallback: string): string
   if (value === undefined) return fallback;
   const parsed = DateTime.make(value);
   return Option.isSome(parsed) ? DateTime.formatIso(parsed.value) : fallback;
+}
+
+/** What Codex says or asks while it goes on working. Its file has that nowhere else. */
+function codexAsyncText({ type, payload }: DecodedTranscriptRecord): string {
+  if (type !== "event_msg" || payload?.type !== "item_completed") return "";
+  if (payload.item?.type !== "AgentMessage" || payload.item.delivery !== "async") return "";
+  return trimBlankLines((payload.item.content ?? []).map(({ text }) => text ?? "").join("\n"));
 }
 
 function codexTurnId(metadata: unknown): string | null {
@@ -913,6 +927,16 @@ function parseAgentSessionRecords(
       });
       continue;
     }
+    const asyncText = codexAsyncText(record);
+    if (asyncText !== "") {
+      retainMessage({
+        role: "assistant",
+        text: asyncText,
+        createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
+        codexResponseUser: false,
+      });
+      continue;
+    }
     if (
       record.type !== "response_item" ||
       record.payload?.type !== "message" ||
@@ -1000,6 +1024,7 @@ function shouldRetainDecodedRecord(
     record.type === "session_meta" ||
     record.type === "turn_context" ||
     (record.type === "event_msg" && record.payload?.type === "user_message") ||
+    codexAsyncText(record) !== "" ||
     (record.type === "response_item" &&
       record.payload?.type === "message" &&
       (record.payload.role === "user" || record.payload.role === "assistant"))
