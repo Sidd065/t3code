@@ -1448,6 +1448,7 @@ export const layerWithOptions = (
           readonly entry: LiveSessionEntry;
           readonly reason: ProviderSessionReleaseReason;
           readonly detachedThreadId?: ThreadId;
+          readonly reconfigured?: true;
         }) {
           if (
             input.reason === "server_shutdown" ||
@@ -1456,6 +1457,8 @@ export const layerWithOptions = (
             return [];
           }
           const providerSessionId = input.entry.runtime.providerSessionId;
+          // No agent expects that its account gets a new token either.
+          const isUnexpected = input.reason === "runtime_error" || input.reconfigured === true;
           const released = [];
           for (const threadId of releasedThreadIds(input)) {
             const projection = yield* projectionStore.getThreadRecords(threadId, [
@@ -1466,15 +1469,14 @@ export const layerWithOptions = (
             );
             // Read before subscribers fail: a run's consumer may end this work first.
             const openItems =
-              input.reason === "runtime_error" && sessionThreads.length > 0
+              isUnexpected && sessionThreads.length > 0
                 ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
                     turnItemTypes: lostWorkItemTypes,
                     turnItemStatuses: activeTurnItemStatuses,
                   })).turnItems
                 : [];
             for (const providerThread of sessionThreads) {
-              const noteLostWork =
-                input.reason === "runtime_error" && providerThread.ownerNodeId === null;
+              const noteLostWork = isUnexpected && providerThread.ownerNodeId === null;
               released.push({
                 threadId,
                 providerSessionId,
@@ -1986,6 +1988,7 @@ export const layerWithOptions = (
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly retireProcess?: boolean;
+        readonly reconfigured?: true;
         readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
       }) =>
@@ -2008,6 +2011,7 @@ export const layerWithOptions = (
                     entry,
                     reason: input.reason,
                     ...detachedThread,
+                    ...(input.reconfigured === true ? { reconfigured: true } : {}),
                   });
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
@@ -3898,6 +3902,7 @@ export const layerWithOptions = (
               : releaseEntry({
                   providerSessionId,
                   reason: "manual_shutdown",
+                  reconfigured: true,
                   detail: `Provider instance ${entry.runtime.instanceId} was reconfigured.`,
                   // A replacement opened under the same id belongs to the new instance.
                   keepIf: Ref.get(sessions).pipe(

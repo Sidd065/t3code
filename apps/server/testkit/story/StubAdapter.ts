@@ -48,6 +48,7 @@ export interface StoryProviderConfig {
   /** Sessions offer background compaction; the stub never expects it to be called. */
   readonly prepareCompaction?: true;
   readonly stopTask?: ProviderAdapter.ProviderAdapterSessionRuntime["stopTask"];
+  readonly retired?: Effect.Effect<void>;
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -104,6 +105,7 @@ export const make = (input: {
       input.config.planSelectionTransition ??
       (() => Effect.succeed({ type: "apply_on_next_turn" })),
     ...(input.config.needsOwnTurn === undefined ? {} : { needsOwnTurn: input.config.needsOwnTurn }),
+    ...(input.config.retired === undefined ? {} : { retired: input.config.retired }),
     openSession: Effect.fn("Story.StubAdapter.openSession")(function* (session) {
       const base = { instanceId, driver };
       if (input.config.scriptOpenSession) {

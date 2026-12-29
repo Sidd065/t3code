@@ -24,6 +24,7 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { mailboxId } from "@t3tools/shared/fork/shares";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -354,9 +355,11 @@ type Services = Exclude<ForkRuntime.ForkServices, ForkShares.ForkShares>;
 
 export function makeForkStory(name: string) {
   let hasBackgroundWork = false;
+  let newToken = Deferred.makeUnsafe<void>();
   const claude: StoryProviderConfig = {
     ...CLAUDE,
     hasPendingBackgroundWork: Effect.sync(() => hasBackgroundWork),
+    retired: Effect.suspend(() => Deferred.await(newToken)),
   };
   let snapshots = Object.keys(ACCOUNTS).map((key) => snapshotOf(key as AccountName));
   const reports = Effect.runSync(PubSub.unbounded<ReadonlyArray<ServerProvider>>());
@@ -563,6 +566,17 @@ export function makeForkStory(name: string) {
       Story.run(
         `${threadId} has an old conversation`,
         Effect.suspend(() => takenOver(threadId)),
+      ),
+    /** T3 Code ends all sessions of the Claude accounts, and opens new ones with the new tokens. */
+    getsNewTokens: (): Steps =>
+      Story.run(
+        "the Claude accounts get new tokens",
+        Effect.suspend(() => {
+          hasBackgroundWork = false;
+          const old = newToken;
+          newToken = Deferred.makeUnsafe<void>();
+          return Effect.asVoid(Deferred.succeed(old, undefined));
+        }),
       ),
     /** The commands in the background of the thread from now on, and its agent's timers. */
     background: (

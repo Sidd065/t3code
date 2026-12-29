@@ -1,9 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { makeForkStory, SCHEDULED_JOB } from "../testkit/ForkKit.ts";
+import { makeForkStory, opens, SCHEDULED_JOB, works } from "../testkit/ForkKit.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
-describe("Fork: a restart costs no work in the background", () => {
+describe("Fork: agents hear of the work in the background that they lost", () => {
   it.effect("wakes the agent for a command that nobody waits for", () => {
     const { story, background, waitFor, hears, pass } = makeForkStory("lost-command");
     const t = Thread.ref("lost-command");
@@ -19,6 +19,34 @@ describe("Fork: a restart costs no work in the background", () => {
       waitFor(t, 1),
       pass("1 second"),
       hears(t, "completed"),
+    );
+  });
+
+  it.effect("wakes the agent when its account gets a new token", () => {
+    const { story, act, background, getsNewTokens, pass } = makeForkStory("lost-new-token");
+    const { first, second } = story.providers;
+    const [idle, busy, stopped] = [Thread.ref("idle"), Thread.ref("busy"), Thread.ref("stopped")];
+    return story(
+      Story.runningTurn(idle, "start the shop"),
+      background(idle, "npm run dev"),
+      Story.emit(Provider.turnCompleted(idle)),
+      works(stopped),
+      background(stopped, "npm test"),
+      Story.emit(Provider.turnFailed(stopped, { message: "Invalid token", code: "api_error_401" })),
+      works(busy),
+      pass("1 minute"),
+      getsNewTokens(),
+      Story.call(first.interruptTurn, { threadId: busy }),
+      Story.succeed(first.interruptTurn),
+      opens(idle, first),
+      Story.turnStarts(idle, /- shell: npm run dev/),
+      pass("30 seconds"),
+      opens(busy, first),
+      Story.turnStarts(busy, /Continue where you left off/),
+      Story.runs(stopped, ["failed"]),
+      act(stopped, { type: "goOnNow" }),
+      opens(stopped, second),
+      Story.turnStarts(stopped, /- shell: npm test/, { provider: second }),
     );
   });
 
