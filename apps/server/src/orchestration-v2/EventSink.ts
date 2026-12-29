@@ -148,6 +148,8 @@ export interface EventSinkV2Shape {
     readonly updateDelegatedCompletionOnly?: boolean;
     /** Each provider-thread.updated keeps the stored row's contextUsage. */
     readonly keepStoredContextUsage?: boolean;
+    /** Each provider-thread.updated keeps the stored row's pendingBackgroundTasks. */
+    readonly keepStoredBackgroundTasks?: boolean;
     readonly unlessNativeThreadOwned?: Pick<
       OrchestrationV2ProviderThread,
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
@@ -666,7 +668,7 @@ const layerBase: Layer.Layer<
     // the starting run read earlier must not put ended work back.
     const keepStoredBackgroundTasks = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
-      loadedFrom: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
+      loadedFrom?: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
     ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
       if (event.type !== "provider-thread.updated") return event;
       const loaded = event.payload.pendingBackgroundTasks ?? [];
@@ -957,7 +959,9 @@ const layerBase: Layer.Layer<
           // Merge in this transaction so the event log and projection keep that completion.
           const events = input.updateDelegatedCompletionOnly
             ? yield* updateDelegatedCompletionOnly(input.events, () => true)
-            : input.events;
+            : input.keepStoredBackgroundTasks === true
+              ? yield* Effect.forEach(input.events, (event) => keepStoredBackgroundTasks(event))
+              : input.events;
           const normalized = yield* normalizeEvents(
             input.guardPendingRequestCancellations === true
               ? yield* guardRequestCancellations(events)
@@ -1384,10 +1388,19 @@ const layerBase: Layer.Layer<
           }
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
+          // A message carries the roster it was prepared with, and work can end before it is
+          // stored. An empty one is meant: a goal command also stops the run before it.
           const events =
             input.commandType === "thread.background-work.settle"
               ? yield* Effect.forEach(input.events, keepStoredGoal)
-              : input.events;
+              : input.commandType === "message.dispatch"
+                ? yield* Effect.forEach(input.events, (event) =>
+                    event.type === "provider-thread.updated" &&
+                    (event.payload.pendingBackgroundTasks?.length ?? 0) > 0
+                      ? keepStoredBackgroundTasks(event)
+                      : Effect.succeed(event),
+                  )
+                : input.events;
           const normalized = yield* normalizeEvents(
             runId === undefined
               ? events

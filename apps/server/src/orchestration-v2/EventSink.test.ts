@@ -2013,6 +2013,40 @@ describe("EventSinkV2 background roster of a starting run", () => {
           ?.pendingBackgroundTasks ?? [],
         3,
       );
+
+      // The start of a queued run and a message were prepared before "ended-since" ended.
+      const prepared = (suffix: string, taskIds: ReadonlyArray<string>) => [
+        providerThreadUpdatedEvent(`event:roster-load:${suffix}`, {
+          ...stored,
+          pendingBackgroundTasks: taskIds.map(task),
+        }),
+      ];
+      const storedTaskIds = projectionStore
+        .getThreadProjection(threadId)
+        .pipe(
+          Effect.map(({ providerThreads }) =>
+            providerThreads[0]?.pendingBackgroundTasks?.map((entry) => entry.taskId),
+          ),
+        );
+      yield* eventSink.writeWithEffects({
+        events: prepared("queued-start", ["kept", "ended-since"]),
+        effects: [],
+        keepStoredBackgroundTasks: true,
+      });
+      assert.deepEqual(yield* storedTaskIds, ["kept", "reported-since", "found"]);
+      const sendMessage = (suffix: string, taskIds: ReadonlyArray<string>) =>
+        eventSink.commitCommand({
+          commandId: CommandId.make(`command:roster-load:${suffix}`),
+          threadId,
+          commandType: "message.dispatch",
+          acceptedAt: now,
+          events: prepared(suffix, taskIds),
+          effects: [],
+        });
+      yield* sendMessage("message", ["kept", "ended-since"]);
+      assert.deepEqual(yield* storedTaskIds, ["kept", "reported-since", "found"]);
+      yield* sendMessage("message-that-stops-a-run", []);
+      assert.deepEqual(yield* storedTaskIds, []);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 });
