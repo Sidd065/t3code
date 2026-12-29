@@ -2,6 +2,7 @@
 import type { ForkAccountOrder } from "@t3tools/contracts/fork/accounts";
 import type { ForkWait } from "@t3tools/contracts/fork/waits";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { refusedUntil } from "@t3tools/shared/fork/accounts";
 import * as DateTime from "effect/DateTime";
 
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "../state/models.ts";
@@ -78,7 +79,7 @@ export function accountNotes(
   const notes: string[] = [];
   if (row.room.kind === "ready") {
     for (const [model, { until }] of Object.entries(row.mark.usedUp ?? {})) {
-      if (Date.parse(until) <= now) continue;
+      if (refusedUntil(row.mark, model) <= now) continue;
       const entry = row.newest.provider?.models.find(({ slug }) => slug === model);
       notes.push(`${entry?.name ?? model} is used up until ${time(until)}`);
     }

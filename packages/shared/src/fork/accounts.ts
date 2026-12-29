@@ -73,6 +73,12 @@ function isSignedOut(
   );
 }
 
+/** When the model has room again after a refusal. A mark that ends as it begins says that it works again. */
+export function refusedUntil(mark: ForkAccountMark | undefined, model: string): number {
+  const refusal = mark?.usedUp?.[model];
+  return refusal === undefined || refusal.until === refusal.at ? 0 : Date.parse(refusal.until);
+}
+
 /** Whether the account can take a turn now. Without a model, only limits of the whole account count. */
 export function accountRoom(
   account: ServerProvider,
@@ -85,7 +91,7 @@ export function accountRoom(
   }
   if (isSignedOut(account, mark, now)) return { kind: "signedOut" };
   const reported = limitedUntil(account, model, now);
-  const refused = Date.parse((model === null ? undefined : mark?.usedUp?.[model]?.until) ?? "");
+  const refused = model === null ? 0 : refusedUntil(mark, model);
   const until = refused > now ? Math.max(refused, reported ?? 0) : reported;
   return until === undefined ? { kind: "ready" } : { kind: "usedUp", until };
 }
