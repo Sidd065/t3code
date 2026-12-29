@@ -272,6 +272,37 @@ const machine = machineWith([
 
 const layerFiles = NodeServices.layer;
 
+it.effect(
+  "waits for the first configured start before importing old and terminal conversations",
+  () =>
+    Effect.gen(function* () {
+      const { home, folder, save, start, projections, messagesOf } = yield* machine;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const at = minutesAgo(12);
+      const title = "Use the configured account";
+      const meta = { id: CHAT, agent: "claude", cwd: folder, title, createdAt: at, updatedAt: at };
+      const items = [{ kind: "user", text: title, ts: at }];
+      yield* save(`.local/state/agentc/sessions/${CHAT}.json`, JSON.stringify({ meta, items }), at);
+      const said = [{ role: "user", text: "From the terminal", at }] as const;
+      yield* save(`.claude/projects/work/${FORK}.jsonl`, transcript(folder, said, FORK), at);
+      yield* save("t3/hold-history", "", NOW);
+      const staged = yield* start;
+      yield* fs.remove(path.join(home, "t3", "hold-history"));
+      yield* staged.look;
+      expect(yield* projections.listActiveShellIndex()).toHaveLength(0);
+      yield* start;
+      yield* start;
+      expect(yield* projections.listActiveShellIndex()).toHaveLength(2);
+      expect(yield* messagesOf(ThreadId.make(`import:claudeAgent:${CHAT}`))).toEqual([
+        `user: ${title}`,
+      ]);
+      expect(yield* messagesOf(ThreadId.make(`import:claudeAgent:${FORK}`))).toEqual([
+        "user: From the terminal",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerFiles)),
+);
+
 it.effect("shows a conversation from a terminal, follows it there, and forgets a deleted one", () =>
   Effect.gen(function* () {
     const { folder, save, start, projections, orchestrator, messagesOf } = yield* machine;

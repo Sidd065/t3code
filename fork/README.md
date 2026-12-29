@@ -80,8 +80,9 @@ On a Linux machine, as the user who runs the agents:
    T3CODE_HOST=127.0.0.1
    ```
 5. For notifications, put the key of the Firebase service account into `~/.config/agentc/firebase-service-account.json`. The server takes it over at the first message.
-6. `t3 service install`, then `sudo $(command -v t3) browser setup` so that agents can use a browser.
-7. `t3 pair` shows a link and a QR code for each device.
+6. If you want to configure the accounts before importing conversations, create `~/.t3/hold-history` before the first start. Automatic imports stay paused until you remove that file and restart the service.
+7. `t3 service install`, then `sudo $(command -v t3) browser setup` so that agents can use a browser.
+8. `t3 pair` shows a link and a QR code for each device.
 
 Then open Settings → Accounts on any device. Accounts that the new machine lacks have a button that adds them; it asks for the token again, because tokens never leave a machine.
 

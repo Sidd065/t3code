@@ -9,12 +9,15 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../config.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -92,6 +95,15 @@ function* inBatches(files: ReadonlyArray<Found>) {
 }
 
 export const make = Effect.gen(function* () {
+  // A staged server must accept account settings before assigning any old conversations.
+  // Read once so the periodic scan cannot race the restart that loads the new accounts.
+  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (yield* fs.exists(path.join(baseDir, "hold-history")).pipe(Effect.orDie)) {
+    yield* Effect.logInfo("fork.history-paused");
+    return { begin: Effect.void, look: () => Effect.void };
+  }
   const { recentThreads, history } = yield* AgentSessionScanner.AgentSessionScanner;
   if (history === undefined)
     return yield* Effect.die("This scanner cannot read old conversations.");
