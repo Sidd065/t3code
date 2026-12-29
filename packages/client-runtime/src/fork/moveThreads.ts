@@ -13,6 +13,7 @@ import { isRunningTask } from "@t3tools/shared/fork/backgroundTasks";
 
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "../state/models.ts";
 import type { AtomCommandResult } from "../state/runtime.ts";
+import { resolveThreadActivityTimestamp } from "../state/threadSort.ts";
 import { accountGroups, type ForkAccountGroup, type ForkAccountRow } from "./accounts.ts";
 import type { ForkMachine } from "./machines.ts";
 import { ownSettings } from "./settings.ts";
@@ -33,6 +34,8 @@ export interface MoveThreadsOffer {
   readonly groups: ReadonlyArray<ForkAccountGroup>;
 }
 
+const lastUseOf = (thread: EnvironmentThreadShell) => resolveThreadActivityTimestamp(thread) ?? "";
+
 /** The threads of the list that run on the account, the ones used last first. */
 export function accountThreads(
   threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -46,7 +49,7 @@ export function accountThreads(
         thread.archivedAt === null &&
         machines.has(thread.environmentId),
     )
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    .sort((a, b) => lastUseOf(b).localeCompare(lastUseOf(a)));
 }
 
 export function moveThreadsOffer(input: {
