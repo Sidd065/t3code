@@ -119,13 +119,15 @@ it.effect("jobs are let go while the agent works, and nothing is once it has end
     add(110, AGENT);
     add(131, USER_MANAGER);
     yield* TestClock.adjust("10 seconds");
-    expect(pulled).toEqual([[131]]);
+    add(141, USER_MANAGER);
+    yield* agentScope.kill("thread");
+    expect(pulled).toEqual([[131], [141]]);
 
     end(AGENT);
     yield* keepJobs;
     yield* agentScope.stop(UNIT);
     yield* TestClock.adjust("1 minute");
-    expect(pulled).toEqual([[131]]);
+    expect(pulled).toEqual([[131], [141]]);
     expect(stopped).toEqual([UNIT]);
   }),
 );

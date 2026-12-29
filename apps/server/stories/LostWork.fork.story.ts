@@ -6,15 +6,20 @@ import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 describe("Fork: agents hear of the work in the background that they lost", () => {
   it.effect("wakes the agent for a command that nobody waits for", () => {
     const { story, background, waitFor, hears, pass } = makeForkStory("lost-command");
-    const t = Thread.ref("lost-command");
+    const [t, item] = [Thread.ref("lost-command"), Thread.ref("lost-command-item")];
     return story(
       Story.runningTurn(t, "start the shop"),
       background(t, "npm run dev", SCHEDULED_JOB),
       Story.emit(Provider.turnCompleted(t)),
+      // Codex shows a command in the background as a step of its turn.
+      Story.runningTurn(item, "watch the shop"),
+      Story.emit(Provider.commandItem(item, { id: "watch", command: "npm run watch" })),
+      Story.emit(Provider.turnCompleted(item)),
       Story.reconcile("startup"),
+      Story.turnStarts(item, /- shell: npm run watch/),
       Story.turnStarts(
         t,
-        /server restarted[^]*- shell: npm run dev[^]*come back by themselves[^]*- Scheduled job/,
+        /server restarted[^]*- shell: npm run dev.*\nThese scheduled jobs come back[^]*- Scheduled job/,
       ),
       waitFor(t, 1),
       pass("1 second"),

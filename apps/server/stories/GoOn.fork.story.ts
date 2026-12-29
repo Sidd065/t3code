@@ -9,6 +9,7 @@ import {
   MODEL,
   opens,
   resumesOn,
+  SCHEDULED_JOB,
   selectionOf,
   usedUp,
   weekOf,
@@ -520,6 +521,24 @@ describe("Fork: threads that stopped go on by themselves", () => {
       Story.emit(Provider.turnCompleted(t)),
       pass("1 second"),
       Story.turnStarts(t, "next one", { provider: first }),
+    );
+  });
+
+  it.effect("starts a message for another account although the old one has a timer", () => {
+    const { story, background, pass } = makeForkStory("go-on-queue-timer");
+    const { second } = story.providers;
+    const t = Thread.ref("queue-timer");
+    return story(
+      works(t),
+      background(t, SCHEDULED_JOB),
+      Story.when(Thread.queue(t, "and the docs", { modelSelection: selectionOf("second") })),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("1 second"),
+      opens(t, second),
+      Story.turnStarts(t, /come back by themselves[^]*- Scheduled job/, { provider: second }),
+      Story.emit(Provider.turnCompleted(t)),
+      pass("1 second"),
+      Story.turnStarts(t, "and the docs", { provider: second }),
     );
   });
 });
