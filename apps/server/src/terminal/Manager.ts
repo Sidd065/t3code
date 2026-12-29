@@ -89,6 +89,7 @@ import {
 } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
+import { KeptTerminals } from "../fork/KeptTerminals.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
 import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
@@ -2327,6 +2328,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const agentScope = yield* AgentScope;
+  const keptTerminals = yield* KeptTerminals;
   const resolveExecutable = yield* SpawnExecutableResolution;
   // Inherit the full environment minus createTerminalSpawnEnv's blocklist; allowlists silently drop user tooling variables.
   const baseEnv = options.env ?? process.env;
@@ -3032,7 +3034,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const update = request.history.persistenceUpdate(
         request.immediate ? undefined : persistedHistory.get(request.history),
       );
-      if (update.append && update.data.length === 0) return;
+      const isStored = keptTerminals.storing(request.history);
+      if (update.append && update.data.length === 0) return isStored();
       // An append may partially succeed before failing. Retry from a full snapshot,
       // never from an uncertain file offset.
       persistedHistory.delete(request.history);
@@ -3043,6 +3046,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         .pipe(
           historyWrites.withPermits(1),
           Effect.tap(() => Effect.sync(() => persistedHistory.set(request.history, update.cursor))),
+          Effect.tap(() => Effect.sync(isStored)),
           Effect.catch((error) =>
             Effect.logWarning("failed to persist terminal history", {
               threadId,
@@ -3567,6 +3571,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
+    const kept = yield* keptTerminals.start(session, {
+      command: lookup.success,
+      args: candidate.args ?? [],
+      env: spawnEnv,
+      shell: candidate.shell,
+      shellLabel: formatShellCandidate(candidate),
+    });
+    if (kept !== undefined) return kept;
+
     const launch = yield* agentScope
       .wrap({
         command: lookup.success,
@@ -3702,7 +3715,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 }
               }
             }
-            const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
+            const spawnResult =
+              keptTerminals.takeBack(session) ??
+              (yield* trySpawn(shellCandidates, terminalEnv, session));
             ptyProcess = spawnResult.process;
             startedShell = spawnResult.shellLabel;
 
@@ -4056,6 +4071,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ) {
         cleanupProcessHandles(session);
         if (!session.process) return;
+        if (keptTerminals.keeps(session.process)) {
+          finishOutput(session.history);
+          return yield* flushPersist(session.threadId, session.terminalId);
+        }
         yield* clearKillFiber(session.process);
         yield* runKillEscalation(session.process, session.threadId, session.terminalId);
       });
@@ -4075,7 +4094,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     requestedInput: TerminalOpenInput & LaunchEnvironmentUnset,
   ) {
     const terminalId = requestedInput.terminalId;
-    yield* assertValidCwd(requestedInput.cwd);
+    const isLeft = keptTerminals.isLeft(requestedInput);
+    if (!isLeft) yield* assertValidCwd(requestedInput.cwd);
 
     const sessionKey = toSessionKey(requestedInput.threadId, terminalId);
     const input = withSharedGrid(sessionKey, requestedInput);
@@ -4098,11 +4118,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const inherited = yield* readHistory(input.threadId, terminalId);
       const history = new BoundedTerminalHistory(
         historyLineLimit,
-        neutralizeInheritedHistory(
-          inherited.value(),
-          historyLineLimit,
-          Math.min(historyByteLimit, DEFAULT_MAX_TERMINAL_BUFFER_BYTES),
-        ),
+        isLeft
+          ? inherited.value()
+          : neutralizeInheritedHistory(
+              inherited.value(),
+              historyLineLimit,
+              Math.min(historyByteLimit, DEFAULT_MAX_TERMINAL_BUFFER_BYTES),
+            ),
         historyByteLimit,
       );
       const cols = input.cols ?? DEFAULT_OPEN_COLS;
@@ -5165,6 +5187,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           );
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
+
+  yield* keptTerminals.reopen((input) => withThreadLock(input.threadId, openLocked(input)));
 
   return TerminalManager.of({
     open,

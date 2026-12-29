@@ -79,6 +79,9 @@ if (
     // Single executables host the launcher here; other builds run it with `node -e`.
     const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
     run();
+  } else if (process.argv[2] === "__terminal-keeper" && process.argv[3] !== undefined) {
+    const { runTerminalKeeper } = await import("./fork/terminalKeeper.ts");
+    await runTerminalKeeper(process.argv[3]);
   } else {
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();

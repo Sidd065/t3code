@@ -590,7 +590,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   let restartService = false;
   if (serviceInstalled && !serviceCurrent) {
     yield* Console.log(
-      "  A background service is installed for this T3 home. Restarting it interrupts anything running in it: agent turns, terminals, remote clients.",
+      "  A background service is installed for this T3 home. Restarting it interrupts agent turns and remote clients. Terminals keep running.",
     );
     if (input.assumeYes) {
       restartService = true;

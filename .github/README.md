@@ -20,10 +20,11 @@ It follows T3 Code's stable releases, and is built for the daily work of one per
 - **Messages to a machine that is away.** [Press Enter anyway](#write-to-a-machine-that-is-away). The message goes out by itself once the machine is back.
 - **Every conversation of a machine.** What you started with Claude Code or Codex in a terminal is a thread as well.
 - **Undo for deleted threads.** You can [restore a thread](#restore-a-deleted-thread) for 30 days.
+- **Terminals that keep running.** What you start in a terminal [goes on](#keep-a-terminal-running) while the server restarts or updates.
 - **Files from every device.** [Create, rename, delete and upload files](#change-files) in a thread's file list, also from the phone. What you delete can be restored for 30 days.
 - **Links for others.** [Show a thread](#share-a-thread) to people without the app: only the messages or everything, read-only or with messages that wait for your yes. A link ends when you say, and you see who has it open.
 - **An address of your own.** A machine is reachable through your own Cloudflare tunnel, without an account anywhere else.
-- **Updates that wait.** A server installs a new release once nothing runs on it. If the new version does not start, it goes back to the old one with the database from before.
+- **Updates that wait.** A server installs a new release once no agent works on it. If the new version does not start, it goes back to the old one with the database from before.
 
 T3 Connect, app.t3.codes and the store apps belong to T3 Code and are not part of this. The rest of [T3 Code's user guide](../docs/user/README.md) applies here too.
 
@@ -74,6 +75,14 @@ Press Enter as usual. In a browser and in the desktop app the text stays in its 
 - If the thread got another message meanwhile, from your phone for example, or if yours waited for more than a day, it stays in its field and a notice asks you to read it again. The same happens when the machine refuses it.
 - Text that you left unsent in the same thread on another device stays there. It appears in this field once the waiting message is out.
 - Answers to questions, approvals, side chats and messages to several models at once need a connection.
+
+### Keep a terminal running
+
+If the server is a background service on Linux (`t3 service install`), a terminal and the programs in it go on while the server restarts, updates or crashes. Afterwards you see what they wrote in the meantime.
+
+- An update does not wait for a program in a terminal, only until nobody has typed there for three minutes.
+- After a restart of the machine you find the old text and a new shell.
+- A terminal ends when you close it, and with its thread as before. Removing the service ends all of them.
 
 ### Restore a deleted thread
 

@@ -231,6 +231,7 @@ import * as ForkFiles from "./fork/ForkFiles.ts";
 import * as ForkHttp from "./fork/ForkHttp.ts";
 import { layerPagesStayAsTheyAre, prepareOwnTunnel } from "./fork/ForkTunnel.ts";
 import * as ForkUpdates from "./fork/ForkUpdates.ts";
+import * as KeptTerminals from "./fork/KeptTerminals.ts";
 import * as ForkUploads from "./fork/ForkUploads.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
@@ -611,6 +612,7 @@ const layerPortScanner = PortScanner.layer.pipe(
 const layerTerminal = TerminalManager.layer(
   ProviderInstanceRegistryHydration.deriveProviderInstanceConfigMap,
 ).pipe(
+  Layer.provide(KeptTerminals.layer),
   Layer.provide(layerPtyAdapter),
   Layer.provide(layerPortScanner),
   Layer.provide(layerNativeTelemetry),

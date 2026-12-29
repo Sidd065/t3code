@@ -23,6 +23,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ForkDatabase from "./ForkDatabase.ts";
 import * as ForkDocument from "./ForkDocument.ts";
+import * as KeptTerminals from "./KeptTerminals.ts";
 
 /** Between two turns of a conversation, nothing runs for a moment either. */
 const QUIET = "3 minutes";
@@ -40,6 +41,7 @@ export const layer = Layer.effectDiscard(
     if (!launcher.managed) return;
     const selfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const terminals = yield* TerminalManager.TerminalManager;
+    const keptTerminals = yield* KeptTerminals.KeptTerminals;
     const registry = yield* ProviderRegistry.ProviderRegistry;
     const tried = yield* ForkDocument.open<typeof Tried.Type>({
       key: "updates",
@@ -51,11 +53,15 @@ export const layer = Layer.effectDiscard(
     const isInUse = Effect.gen(function* () {
       const open = yield* terminals.listMetadata;
       const agents = yield* registry.getProviders;
-      const since = DateTime.formatIso(DateTime.subtractDuration(yield* DateTime.now, QUIET));
+      const since = DateTime.subtractDuration(yield* DateTime.now, QUIET);
       return (
-        open.some(
-          ({ hasRunningSubprocess, updatedAt }) => hasRunningSubprocess || updatedAt > since,
-        ) ||
+        open.some(({ hasRunningSubprocess, pid, updatedAt }) => {
+          const typedAt = keptTerminals.typedAt(pid);
+          // What runs in a terminal that is kept goes on, so only somebody who types there is in the way.
+          return typedAt === undefined
+            ? hasRunningSubprocess || updatedAt > DateTime.formatIso(since)
+            : typedAt > DateTime.toEpochMillis(since);
+        }) ||
         // T3 Code installs a new version of an agent's program.
         agents.some(({ updateState }) => updateState?.status === "running")
       );
@@ -95,4 +101,4 @@ export const layer = Layer.effectDiscard(
       ),
     );
   }),
-).pipe(Layer.provide(ForkDatabase.layer));
+).pipe(Layer.provide(ForkDatabase.layer), Layer.provide(KeptTerminals.layer));

@@ -128,6 +128,18 @@ In a browser and in the desktop app, Enter holds a message while its machine is 
 - Until it is out, `textSync` leaves its field alone and keeps another device's text for later.
 - Nothing counts as a refusal while the machine is not ready, whatever the error says.
 
+## Terminals
+
+As a service on Linux, the server starts every terminal in a small process of its own, `t3 __terminal-keeper`, in the systemd scope that T3 Code makes for a terminal. A server that stops leaves these processes alone, and the next one finds them by their sockets in `userdata/fork-terminals`. When T3 Code changes its terminal manager, these have to stay true:
+
+- A keeper runs for as long as its shell, so it meets servers of other versions, older ones too. Its messages are only ever added to (`terminalKeeper.ts`), and it loads nothing after its start, because an update deletes the program it came from.
+- Nothing is lost and nothing comes twice. The keeper holds what the shell wrote until the server says how far the stored text goes. The hooks in `Manager.ts` do that right after each write, and at the stop they finish the write that is still open.
+- The manager's first listener on a terminal is the one that stores its output. Others only watch.
+- A terminal that was left is opened again before the server answers anybody, with the same folder, environment and size. With any difference T3 Code would start a new shell.
+- T3 Code's other processes with a terminal, such as sign-ins, end with the server.
+
+`systemctl --user stop 't3code-terminal-*.scope'` ends the terminals of every T3 home of this user, whether a server runs or not.
+
 ## Where things are
 
 | What                                | Server                     | Shared by web and phone                                           | Web                             | Phone                            |
@@ -141,6 +153,7 @@ In a browser and in the desktop app, Enter holds a message while its machine is 
 | Conversations started elsewhere     | `ForkHistory`              |                                                                   |                                 |                                  |
 | Notifications                       | `ForkPush`, `ForkFirebase` | `push`                                                            |                                 | `modules/fork-notifications`     |
 | Updates                             | `ForkUpdates`              |                                                                   |                                 | `modules/fork-updates`           |
+| Terminals that keep running         | `KeptTerminals`            |                                                                   |                                 |                                  |
 | Share links                         | `ForkShares`, `ForkGuests` | `shares`                                                          | `ShareDialog`                   | `ShareSheet`                     |
 | Deleted threads and files           | `ForkTrash`, `ForkFiles`   | `trash`                                                           | `RecentlyDeletedPage`           | `RecentlyDeletedRouteScreen`     |
 | Files and uploads                   | `ForkFiles`, `ForkUploads` | `fileActions`, `upload`                                           | `useFileChanges`, `FileDialogs` | `FileMenu`, `modules/fork-files` |
