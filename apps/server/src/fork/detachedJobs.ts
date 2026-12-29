@@ -130,7 +130,8 @@ export const make = Effect.gen(function* () {
           shared: true,
           survivesRestart: true,
         });
-        yield* runner.run({ command, args, timeout: "2 seconds" });
+        const { code } = yield* runner.run({ command, args, timeout: "2 seconds" });
+        if (code !== 0) return yield* Effect.logWarning("fork.jobs-not-detached", { path, code });
         for (const pid of jobs) moved.add(pid);
       }
       if (moved.size > 0) yield* Effect.logInfo("fork.jobs-detached", { path, pids: [...moved] });

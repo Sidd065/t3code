@@ -83,7 +83,7 @@ const makeMachine = Effect.fnUntraced(function* (threadIds: ReadonlyArray<string
         return {
           stdout: "",
           stderr: "",
-          code: ChildProcessSpawner.ExitCode(0),
+          code: ChildProcessSpawner.ExitCode(refusals.has(pids[0]!) ? 1 : 0),
           timedOut: false,
           stdoutTruncated: false,
           stderrTruncated: false,
