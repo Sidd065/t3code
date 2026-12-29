@@ -12,6 +12,8 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { createTabMergedStorage } from "../lib/storage";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "../state/presentation";
+import { environmentShell } from "../state/shell";
+import { threadFamilies } from "../state/threads";
 import { forkMachines } from "./state";
 
 const STORAGE_KEY = "agent-companion:texts:v1";
@@ -26,6 +28,8 @@ export const forkTexts = createForkTexts(
   {
     presentationsAtom: environmentPresentations.presentationsAtom,
     hasForkAtom: forkMachines.hasForkAtom,
+    shellStateAtom: environmentShell.stateValueAtom,
+    threadFamilies,
   },
   {
     threads: () =>

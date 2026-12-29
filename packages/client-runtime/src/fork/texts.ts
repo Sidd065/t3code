@@ -18,6 +18,7 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   runAtomCommand,
 } from "../state/runtime.ts";
+import { createNamedThreadsAtom, type NamedThreadSources } from "./olderThreads.ts";
 import { createTextSync, type TextStorage, type UnsentMessages } from "./textSync.ts";
 
 const ATTACHED = "\uFFFC";
@@ -54,7 +55,7 @@ export function createForkTexts<R, E>(
       ReadonlyMap<EnvironmentId, { readonly connection: { readonly phase: string } }>
     >;
     readonly hasForkAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
-  },
+  } & NamedThreadSources,
   messages: UnsentMessages,
 ) {
   const notesAtom = Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(
@@ -70,6 +71,8 @@ export function createForkTexts<R, E>(
     Atom.keepAlive,
     Atom.withLabel("fork:unsent-threads"),
   );
+  /** They stand on top of a list, even where T3 Code settled them long ago. */
+  const listedAtom = createNamedThreadsAtom(unsentThreadsAtom, sources);
   const heardAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(false).pipe(Atom.keepAlive, Atom.withLabel(`fork:heard-texts:${environmentId}`)),
   );
@@ -146,6 +149,7 @@ export function createForkTexts<R, E>(
         sync.start(storage),
         messages.subscribe(orderUnsent),
         registry.mount(feedsAtom),
+        registry.mount(listedAtom),
         registry.subscribe(
           sources.presentationsAtom,
           (machines) => {

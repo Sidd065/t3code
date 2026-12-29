@@ -6,6 +6,8 @@ import { useState } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentPresentations } from "../state/presentation";
+import { environmentShell } from "../state/shell";
+import { threadFamilies } from "../state/threads";
 import {
   composerDraftsAtom,
   getComposerDraftSnapshot,
@@ -23,6 +25,8 @@ export const forkTexts = createForkTexts(
   {
     presentationsAtom: environmentPresentations.presentationsAtom,
     hasForkAtom: forkMachines.hasForkAtom,
+    shellStateAtom: environmentShell.stateValueAtom,
+    threadFamilies,
   },
   {
     threads: () =>
