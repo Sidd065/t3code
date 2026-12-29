@@ -465,6 +465,7 @@ it.effect("takes over what only agentc knew, once", () =>
       ],
     );
     const other = "01a2853e-0000-7000-8000-000000000001";
+    yield* save(`${agentc}/attachments/${other}/1.png`, "a door", minutesAgo(61));
     yield* saved(
       other,
       {
@@ -475,6 +476,15 @@ it.effect("takes over what only agentc knew, once", () =>
         updatedAt: minutesAgo(55),
       },
       [
+        {
+          kind: "user",
+          ts: minutesAgo(61),
+          text: "Are you there?",
+          state: "failed",
+          blocks: [
+            { type: "image", uri: `att:${other}/1.png`, name: "Door.png", mime: "image/png" },
+          ],
+        },
         { kind: "user", ts: minutesAgo(60), text: "Are you there?", state: "failed" },
         { kind: "user", ts: minutesAgo(58), text: "Are you there?" },
         { kind: "agent", ts: minutesAgo(55), text: "Yes." },
@@ -508,7 +518,9 @@ it.effect("takes over what only agentc knew, once", () =>
       "image Plan.png: a plan",
       "file Offer for Dana.PDF: an offer",
     ]);
+    expect(yield* filesOf(otherId)).toEqual(["image Door.png: a door"]);
     expect(yield* messagesOf(otherId)).toEqual([
+      "user: Are you there?",
       "user: Are you there?",
       "assistant: Yes.",
       "user: From Sam, through a share link:\n\nHello from Sam",

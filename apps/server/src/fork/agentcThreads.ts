@@ -151,10 +151,17 @@ function messagesOf(items: SavedThread["items"]): ReadonlyArray<AgentcMessage> {
       (kind === "user" || kind === "agent") && state !== "queued" && text?.trim(),
   );
   return said.flatMap(({ kind, ts, text = "", state, from, blocks }, index) => {
-    // A message that did not arrive was often sent once more.
+    // A message that did not arrive was often sent once more, sometimes without its files.
     const again =
       state === "failed" &&
-      said.slice(index + 1).some((later) => later.kind === kind && later.text === text);
+      said
+        .slice(index + 1)
+        .some(
+          (later) =>
+            later.kind === kind &&
+            later.text === text &&
+            (later.blocks?.length ?? 0) >= (blocks?.length ?? 0),
+        );
     if (again) return [];
     return {
       role: kind === "user" ? "user" : "assistant",
