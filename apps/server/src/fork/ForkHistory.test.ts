@@ -325,7 +325,7 @@ it.effect("goes on where the owner went back to in agentc, unless something foll
     const goneOn = yield* rewound(FORK, [...kept, next], all);
     const gone = yield* rewound(ORIGINAL, kept, [...kept, ...takenBack], compacted);
 
-    yield* start;
+    const server = yield* start;
     const headOf = (threadId: ThreadId) =>
       projections
         .getThreadRecords(threadId, ["providerThreads"])
@@ -341,6 +341,12 @@ it.effect("goes on where the owner went back to in agentc, unless something foll
     expect(yield* headOf(goneOn)).toBeNull();
     expect(yield* messagesOf(gone)).toEqual(texts([...kept, ...takenBack]));
     expect(yield* headOf(gone)).toBeNull();
+
+    // A terminal knows nothing of that and goes on from the end.
+    yield* save(`.claude/projects/work/${CHAT}.jsonl`, transcript(folder, all), minutesAgo(4));
+    yield* server.look;
+    expect(yield* messagesOf(open)).toEqual(texts(all));
+    expect(yield* headOf(open)).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(layerFiles)),
 );
 

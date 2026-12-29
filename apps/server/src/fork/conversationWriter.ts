@@ -245,15 +245,32 @@ export const make = Effect.gen(function* () {
   ) {
     const { threadId } = conversation;
     const count = yield* projections.getMessageCount(threadId);
-    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
-      messageIds: [lastMessageId(threadId, count)],
-    });
+    const { messages, providerThreads } = yield* projections.getThreadRecords(
+      threadId,
+      ["messages", "providerThreads"],
+      { messageIds: [lastMessageId(threadId, count)] },
+    );
     const fresh = newMessages(conversation, messages[0]);
     const title = thread.titleRenamed === true ? thread.title : titleOf(conversation);
     if (fresh.length === 0 && title === thread.title) return [];
     const [first = [], ...rest] = messagesFrom(threadId, count, fresh);
     const now = yield* DateTime.now;
     const wakes = thread.settledOverride === "settled" && fresh.some(({ role }) => role === "user");
+    // A terminal goes on from the end, whatever place the owner had gone back to before.
+    const wentBack = providerThreads.filter(
+      ({ nativeConversationHeadRef }) => nativeConversationHeadRef !== null,
+    );
+    const atTheEnd = yield* Effect.forEach(wentBack, (providerThread) =>
+      Effect.map(ids.allocate.event({ threadId }), (id) => ({
+        id,
+        type: "provider-thread.updated" as const,
+        threadId,
+        driver: providerThread.driver,
+        providerInstanceId: providerThread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...providerThread, nativeConversationHeadRef: null, updatedAt: now },
+      })),
+    );
     yield* eventSink.write({
       events: [
         {
@@ -269,6 +286,7 @@ export const make = Effect.gen(function* () {
             ...(wakes ? { settledOverride: null, settledAt: null, unsettledAt: now } : {}),
           },
         },
+        ...atTheEnd,
         ...first,
       ],
     });
