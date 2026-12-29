@@ -3,6 +3,7 @@ import { backgroundWorkNotification } from "@t3tools/provider-core/server/notifi
 import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ForkCommandStopInput } from "@t3tools/contracts/fork/commandStops";
 import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
+import { isScheduledJob } from "@t3tools/shared/fork/backgroundTasks";
 import { goesOnAfter, waitsForCommand } from "@t3tools/shared/fork/commandStops";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -102,11 +103,32 @@ const make = Effect.gen(function* () {
 
   const stopNow = Effect.fn("ForkCommandStops.stop")(
     function* ({ threadId, taskId }: ForkCommandStopInput) {
-      const { thread, providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
-        "providerThreads",
-      ]);
-      const providerThread = providerThreads.find(({ id }) => id === thread.activeProviderThreadId);
+      if (isScheduledJob(taskId)) return;
+      const { providerThreads, turnItems } = yield* orchestrator.getThreadRecords(
+        threadId,
+        ["providerThreads", "turnItems"],
+        {
+          turnItemTypes: ["command_execution"],
+          turnItemStatuses: ["pending", "running", "waiting"],
+        },
+      );
+      // The button sends only a task id. It can outlive the command, and two agents can
+      // use the same id. A roster and a turn item can also describe the same command.
+      const owners = new Set(
+        providerThreads
+          .filter((thread) => thread.pendingBackgroundTasks?.some((task) => task.taskId === taskId))
+          .map(({ id }) => id),
+      );
+      for (const item of turnItems) {
+        if ((item.nativeItemRef?.nativeId || item.id) !== taskId) continue;
+        if (item.providerThreadId == null) return;
+        owners.add(item.providerThreadId);
+      }
+      if (owners.size !== 1) return;
+      const providerThread = providerThreads.find(({ id }) => owners.has(id));
       if (providerThread?.providerSessionId == null) return;
+      const task = providerThread.pendingBackgroundTasks?.find((task) => task.taskId === taskId);
+      if (task !== undefined && task.kind !== "command" && task.kind !== "monitor") return;
       const session = Option.getOrUndefined(yield* sessions.get(providerThread.providerSessionId));
       if (session === undefined) return;
       if (session.stopTask === undefined) {
@@ -115,7 +137,6 @@ const make = Effect.gen(function* () {
       const stopTask = session
         .stopTask({ providerThread, taskId })
         .pipe(Effect.timeout("5 minutes"));
-      const task = providerThread.pendingBackgroundTasks?.find((task) => task.taskId === taskId);
       yield* task !== undefined && waitsForCommand(task)
         ? whileToBeTold(threadId, Effect.andThen(stopTask, goOnWithout(threadId, task)))
         : stopTask;

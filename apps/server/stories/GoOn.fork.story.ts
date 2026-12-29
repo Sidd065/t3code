@@ -1,7 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
+import * as ForkCommandStops from "../src/fork/ForkCommandStops.ts";
+import * as ForkFollowUp from "../src/fork/ForkFollowUp.ts";
 import {
   goesOn,
   HOUR_MS,
@@ -15,7 +20,8 @@ import {
   weekOf,
   works,
 } from "../testkit/ForkKit.ts";
-import { Provider, type Steps, Story, Thread } from "../testkit/story/Story.ts";
+import { StepFailed } from "../testkit/story/Report.ts";
+import { Provider, type Steps, Story, type StoryServer, Thread } from "../testkit/story/Story.ts";
 
 const instancesOf = (thread: ThreadId, expected: ReadonlyArray<string>): Steps =>
   Story.projection(thread, ({ runs }) =>
@@ -457,6 +463,71 @@ describe("Fork: threads that stopped go on by themselves", () => {
       );
     },
   );
+
+  it.effect("stops only the command's owner after switching providers", () => {
+    const t = Thread.ref("stop-handoff");
+    const stopped: string[] = [];
+    let stops: ForkCommandStops.ForkCommandStops["Service"];
+    const story = Story.make({
+      name: "stop-handoff",
+      defaultModel: selectionOf("first"),
+      providers: {
+        first: {
+          driver: "claudeAgent",
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          hasPendingBackgroundWork: Effect.succeed(true),
+          stopTask: ({ taskId }) =>
+            Effect.sync(() => {
+              stopped.push(`first:${taskId}`);
+            }),
+        },
+        codex: {
+          driver: "codex",
+          stopTask: ({ taskId }) =>
+            Effect.sync(() => {
+              stopped.push(`codex:${taskId}`);
+            }),
+        },
+      },
+      beside: Effect.fnUntraced(function* (server: StoryServer) {
+        const services = yield* Layer.build(
+          ForkCommandStops.layer.pipe(Layer.provide(ForkFollowUp.layer)),
+        ).pipe(Effect.provideContext(server));
+        stops = Context.get(services, ForkCommandStops.ForkCommandStops);
+      }),
+    });
+    const stop = (taskId: string) =>
+      Story.run(
+        `stop ${taskId}`,
+        Effect.suspend(() => stops.stop({ threadId: t, taskId })).pipe(
+          Effect.mapError(({ message }) => new StepFailed({ message })),
+        ),
+      );
+    return story(
+      Story.runningTurn(t, "start the import"),
+      Story.emit(
+        Provider.backgroundTasks(t, [
+          { taskId: "import", kind: "command" },
+          { taskId: "shared", kind: "monitor" },
+          { taskId: "duplicate", kind: "command" },
+        ]),
+      ),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.send(t, "work here", { modelSelection: selectionOf("codex") })),
+      Story.turnStarts(t, /work here/, { provider: story.providers.codex }),
+      Story.emit(Provider.backgroundTasks(t, [{ taskId: "duplicate", kind: "command" }])),
+      Story.emit(Provider.commandItem(t, { id: "gone", command: "pwd", status: "completed" })),
+      Story.emit(Provider.commandItem(t, { id: "build", command: "npm run build" })),
+      Story.emit(Provider.commandItem(t, { id: "shared", command: "npm test" })),
+      Story.emit(Provider.turnCompleted(t)),
+      stop("import"),
+      stop("build"),
+      stop("gone"),
+      stop("shared"),
+      stop("duplicate"),
+      Story.projection(t, () => assert.deepEqual(stopped, ["first:import", "codex:build"])),
+    );
+  });
 
   it.effect("continues without a command that the owner stopped, if the agent waits for it", () => {
     const { story, pass, stopsCommand } = makeForkStory("go-on-stopped-command");
