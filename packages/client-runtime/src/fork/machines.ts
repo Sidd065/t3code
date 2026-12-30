@@ -55,6 +55,7 @@ export interface TrashMachine extends MatrixEnvironment {
   readonly files: ReadonlyArray<ForkDeletedFile> | null;
 }
 
+const NOT_DELETED_ATOM = Atom.make(() => false);
 const NO_MARKS: ForkAccountMarks = {};
 const NO_RULES: ForkThreadRules = {};
 const NO_WAITS: ReadonlyArray<ForkWait> = [];
@@ -245,6 +246,14 @@ export function createForkMachineAtoms<R, E>(
     keepsDeletedAtom,
   );
 
+  const deletedThreadAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make(
+      (get) =>
+        get(deletedAtom(environmentId))?.some((entry) => entry.threadId === threadId) ?? false,
+    ).pipe(Atom.withLabel(`fork:thread-deleted:${key}`));
+  });
+
   /** Apart from the rest, because a folder can be large and its disk slow. */
   const filesInTurn = {
     scheduler: createAtomCommandScheduler(),
@@ -394,6 +403,8 @@ export function createForkMachineAtoms<R, E>(
       ...inTurn,
     }),
     keepsDeletedAtom,
+    deletedThreadAtom: (thread: ScopedThreadRef | null) =>
+      thread === null ? NOT_DELETED_ATOM : deletedThreadAtomFamily(threadKey(thread)),
     trashMachinesAtom,
     canChangeFilesAtom,
     fileCommands,

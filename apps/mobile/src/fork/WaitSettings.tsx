@@ -30,9 +30,10 @@ function askForMinutes(title: string, minutes: ForkWaitMinutes, onChange: (to: n
     initialValue: String(minutes ?? 10),
     confirmText: "Save",
     onConfirm: (text) => {
-      const next = Math.round(Number(text.trim().replace(",", ".")));
-      if (text.trim() !== "" && next >= 0 && next <= LONGEST) onChange(next);
-      else Dialog.alert("That is no number of minutes", `Enter a number up to ${LONGEST}.`);
+      const digits = text.trim();
+      const next = Number(digits);
+      if (/^\d+$/.test(digits) && next <= LONGEST) onChange(next);
+      else Dialog.alert("Invalid wait time", `Enter a whole number from 0 to ${LONGEST}.`);
     },
   });
 }

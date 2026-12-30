@@ -57,6 +57,7 @@ import {
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
+import { environmentConnectedAtom } from "../../state/use-remote-environment-registry";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import {
   ThreadMarkdownVideo,
@@ -2087,7 +2088,8 @@ function RunFoldWorking(props: {
   startedAt: string;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
+  const connected = useAtomValue(environmentConnectedAtom(props.environmentId));
+  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(connected));
   const gt = useGT();
   const messages = useMessages();
   return (
@@ -2096,9 +2098,11 @@ function RunFoldWorking(props: {
       numberOfLines={1}
       className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
     >
-      {gt`Working for ${{
-        duration: formatWholeSecondsDuration(nowMs - Date.parse(props.startedAt), messages),
-      }}`}
+      {connected
+        ? gt`Working for ${{
+            duration: formatWholeSecondsDuration(nowMs - Date.parse(props.startedAt), messages),
+          }}`
+        : gt`Not connected`}
     </Text>
   );
 }
@@ -2514,6 +2518,7 @@ function renderFeedEntry(
   if (entry.type === "thinking") {
     return (
       <ThreadThinkingRow
+        environmentId={props.environmentId}
         detailRef={props.detailRef}
         rowSizing={props.workRowSizing}
         iconSubtleColor={iconSubtleColor}

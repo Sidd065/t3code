@@ -68,6 +68,7 @@ import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useBackgroundTasks } from "../../fork/backgroundTasks";
+import { forkMachines } from "../../fork/machines";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
@@ -559,6 +560,16 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     environmentId,
     threadIdRaw === null ? null : ThreadId.make(threadIdRaw),
   );
+  // Recoverable deletes keep an archived detail. Only check the trash for a missing
+  // list row, including when returning from a screen that covered this thread.
+  const inTrash = useAtomValue(
+    forkMachines.deletedThreadAtom(
+      routeThreadShown &&
+        (removedByShell || !selectedThreadListed || selectedThread.archivedAt !== null)
+        ? { environmentId: selectedThread.environmentId, threadId: selectedThread.id }
+        : null,
+    ),
+  );
   const [shownThreadKey, setShownThreadKey] = useState<string | null>(null);
   // The screen is reused across threads, so a thread shown on an earlier visit doesn't count.
   const nextShownThreadKey =
@@ -629,14 +640,14 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
         thread: routeThreadShown ? selectedThread : null,
       })
     : "keep";
-  if (reopened === "close") {
+  if (reopened === "close" || (inTrash && focused && !props.inspectorPresentation)) {
     return (
       <ReopenedThreadClose environmentId={environmentId} threadId={ThreadId.make(threadIdRaw)} />
     );
   }
   if (reopened === "wait") return <OpeningThreadLoadingScreen />;
 
-  if (routeThreadShown) {
+  if (routeThreadShown && !inTrash) {
     // ThreadRouteContent draws its own inspector header so it can show the sync status.
     return (
       <InspectorHeaderShownContext value={props.inspectorPresentation !== undefined}>

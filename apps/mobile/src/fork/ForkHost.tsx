@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import { NavigationContainerRefContext } from "@react-navigation/native";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
+import { rootNavigationRef } from "../lib/rootNavigation";
 import { appAtomRegistry } from "../state/atom-registry";
 import { appUpdateAtom } from "./appUpdate";
 import { AppUpdateSheet } from "./AppUpdateSheet";
@@ -17,7 +19,8 @@ export function ForkHost() {
   const share = useAtomValue(shareSheetAtom);
   const update = useAtomValue(appUpdateAtom);
   return (
-    <>
+    // These sheets sit beside the navigator. Menus inside them use its focus to handle Back.
+    <NavigationContainerRefContext value={rootNavigationRef}>
       {note === null ? null : (
         <ThreadNoteSheet
           key={scopedThreadKey(note.thread)}
@@ -37,6 +40,6 @@ export function ForkHost() {
       )}
       {update === null ? null : <AppUpdateSheet update={update} />}
       <FileNotices />
-    </>
+    </NavigationContainerRefContext>
   );
 }

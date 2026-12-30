@@ -117,6 +117,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -133,6 +134,7 @@ import {
   View,
   type GestureResponderEvent,
   type LayoutChangeEvent,
+  type ScrollViewInstance,
 } from "react-native";
 import {
   KeyboardController,
@@ -399,7 +401,29 @@ export interface ThreadDetailScreenProps {
 }
 
 // iOS questions overlay the controls; Android questions stack with child approvals.
-const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
+function ComposerPanels({
+  revealAnswer,
+  ...props
+}: ComponentProps<typeof Animated.ScrollView> & { readonly revealAnswer: boolean }) {
+  const panels = useRef<ScrollViewInstance>(null);
+  // The wait notice shares this outer scroll view with the question. Keep the footer
+  // visible as the keyboard shrinks the viewport, leaving the options free to scroll.
+  const revealFooter = useCallback(() => {
+    if (revealAnswer) panels.current?.scrollToEnd({ animated: false });
+  }, [revealAnswer]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scroll the native panel when the keyboard opens over the answer
+  useLayoutEffect(revealFooter, [revealFooter]);
+  if (Platform.OS !== "android")
+    return <Animated.View className="w-full">{props.children}</Animated.View>;
+  return (
+    <Animated.ScrollView
+      {...props}
+      ref={panels}
+      onLayout={revealFooter}
+      onContentSizeChange={revealFooter}
+    />
+  );
+}
 
 // A child, so focus and app state changes do not re-render the thread body.
 // The native stack keeps covered screens mounted, so gate on focus too.
@@ -2030,58 +2054,69 @@ function ThreadDetailBody(
               {questionInFlow ? (
                 <Animated.View pointerEvents="none" style={questionStatusSpace} />
               ) : null}
-              {/* No paddingTop here: the overlay's measured height becomes the
-                list's bottom inset, so any padding above the pill/composer
-                pushes the resting content floor up by the same amount. */}
+              {/* Keep floating buttons inside their native parent for Android hit testing.
+                Use the reserved space above the composer without changing its measured inset. */}
+              <View
+                pointerEvents="box-none"
+                className="w-full self-center"
+                style={{
+                  maxWidth: contentMaxWidth,
+                  height: FLOATING_WORKING_CONTROL_COVERAGE,
+                  marginTop: -FLOATING_WORKING_CONTROL_COVERAGE,
+                  zIndex: 20,
+                }}
+              >
+                <FloatingWorkingControl
+                  colorScheme={isDarkMode ? "dark" : "light"}
+                  status={floatingStatus}
+                  extensionStatus={
+                    floatingStatus !== null && floatingStatus.kind === "goal"
+                      ? extensionStatus
+                      : null
+                  }
+                  lift={floatingControlLift}
+                  devicePreview={
+                    devicePreviewCount > 0
+                      ? { count: devicePreviewCount, onPress: openDevicePreview }
+                      : null
+                  }
+                  browserPreview={
+                    browserTabCount > 0
+                      ? { count: browserTabCount, onPress: () => openBrowserPreview() }
+                      : null
+                  }
+                  showScrollToEnd={showScrollToEndButton}
+                  onScrollToEnd={handleScrollToEnd}
+                  agents={agentsSegment}
+                  onOpenAgents={() => {
+                    Keyboard.dismiss();
+                    if (props.onOpenAgentsInspector) {
+                      props.onOpenAgentsInspector();
+                      return;
+                    }
+                    navigation.navigate("ThreadAgents", {
+                      environmentId: props.environmentId,
+                      threadId: props.selectedThread.id,
+                    });
+                  }}
+                  queuedCount={queuedCount}
+                  onOpenQueue={() => {
+                    Keyboard.dismiss();
+                    navigation.navigate("ThreadQueue", {
+                      environmentId: props.environmentId,
+                      threadId: props.selectedThread.id,
+                    });
+                  }}
+                />
+              </View>
               <Animated.View
                 ref={composerOverlayRef}
                 onLayout={handleComposerOverlayLayout}
                 className="w-full"
               >
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
-                  <FloatingWorkingControl
-                    colorScheme={isDarkMode ? "dark" : "light"}
-                    status={floatingStatus}
-                    extensionStatus={
-                      floatingStatus !== null && floatingStatus.kind === "goal"
-                        ? extensionStatus
-                        : null
-                    }
-                    lift={floatingControlLift}
-                    devicePreview={
-                      devicePreviewCount > 0
-                        ? { count: devicePreviewCount, onPress: openDevicePreview }
-                        : null
-                    }
-                    browserPreview={
-                      browserTabCount > 0
-                        ? { count: browserTabCount, onPress: () => openBrowserPreview() }
-                        : null
-                    }
-                    showScrollToEnd={showScrollToEndButton}
-                    onScrollToEnd={handleScrollToEnd}
-                    agents={agentsSegment}
-                    onOpenAgents={() => {
-                      Keyboard.dismiss();
-                      if (props.onOpenAgentsInspector) {
-                        props.onOpenAgentsInspector();
-                        return;
-                      }
-                      navigation.navigate("ThreadAgents", {
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
-                    queuedCount={queuedCount}
-                    onOpenQueue={() => {
-                      Keyboard.dismiss();
-                      navigation.navigate("ThreadQueue", {
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
-                  />
                   <ComposerPanels
+                    revealAnswer={questionInFlow && !userInputCollapsed && isKeyboardVisible}
                     className="w-full"
                     style={Platform.OS === "android" ? composerPanelsHeightStyle : undefined}
                     keyboardShouldPersistTaps="handled"

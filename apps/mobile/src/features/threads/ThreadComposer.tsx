@@ -355,6 +355,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftMessage.trim().length > 0 ||
     draftAttachments.length > 0 ||
     queuedEditAttachments.length > 0;
+  const canStop = props.connectionState === "connected" && props.canOperateThread;
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
   const onResumeQueue = props.onResumeQueue;
   const [resumingQueue, setResumingQueue] = useState(false);
@@ -1368,8 +1369,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     size={usesLargeControls ? "large" : "regular"}
                     accessibilityLabel={gt`Stop agent`}
                     icon="stop.fill"
-                    variant="danger"
-                    disabled={!props.canOperateThread}
+                    variant={canStop ? "danger" : "primary"}
+                    disabled={!canStop}
                     onPress={props.onStopThread}
                   />
                 ) : showResumeAction && !dictationOwnsSend ? (

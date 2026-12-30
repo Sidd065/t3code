@@ -1,6 +1,7 @@
 import { T } from "gt-react-native";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  Platform,
   Pressable,
   View,
   type ColorValue,
@@ -92,7 +93,11 @@ export function CollapsibleUserMessageBody(props: {
 
   return (
     <View>
-      <View style={clipped ? { maxHeight: FOLDED_HEIGHT, overflow: "scroll" } : undefined}>
+      {/* Keep the Android native parent when measurement removes clipping during row entry. */}
+      <View
+        collapsable={Platform.OS !== "android"}
+        style={clipped ? { maxHeight: FOLDED_HEIGHT, overflow: "scroll" } : undefined}
+      >
         <View
           ref={contentRef}
           onLayout={(event: LayoutChangeEvent) => {

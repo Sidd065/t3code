@@ -132,6 +132,7 @@ import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 import { environmentThreadShells } from "../../state/threads";
+import { environmentConnectedAtom } from "../../state/use-remote-environment-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -1986,6 +1987,7 @@ export function ThreadWorkGroupToggle(props: {
 }
 
 export function ThreadThinkingRow(props: {
+  readonly environmentId: EnvironmentId;
   readonly detailRef?: ScopedThreadRef | null | undefined;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly iconSubtleColor: ColorValue;
@@ -2008,6 +2010,17 @@ export function ThreadThinkingRow(props: {
           )
       : NO_STREAMING_TEXT,
   );
+  const connected = useAtomValue(environmentConnectedAtom(props.environmentId));
+  if (!connected) {
+    return (
+      <View
+        className="min-h-8 justify-center"
+        style={{ minHeight: props.rowSizing.estimatedRowHeight }}
+      >
+        <Text className="text-sm text-foreground-muted">{gt`Waiting for connection…`}</Text>
+      </View>
+    );
+  }
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
   const label = props.providerStartingLabel ?? liveLabel ?? props.label ?? gt`Thinking`;
   const driver = props.providerStartingDriver;

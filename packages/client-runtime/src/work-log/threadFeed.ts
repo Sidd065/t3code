@@ -1672,6 +1672,14 @@ function groupFeedEntriesByRun(
     }
     const ownRunId = feedEntryFoldRunId(entry, runlessKey);
     if (!ownRunId) continue;
+    // A context handoff precedes its prompt. It must not extend the previous turn's duration.
+    if (
+      entry.type === "activity-group" &&
+      isContextHandoffActivityGroup(entry) &&
+      (promptIndexByRunId.get(ownRunId) ?? -1) > index
+    ) {
+      continue;
+    }
     if (
       previousKey !== null &&
       previousKey !== ownRunId &&
