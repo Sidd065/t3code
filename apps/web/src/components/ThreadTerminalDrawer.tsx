@@ -802,6 +802,7 @@ function TerminalSessionViewport({
         host: webGhosttyHost,
         theme: terminalThemeFromApp(mount),
         font: terminalFontOptions(setupFont.family, setupFont.size),
+        scrollOnInput: true,
         onData: (data) => handleData(data),
         onBinary: (data) =>
           void sendTerminalInput(data, readMessages()(msg("Terminal write failed")), "binary"),
@@ -1216,6 +1217,7 @@ function TerminalSessionViewport({
         if (navigationData !== null) {
           event.preventDefault();
           event.stopPropagation();
+          activeTerminal?.revealInput();
           void sendTerminalInput(navigationData, readMessages()(msg("Failed to move cursor")));
           return false;
         }
@@ -1224,6 +1226,7 @@ function TerminalSessionViewport({
         if (deleteData !== null) {
           event.preventDefault();
           event.stopPropagation();
+          activeTerminal?.revealInput();
           void sendTerminalInput(
             deleteData,
             readMessages()(msg("Failed to delete terminal input")),
@@ -1234,6 +1237,7 @@ function TerminalSessionViewport({
         if (!isTerminalClearShortcut(event)) return true;
         event.preventDefault();
         event.stopPropagation();
+        activeTerminal?.revealInput();
         void sendTerminalInput("\u000c", readMessages()(msg("Failed to clear terminal")));
         return false;
       }

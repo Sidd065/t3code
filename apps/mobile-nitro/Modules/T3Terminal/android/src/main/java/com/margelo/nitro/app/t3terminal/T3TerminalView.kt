@@ -59,7 +59,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
       super.onCreateInputConnection(outAttrs)?.let { connection ->
         TerminalInputConnection(connection, sentText, { !readOnly }) { count ->
-          if (!readOnly) onInput?.invoke("\u007F".repeat(count))
+          if (!readOnly) sendInput("\u007F".repeat(count))
         }
       }
 
@@ -70,7 +70,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
           val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
             ?.coerceToText(context)?.toString()
           if (!text.isNullOrEmpty()) {
-            onPaste?.invoke(text)
+            pasteText(text)
             return true
           }
         }
@@ -236,9 +236,10 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     orientation = VERTICAL
     terminalCanvas.fontSizeSp = fontSize
     terminalCanvas.onRequestKeyboard = { requestKeyboardFocus() }
-    terminalCanvas.onPasteText = { text -> if (!readOnly) onPaste?.invoke(text) }
+    terminalCanvas.onPasteText = { text -> if (!readOnly) pasteText(text) }
     terminalCanvas.onScrollRows = { delta ->
       if (terminalHandle != 0L) {
+        scrolled = true
         GhosttyBridge.nativeScroll(terminalHandle, delta)
         renderSnapshot()
       }
@@ -423,10 +424,10 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     inputView.setPadding(0, 0, 0, 0)
     inputView.setOnEditorActionListener(
       TerminalEnterListener({ readOnly }) {
-        onInput?.invoke("\r")
+        sendInput("\r")
       },
     )
-    val navigationKeys = TerminalNavigationKeyListener { onInput?.invoke(it) }
+    val navigationKeys = TerminalNavigationKeyListener { sendInput(it) }
     inputView.setOnKeyListener { _, keyCode, event ->
       if (readOnly) return@setOnKeyListener true
       if (navigationKeys.onKey(inputView, keyCode, event)) return@setOnKeyListener true
@@ -435,27 +436,27 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       when {
         keyCode == KeyEvent.KEYCODE_DEL -> {
           sentText.removeCodePoints(1)
-          onInput?.invoke("\u007F")
+          sendInput("\u007F")
           true
         }
         event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) && keyCode == KeyEvent.KEYCODE_V -> {
           val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
           val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
             ?.coerceToText(context)?.toString()
-          if (!text.isNullOrEmpty()) onPaste?.invoke(text)
+          if (!text.isNullOrEmpty()) pasteText(text)
           true
         }
         event.isCtrlPressed && keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> {
-          onInput?.invoke((keyCode - KeyEvent.KEYCODE_A + 1).toChar().toString())
+          sendInput((keyCode - KeyEvent.KEYCODE_A + 1).toChar().toString())
           true
         }
         ctrlOnly && keyCode == KeyEvent.KEYCODE_SLASH -> {
-          onInput?.invoke("\u001F")
+          sendInput("\u001F")
           true
         }
         ctrlOnly && keyCode in KeyEvent.KEYCODE_2..KeyEvent.KEYCODE_8 -> {
           val controls = "\u0000\u001B\u001C\u001D\u001E\u001F\u007F"
-          onInput?.invoke(controls[keyCode - KeyEvent.KEYCODE_2].toString())
+          sendInput(controls[keyCode - KeyEvent.KEYCODE_2].toString())
           true
         }
         else -> false
@@ -471,7 +472,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
           if (start < end) {
             val insertedText = s.subSequence(start, end).toString()
             sentText.append(insertedText)
-            onInput?.invoke(insertedText)
+            sendInput(insertedText)
           }
         }
 
@@ -557,6 +558,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       }
       button.setOnClickListener {
         it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (key !in setOf("dismiss", "ctrl", "alt", "cmd")) revealInput()
         onAccessoryAction?.invoke(key)
       }
       val lp = LayoutParams(
@@ -681,6 +683,27 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   private fun renderSnapshot() {
     if (terminalHandle == 0L) return
     TerminalFrame.decode(GhosttyBridge.nativeSnapshot(terminalHandle))?.let(terminalCanvas::setFrame)
+  }
+
+  private fun pasteText(text: String) {
+    revealInput()
+    onPaste?.invoke(text)
+  }
+
+  private var scrolled = false
+
+  // Follow explicit edits, never incoming output or a terminal protocol reply.
+  fun revealInput() {
+    terminalCanvas.stopScrolling()
+    if (!scrolled || terminalHandle == 0L) return
+    scrolled = false
+    GhosttyBridge.nativeScrollToBottom(terminalHandle)
+    renderSnapshot()
+  }
+
+  private fun sendInput(data: String) {
+    revealInput()
+    onInput?.invoke(data)
   }
 
   private fun emitResponse(response: ByteArray) {

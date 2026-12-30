@@ -8,6 +8,8 @@
 
 #include <ghostty/vt.h>
 
+#include "../../../../../../../../native/android-terminal/Selection.h"
+
 namespace {
 
 constexpr uint32_t kSnapshotMagic = 0x54563354;  // "T3VT" in little endian.
@@ -261,6 +263,16 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeResize(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_expo_modules_t3terminal_GhosttyBridge_nativeScrollToBottom(JNIEnv*, jclass, jlong handle) {
+  auto* session = FromHandle(handle);
+  if (session == nullptr) return;
+  std::lock_guard<std::mutex> lock(session->mutex);
+  GhosttyTerminalScrollViewport scroll{};
+  scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+  ghostty_terminal_scroll_viewport(session->terminal, scroll);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_expo_modules_t3terminal_GhosttyBridge_nativeScroll(JNIEnv*, jclass, jlong handle,
                                                          jint rows) {
   auto* session = FromHandle(handle);
@@ -294,8 +306,7 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeSelectWordAt(JNIEnv*, jclass,
   options.size = sizeof(options);
   if (!ViewportGridRef(session, x, y, &options.ref)) return JNI_FALSE;
   GhosttySelection selection{};
-  if (ghostty_terminal_select_word(session->terminal, &options, &selection) !=
-      GHOSTTY_SUCCESS) {
+  if (!t3terminal::SelectWordOrUrl(session->terminal, options, &selection)) {
     return JNI_FALSE;
   }
   return ghostty_terminal_set(session->terminal, GHOSTTY_TERMINAL_OPT_SELECTION,
@@ -354,29 +365,14 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeGetSelectionText(JNIEnv* env, j
       GHOSTTY_SUCCESS) {
     return nullptr;
   }
-  GhosttyFormatter formatter = nullptr;
-  if (ghostty_formatter_terminal_new(nullptr, &formatter, session->terminal) !=
-      GHOSTTY_SUCCESS) {
-    return nullptr;
-  }
-  const bool unwrap = true;
-  uint8_t* bytes = nullptr;
-  size_t len = 0;
-  const auto result_code =
-      ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection) ==
-                  GHOSTTY_SUCCESS &&
-              ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap) ==
-                  GHOSTTY_SUCCESS
-          ? ghostty_formatter_format_alloc(formatter, nullptr, &bytes, &len)
-          : GHOSTTY_INVALID_VALUE;
-  ghostty_formatter_free(formatter);
-  if (result_code != GHOSTTY_SUCCESS || bytes == nullptr) return nullptr;
-  auto result = env->NewByteArray(static_cast<jsize>(len));
-  if (result != nullptr && len > 0) {
-    env->SetByteArrayRegion(result, 0, static_cast<jsize>(len),
-                            reinterpret_cast<const jbyte*>(bytes));
-  }
-  ghostty_free(nullptr, bytes, len);
+  jbyteArray result = nullptr;
+  t3terminal::WithSelectionText(session->terminal, selection, [&](std::string_view text) {
+    const auto len = static_cast<jsize>(text.size());
+    result = env->NewByteArray(len);
+    if (result != nullptr && len > 0) {
+      env->SetByteArrayRegion(result, 0, len, reinterpret_cast<const jbyte*>(text.data()));
+    }
+  });
   return result;
 }
 

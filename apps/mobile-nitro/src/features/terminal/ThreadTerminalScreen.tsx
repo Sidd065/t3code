@@ -379,12 +379,12 @@ function ThreadTerminal(props: {
             { kind: "modifier", key: "alt", label: "ALT", modifier: "meta" },
           ];
     return [
+      ...modifiers,
+      { kind: "send", key: "esc", label: "esc", data: "\u001b" },
       { kind: "send", key: "up", label: "↑", data: "\u001b[A" },
       { kind: "send", key: "down", label: "↓", data: "\u001b[B" },
       { kind: "send", key: "left", label: "←", data: "\u001b[D" },
       { kind: "send", key: "right", label: "→", data: "\u001b[C" },
-      { kind: "send", key: "esc", label: "esc", data: "\u001b" },
-      ...modifiers,
       { kind: "send", key: "tab", label: "tab", data: "\t" },
       { kind: "clear", key: "clear", label: "CLEAR" },
       { kind: "send", key: "tilde", label: "~", data: "~" },

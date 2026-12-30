@@ -35,6 +35,7 @@ internal object GhosttyBridge {
   ): ByteArray
 
   @JvmStatic external fun nativeScroll(handle: Long, rows: Int)
+  @JvmStatic external fun nativeScrollToBottom(handle: Long)
 
   @JvmStatic
   external fun nativeSetTheme(

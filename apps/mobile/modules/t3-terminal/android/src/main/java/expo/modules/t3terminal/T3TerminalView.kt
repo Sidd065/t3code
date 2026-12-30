@@ -32,7 +32,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
       super.onCreateInputConnection(outAttrs)?.let { connection ->
         TerminalInputConnection(connection, sentText, { !readOnly }) { count ->
-          if (!readOnly) onInput(mapOf("data" to "\u007F".repeat(count)))
+          if (!readOnly) sendInput("\u007F".repeat(count))
         }
       }
   }
@@ -187,6 +187,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     terminalCanvas.onRequestKeyboard = { requestKeyboardFocus() }
     terminalCanvas.onScrollRows = { delta ->
       if (terminalHandle != 0L) {
+        scrolled = true
         GhosttyBridge.nativeScroll(terminalHandle, delta)
         renderSnapshot()
       }
@@ -291,10 +292,10 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     inputView.setOnEditorActionListener(
       TerminalEnterListener({ readOnly }) {
         // Enter must send CR: raw-mode TUIs treat LF as Ctrl+J (insert newline).
-        onInput(mapOf("data" to "\r"))
+        sendInput("\r")
       },
     )
-    val navigationKeys = TerminalNavigationKeyListener { onInput(mapOf("data" to it)) }
+    val navigationKeys = TerminalNavigationKeyListener { sendInput(it) }
     inputView.setOnKeyListener { _, keyCode, event ->
       if (readOnly) return@setOnKeyListener true
       if (navigationKeys.onKey(inputView, keyCode, event)) return@setOnKeyListener true
@@ -303,22 +304,20 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
       when {
         keyCode == KeyEvent.KEYCODE_DEL -> {
           sentText.removeCodePoints(1)
-          onInput(mapOf("data" to "\u007F"))
+          sendInput("\u007F")
           true
         }
         event.isCtrlPressed && keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> {
-          onInput(
-            mapOf("data" to (keyCode - KeyEvent.KEYCODE_A + 1).toChar().toString()),
-          )
+          sendInput((keyCode - KeyEvent.KEYCODE_A + 1).toChar().toString())
           true
         }
         ctrlOnly && keyCode == KeyEvent.KEYCODE_SLASH -> {
-          onInput(mapOf("data" to "\u001F"))
+          sendInput("\u001F")
           true
         }
         ctrlOnly && keyCode in KeyEvent.KEYCODE_2..KeyEvent.KEYCODE_8 -> {
           val controls = "\u0000\u001B\u001C\u001D\u001E\u001F\u007F"
-          onInput(mapOf("data" to controls[keyCode - KeyEvent.KEYCODE_2].toString()))
+          sendInput(controls[keyCode - KeyEvent.KEYCODE_2].toString())
           true
         }
         else -> false
@@ -335,7 +334,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
           if (start < end) {
             val insertedText = s.subSequence(start, end).toString()
             sentText.append(insertedText)
-            onInput(mapOf("data" to insertedText))
+            sendInput(insertedText)
           }
         }
 
@@ -485,6 +484,22 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     TerminalFrame.decode(
       GhosttyBridge.nativeSnapshot(terminalHandle)
     )?.let(terminalCanvas::setFrame)
+  }
+
+  private var scrolled = false
+
+  // Follow explicit edits, never incoming output or a terminal protocol reply.
+  fun revealInput() {
+    terminalCanvas.stopScrolling()
+    if (!scrolled || terminalHandle == 0L) return
+    scrolled = false
+    GhosttyBridge.nativeScrollToBottom(terminalHandle)
+    renderSnapshot()
+  }
+
+  private fun sendInput(data: String) {
+    revealInput()
+    onInput(mapOf("data" to data))
   }
 
   private fun emitResponse(response: ByteArray) {

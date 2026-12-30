@@ -236,13 +236,18 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     drawSelectionHandles(canvas)
   }
 
+  fun stopScrolling() {
+    scroller.forceFinished(true)
+    removeCallbacks(flingRunnable)
+    scrollRemainder = 0f
+  }
+
   override fun onTouchEvent(event: MotionEvent): Boolean {
     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
       parent?.requestDisallowInterceptTouchEvent(true)
       // Touch-down always stops momentum, even when the event is consumed by
       // a selection-handle grab and never reaches the gesture detector.
-      scroller.forceFinished(true)
-      removeCallbacks(flingRunnable)
+      stopScrolling()
     } else if (event.actionMasked == MotionEvent.ACTION_UP ||
       event.actionMasked == MotionEvent.ACTION_CANCEL
     ) {
@@ -253,6 +258,8 @@ internal class TerminalCanvasView(context: Context) : View(context) {
         when (event.actionMasked) {
           MotionEvent.ACTION_MOVE -> extendSelectionTo(event.x, event.y)
           MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            // The last move may be a few cells behind the finger on release.
+            if (event.actionMasked == MotionEvent.ACTION_UP) extendSelectionTo(event.x, event.y)
             dragSelecting = false
             showSelectionActions()
           }
@@ -386,6 +393,12 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     extentRow = row
     if (!draggingHandle) {
       val beforeWord = row < wordStartRow || (row == wordStartRow && col < wordStartCol)
+      val afterWord = row > wordEndRow || (row == wordEndRow && col > wordEndCol)
+      if (!beforeWord && !afterWord) {
+        // A small movement during the long press must not truncate a snapped link.
+        selectionDelegate?.extendSelection(wordStartCol, wordStartRow, wordEndCol, wordEndRow)
+        return
+      }
       if (beforeWord) {
         anchorCol = wordEndCol
         anchorRow = wordEndRow
@@ -411,7 +424,9 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     val text = selectionDelegate?.selectionText() ?: return
     if (text.isEmpty()) return
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    clipboard?.setPrimaryClip(ClipData.newPlainText("Terminal", text))
+    clipboard ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("Terminal", text))
+    clearSelection()
   }
 
   private fun handleCenterX(col: Int, leadingEdge: Boolean): Float =
@@ -426,17 +441,19 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     if (!selectionActive || !selectionEndpointsValid) return false
     val slop = max(handleRadius() * 2f, 24 * density)
 
-    fun near(cx: Float, cy: Float): Boolean {
+    fun distanceSquared(cx: Float, cy: Float): Float {
       val dx = px - cx
       val dy = py - cy
-      return dx * dx + dy * dy <= slop * slop
+      return dx * dx + dy * dy
     }
 
-    val startGrabbed =
-      near(handleCenterX(selectionStartCol, true), handleCenterY(selectionStartRow))
-    val endGrabbed =
-      !startGrabbed && near(handleCenterX(selectionEndCol, false), handleCenterY(selectionEndRow))
-    val handleGrabbed = startGrabbed || endGrabbed
+    // On short words both touch targets overlap.
+    val startDistance =
+      distanceSquared(handleCenterX(selectionStartCol, true), handleCenterY(selectionStartRow))
+    val endDistance =
+      distanceSquared(handleCenterX(selectionEndCol, false), handleCenterY(selectionEndRow))
+    val startGrabbed = startDistance < endDistance
+    val handleGrabbed = min(startDistance, endDistance) <= slop * slop
     if (handleGrabbed) {
       if (startGrabbed) {
         anchorCol = selectionEndCol
@@ -508,7 +525,6 @@ internal class TerminalCanvasView(context: Context) : View(context) {
           when (item.itemId) {
             MENU_COPY -> {
               copySelection()
-              clearSelection()
               true
             }
             MENU_SELECT_ALL -> {
@@ -567,9 +583,7 @@ internal class TerminalCanvasView(context: Context) : View(context) {
 
   private inner class TerminalGestureListener : GestureDetector.SimpleOnGestureListener() {
     override fun onDown(event: MotionEvent): Boolean {
-      scroller.forceFinished(true)
-      removeCallbacks(flingRunnable)
-      onRequestKeyboard?.invoke()
+      stopScrolling()
       return true
     }
 
@@ -577,6 +591,8 @@ internal class TerminalCanvasView(context: Context) : View(context) {
       if (selectionActive) {
         clearSelection()
       } else {
+        // Opening the keyboard during long-press or scroll reflows the text under the finger.
+        onRequestKeyboard?.invoke()
         performClick()
       }
       return true

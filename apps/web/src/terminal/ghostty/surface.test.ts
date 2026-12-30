@@ -1132,6 +1132,38 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[<64;"));
   });
 
+  it("reveals the prompt on typing or pasting but lets the user read older output", async () => {
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true, scrollOnInput: true });
+    surface.write("output\r\n".repeat(50));
+    const scrollUp = () => {
+      harness.flushFrame();
+      surface.scrollbar.dispatchEvent(
+        Object.assign(new Event("wheel", { cancelable: true }), {
+          deltaY: -100,
+          deltaMode: 0,
+          clientX: 165,
+          clientY: 50,
+          buttons: 0,
+        }),
+      );
+      harness.flushFrame();
+      expect(surface.isAtBottom()).toBe(false);
+    };
+    scrollUp();
+    surface.write("background output\r\n");
+    harness.flushFrame();
+    expect(surface.isAtBottom()).toBe(false);
+    key(surface, "x", "KeyX");
+    expect(surface.isAtBottom()).toBe(true);
+    scrollUp();
+    await surface.pasteFromClipboard(async () => "");
+    expect(surface.isAtBottom()).toBe(false);
+    await surface.pasteFromClipboard(async () => "echo ready");
+    expect(surface.isAtBottom()).toBe(true);
+    expect(harness.onData).toHaveBeenLastCalledWith("echo ready");
+  });
+
   it("scrolls when the wheel turns over the scrollbar", async () => {
     const harness = createHarness();
     const surface = await harness.create();
