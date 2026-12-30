@@ -1,5 +1,5 @@
 import { requireNativeModule } from "expo";
-import type { SharingOptions } from "expo-sharing";
+import { shareAsync, type SharingOptions } from "expo-sharing";
 
 const NativeControls = requireNativeModule<{
   shareFileFromSource(uri: string, title: string, sourceIdentifier: string): Promise<void>;
@@ -8,7 +8,8 @@ const NativeControls = requireNativeModule<{
 export function shareFileFromSource(
   uri: string,
   options: SharingOptions,
-  sourceIdentifier: string,
+  sourceIdentifier?: string,
 ) {
+  if (!sourceIdentifier) return shareAsync(uri, options);
   return NativeControls.shareFileFromSource(uri, options.dialogTitle ?? "", sourceIdentifier);
 }

@@ -3,15 +3,20 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { fileBasename } from "@t3tools/shared/path";
 import { requireOptionalNativeModule } from "expo";
+import { getNetworkStateAsync } from "expo-network";
 import { Platform } from "react-native";
 
-import { downloadAndShareAttachment } from "../lib/attachmentDownload";
+import {
+  downloadAndShareAttachment,
+  downloadAttachmentForPreview,
+} from "../lib/attachmentDownload";
 import { refreshAssetUrl } from "../state/assets";
 import { tellAboutFile, tellBusy } from "./fileActions";
 
 interface ForkFiles {
   /** Hands the file to Android's own downloads. */
   readonly download: (address: string, name: string) => Promise<void>;
+  readonly publishDownload: (uri: string, name: string) => Promise<string>;
   readonly mimeTypeOf: (name: string) => string;
 }
 
@@ -46,12 +51,44 @@ async function addressOf(
 
 const reasonOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
+async function downloadLocalFile(file: FileOnMachine, name: string, mimeType: string) {
+  const stop = new AbortController();
+  const endBusy = tellBusy(`Getting “${name}”…`, () => stop.abort());
+  try {
+    return await downloadAttachmentForPreview({
+      url: await addressOf(file, stop.signal),
+      attachment: { name, mimeType },
+      signal: stop.signal,
+    });
+  } catch (cause) {
+    if (stop.signal.aborted) return null;
+    throw cause;
+  } finally {
+    endBusy();
+  }
+}
+
 export async function downloadFile(file: FileOnMachine) {
   const name = fileBasename(file.path);
   try {
-    await native?.download(await addressOf(file), name);
-    const detail = "It goes to the Downloads folder.";
-    tellAboutFile({ title: `Downloading “${name}”`, detail, isError: false });
+    if (!native || !canDownload) throw new Error("Downloads are unavailable.");
+    // A local server can be reachable even when Android holds DownloadManager jobs
+    // until the active network has validated internet access.
+    const network = await getNetworkStateAsync().catch(() => null);
+    if (network?.isInternetReachable === false) {
+      const cached = await downloadLocalFile(file, name, native.mimeTypeOf(name));
+      if (cached === null) return;
+      try {
+        const savedName = await native.publishDownload(cached.uri, name);
+        tellAboutFile({ title: `Saved “${savedName}” to Downloads`, detail: null, isError: false });
+      } finally {
+        cached.dispose();
+      }
+      return;
+    }
+    await native.download(await addressOf(file), name);
+    const detail = "Android will save it in Downloads when connected.";
+    tellAboutFile({ title: `Download queued for “${name}”`, detail, isError: false });
   } catch (cause) {
     tellAboutFile({
       title: `“${name}” was not downloaded`,
@@ -70,6 +107,7 @@ export async function shareFile(file: FileOnMachine) {
       url: await addressOf(file, stop.signal),
       attachment: { name, mimeType: native?.mimeTypeOf(name) ?? "application/octet-stream" },
       signal: stop.signal,
+      onDownloaded: endBusy,
     });
   } catch (cause) {
     if (stop.signal.aborted) return;

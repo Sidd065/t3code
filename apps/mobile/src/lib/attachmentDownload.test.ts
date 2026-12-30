@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
   download: vi.fn(),
   copy: vi.fn(),
   share: vi.fn(),
-  shareFromSource: vi.fn(),
   available: vi.fn(),
   open: vi.fn(),
   uuid: vi.fn(),
@@ -69,7 +68,6 @@ vi.mock("expo-sharing", () => ({
 }));
 
 vi.mock("./uuid", () => ({ uuidv4: mocks.uuid }));
-vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSource }));
 
 import {
   downloadAndShareAttachment,
@@ -92,13 +90,11 @@ beforeEach(() => {
   mocks.download.mockReset();
   mocks.copy.mockReset();
   mocks.share.mockReset();
-  mocks.shareFromSource.mockReset();
   mocks.available.mockReset();
   mocks.uuid.mockReset();
   mocks.download.mockImplementation(async (_url: string, file: { uri: string }) => file);
   mocks.copy.mockResolvedValue(undefined);
   mocks.share.mockResolvedValue(undefined);
-  mocks.shareFromSource.mockResolvedValue(undefined);
   mocks.available.mockResolvedValue(true);
   let sequence = 0;
   mocks.uuid.mockImplementation(
@@ -115,7 +111,11 @@ afterEach(() => {
 describe("downloadAndShareAttachment", () => {
   it("downloads the chosen environment's signed URL and shares the local file", async () => {
     const controller = new AbortController();
-    await downloadAndShareAttachment({ ...input, signal: controller.signal });
+    const onDownloaded = vi.fn();
+    await downloadAndShareAttachment({ ...input, signal: controller.signal, onDownloaded });
+
+    expect(onDownloaded).toHaveBeenCalledAfter(mocks.download);
+    expect(onDownloaded).toHaveBeenCalledBefore(mocks.share);
 
     expect(mocks.download).toHaveBeenCalledWith(
       input.url,
