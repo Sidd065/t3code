@@ -63,6 +63,7 @@ import {
 import * as Schema from "effect/Schema";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
+import * as Struct from "effect/Struct";
 import * as Types from "effect/Types";
 import {
   createModelSelection,
@@ -196,6 +197,14 @@ export function readStoredComposerDrafts() {
   return Object.values(readStoredComposerDraftState()?.draftsByThreadKey ?? {});
 }
 
+const draftSettings = [
+  "modelSelectionByProvider",
+  "activeProvider",
+  "modelSelectionExplicit",
+  "runtimeMode",
+  "interactionMode",
+] as const;
+
 /** Writes only what this tab changed since its last write over what other tabs saved since. */
 function mergeComposerDraftStates(
   stored: PersistedComposerDraftStoreState,
@@ -212,15 +221,33 @@ function mergeComposerDraftStates(
       stored.draftsByThreadKey,
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
-      // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
-      // removed. A message typed after a send has no images of its own and must not gain any.
-      (draft, previous, saved, key) =>
-        (draft.attachments.length > 0 || !cleared.has(key)) &&
-        persistedComposerDraftHasUserContent(previous) &&
-        persistedComposerDraftHasUserContent(draft) &&
-        Equal.equals(draft.attachments, previous.attachments)
+      (draft, previous, saved, key) => {
+        // Two tabs can hold different snapshots of the same unsent New thread.
+        // A settings-only change must keep the saved prompt and its linked context together.
+        const session = local.draftThreadsByThreadKey[key];
+        const other = stored.draftThreadsByThreadKey[key];
+        if (
+          saved &&
+          session &&
+          other &&
+          !session.promotedTo &&
+          !other.promotedTo &&
+          session.environmentId === other.environmentId &&
+          session.threadId === other.threadId &&
+          !cleared.has(key) &&
+          Equal.equals(Struct.omit(draft, draftSettings), Struct.omit(previous, draftSettings))
+        ) {
+          return { ...Struct.omit(saved, draftSettings), ...Struct.pick(draft, draftSettings) };
+        }
+        // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
+        // removed. A message typed after a send has no images of its own and must not gain any.
+        return (draft.attachments.length > 0 || !cleared.has(key)) &&
+          persistedComposerDraftHasUserContent(previous) &&
+          persistedComposerDraftHasUserContent(draft) &&
+          Equal.equals(draft.attachments, previous.attachments)
           ? { ...draft, attachments: saved?.attachments ?? [] }
-          : draft,
+          : draft;
+      },
     ),
     draftThreadsByThreadKey: mergeTabRecord(
       stored.draftThreadsByThreadKey,

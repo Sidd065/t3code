@@ -757,6 +757,40 @@ describe("composerDraftStore context persistence", () => {
     const seedSettings = (uploader: DraftActions) =>
       uploader.setRuntimeMode(threadRef, "approval-required");
 
+    it.each(["old text", ""])(
+      "keeps a newer New thread prompt when a stale tab changes reasoning (initial %j)",
+      async (initial) => {
+        const id = DraftId.make("draft-shared");
+        const project = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("shop"));
+        const options = { instanceId: CODEX_INSTANCE, model: "gpt-6.3-astra", persistSticky: true };
+        const { uploader: picker, editor } = await openTabs((tab) => {
+          tab.setProjectDraftThreadId(project, id, { threadId: threadRef.threadId });
+          tab.setPrompt(id, initial);
+          tab.setProviderModelOptions(
+            id,
+            CODEX_DRIVER,
+            toSelections({ reasoningEffort: "medium" }),
+            options,
+          );
+        });
+        editor.setPrompt(id, "newer text");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(readSavedDrafts(sharedStorage)[id].prompt).toBe("newer text");
+
+        const high = toSelections({ reasoningEffort: "high" });
+        picker.setProviderModelOptions(id, CODEX_DRIVER, high, options);
+        await vi.advanceTimersByTimeAsync(300);
+        const reopened = (await openStore()).getState().getComposerDraft(id);
+        expect(reopened?.modelSelectionByProvider[CODEX_INSTANCE]?.options).toEqual(high);
+        expect(reopened?.prompt).toBe("newer text");
+
+        // An actual prompt edit in the picker tab must still win.
+        picker.setPrompt(id, "intentional replacement");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(readSavedDrafts(sharedStorage)[id].prompt).toBe("intentional replacement");
+      },
+    );
+
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
