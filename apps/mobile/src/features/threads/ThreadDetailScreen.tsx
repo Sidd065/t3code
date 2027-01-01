@@ -2366,6 +2366,7 @@ function ThreadDetailBody(
                   ) : (
                     <>
                       <ThreadComposer
+                        promptViewport={draftViewportHeight}
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}

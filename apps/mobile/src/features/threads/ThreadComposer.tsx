@@ -1,3 +1,4 @@
+import { usePromptSize } from "../../fork/PromptSize";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -233,6 +234,7 @@ export interface ThreadComposerProps {
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
+  readonly promptViewport?: number;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
@@ -646,7 +648,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.state.phase === "post-processing";
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
-  const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
+  const promptSize = usePromptSize(
+    composerDraftKey,
+    props.promptViewport === undefined
+      ? undefined
+      : props.promptViewport - (props.bottomInset ?? 0) - THREAD_COMPOSER_BOTTOM_GUTTER - 80,
+    () => inputRef.current?.focus(),
+  );
+  const isExpanded =
+    promptSize.full || isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const showAttachmentStrip =
     isExpanded ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
@@ -678,6 +688,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
+    promptSize.height,
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
@@ -839,6 +850,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     if (sent.value === null) return;
+    promptSize.collapse();
     const skillRefresh = skillReloadRefresh({
       prompt: draftAtSend.text,
       environmentId: props.environmentId,
@@ -1005,7 +1017,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         className="relative w-full self-center"
         style={{ maxWidth: props.contentMaxWidth }}
       >
-        {props.draftControls}
+        {promptSize.full ? null : props.draftControls}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
             <Animated.View
@@ -1095,7 +1107,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           }}
         >
           {showsCommandMenu ? dictationError : null}
-          {showAttachmentStrip ? editingAttachments : null}
+          {promptSize.full ? (
+            <View onLayout={(event) => promptSize.setExtra(event.nativeEvent.layout.height)}>
+              {editingAttachments}
+            </View>
+          ) : showAttachmentStrip ? (
+            editingAttachments
+          ) : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
               <SymbolView
@@ -1134,6 +1152,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                   : {})}
               />
+              {promptSize.button}
               {addingSecret ? (
                 <ComposerAddSecretSheet
                   environmentId={props.environmentId}
