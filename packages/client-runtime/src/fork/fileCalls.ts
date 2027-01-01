@@ -31,6 +31,7 @@ type Command<Input, Output> = AtomCommand<
 export interface FileCommands {
   readonly createFile: Command<ForkFilesCreateInput, ForkFilePlace>;
   readonly moveFile: Command<ForkFilesMoveInput, ForkFilePlace>;
+  readonly copyFile: Command<ForkFilesMoveInput, ForkFilePlace>;
   readonly deleteFiles: Command<ForkFilesDeleteInput, ForkFilesDeleteResult>;
   readonly restoreFiles: Command<ForkDeletedFilesInput, ForkDeletedFilesRestoreResult>;
   readonly startUploads: Command<ForkUploadsStartInput, ForkUploadsStartResult>;

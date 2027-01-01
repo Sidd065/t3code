@@ -20,6 +20,9 @@ import {
   folderName,
   folderOf,
   forGoodQuestion,
+  isIn,
+  pathIn,
+  withOwnNames,
   MOVE_HINT,
   NAME_HINT,
   nameOf,
@@ -168,8 +171,62 @@ export function createFileActions(app: FilesApp) {
     return others.length === 0 ? gone : [...gone, ...(await remove(root, others, true))];
   };
 
+  const paste = async (
+    root: FilesRoot,
+    entries: readonly FileEntry[],
+    folder: string,
+    cut: boolean,
+    signal: AbortSignal,
+  ) => {
+    const pending = new Set(
+      entries.filter(
+        ({ path }) =>
+          !entries.some(
+            (other) => other.kind === "directory" && other.path !== path && isIn(path, other.path),
+          ),
+      ),
+    );
+    const targets = withOwnNames(
+      [...pending].map((entry) => {
+        const path = pathIn(folder, nameOf(entry.path));
+        return {
+          entry,
+          path: !cut && path === entry.path ? pathIn(folder, "Copy of " + nameOf(path)) : path,
+        };
+      }),
+    );
+    const failed = [];
+    for (const { entry, path: to } of targets) {
+      if (signal.aborted) break;
+      const result = await call(cut ? commands.moveFile : commands.copyFile, root, {
+        cwd: root.cwd,
+        path: entry.path,
+        to,
+      });
+      if ("value" in result) pending.delete(entry);
+      else {
+        failed.push({ path: entry.path, message: entry.path + ": " + result.refused });
+        if (result.isBroken) break;
+      }
+    }
+    changed(root.environmentId);
+    const count = targets.length - pending.size;
+    tell({
+      title:
+        (signal.aborted ? "Stopped. " : "") +
+        (cut ? "Moved " : "Copied ") +
+        count +
+        " of " +
+        targets.length,
+      detail: failed.length ? failuresText(failed) : null,
+      isError: failed.length > 0,
+    });
+    return [...pending];
+  };
+
   return {
     changesAtom,
+    paste,
     /** For changes that were made elsewhere in the app. */
     changed,
     create,

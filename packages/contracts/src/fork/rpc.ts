@@ -53,7 +53,7 @@ import { ForkWait, ForkWaitActInput } from "./waits.ts";
  * What a client can call on a server, as `capabilities.fork`. It goes up when a call is added that
  * a screen depends on, so that a newer client hides the screen of an older server.
  */
-export const FORK_FEATURE_LEVEL = 5;
+export const FORK_FEATURE_LEVEL = 6;
 
 export const FORK_WS_METHODS = {
   settingsSubscribe: "fork.settings.subscribe",
@@ -76,6 +76,7 @@ export const FORK_WS_METHODS = {
   trashDelete: "fork.trash.delete",
   filesCreate: "fork.files.create",
   filesMove: "fork.files.move",
+  filesCopy: "fork.files.copy",
   filesDelete: "fork.files.delete",
   deletedFilesSubscribe: "fork.deletedFiles.subscribe",
   deletedFilesRestore: "fork.deletedFiles.restore",
@@ -228,6 +229,12 @@ const WsForkFilesMoveRpc = Rpc.make(FORK_WS_METHODS.filesMove, {
   error: forkError,
 });
 
+const WsForkFilesCopyRpc = Rpc.make(FORK_WS_METHODS.filesCopy, {
+  payload: ForkFilesMoveInput,
+  success: ForkFilePlace,
+  error: forkError,
+});
+
 const WsForkFilesDeleteRpc = Rpc.make(FORK_WS_METHODS.filesDelete, {
   payload: ForkFilesDeleteInput,
   success: ForkFilesDeleteResult,
@@ -291,6 +298,7 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsForkTrashDeleteRpc,
   WsForkFilesCreateRpc,
   WsForkFilesMoveRpc,
+  WsForkFilesCopyRpc,
   WsForkFilesDeleteRpc,
   WsForkDeletedFilesSubscribeRpc,
   WsForkDeletedFilesRestoreRpc,
@@ -313,6 +321,7 @@ export const FORK_CLIENT_GUARDED_RPC_SCOPES = {
   [FORK_WS_METHODS.trashDelete]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.filesCreate]: AuthFilesystemWriteScope,
   [FORK_WS_METHODS.filesMove]: AuthFilesystemWriteScope,
+  [FORK_WS_METHODS.filesCopy]: AuthFilesystemWriteScope,
   [FORK_WS_METHODS.filesDelete]: AuthFilesystemWriteScope,
   [FORK_WS_METHODS.deletedFilesRestore]: AuthFilesystemWriteScope,
   [FORK_WS_METHODS.deletedFilesDelete]: AuthFilesystemWriteScope,

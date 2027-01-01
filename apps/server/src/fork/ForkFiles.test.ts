@@ -445,3 +445,25 @@ it.effect("asks before it replaces a file, and then the old one is in the trash"
     }),
   ),
 );
+
+it.effect("copies a tree without merging, following links or publishing a partial folder", () =>
+  onMachine(({ cwd, files, save, read, names, link }) =>
+    Effect.gen(function* () {
+      const copy = (path: string, to: string) => files.copy({ cwd, path, to });
+      yield* save("source/deep and spaced/a", "original");
+      yield* copy("source", "target");
+      yield* save("source/deep and spaced/a", "changed");
+      expect(yield* refusal(copy("source", "target"))).toContain("already exists");
+      expect(yield* read("target/deep and spaced/a")).toEqual(Option.some("original"));
+      yield* copy("target/deep and spaced/a", "single");
+      expect(yield* read("single")).toEqual(Option.some("original"));
+      yield* refusal(copy("source", "source/sub"));
+      yield* refusal(copy("source", "../outside"));
+      yield* link("../target", "source/link");
+      yield* refusal(copy("source", "partial"));
+      yield* save("other/.git/config", "private");
+      yield* refusal(copy("other", "partial"));
+      expect(yield* names()).not.toContain("partial");
+    }),
+  ),
+);

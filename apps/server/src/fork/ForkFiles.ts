@@ -38,7 +38,15 @@ import { forkParked } from "../serverActivation.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { checkWritable, isOfGit, isWithin, moveInto, placeOf, realPathOr } from "./filePlaces.ts";
+import {
+  checkWritable,
+  copyEntry,
+  isOfGit,
+  isWithin,
+  moveInto,
+  placeOf,
+  realPathOr,
+} from "./filePlaces.ts";
 import * as ForkDocument from "./ForkDocument.ts";
 import {
   checkTrashed,
@@ -127,6 +135,7 @@ export class ForkFiles extends Context.Service<
   {
     readonly create: (input: ForkFilesCreateInput) => Effect.Effect<ForkFilePlace, ForkFileError>;
     /** Renames, or moves where the new path is in another folder. */
+    readonly copy: (input: ForkFilesMoveInput) => Effect.Effect<ForkFilePlace, ForkFileError>;
     readonly move: (input: ForkFilesMoveInput) => Effect.Effect<ForkFilePlace, ForkFileError>;
     readonly remove: (
       input: ForkFilesDeleteInput,
@@ -292,11 +301,11 @@ const make = Effect.gen(function* () {
     return { path };
   });
 
-  const move = Effect.fn("ForkFiles.move")(function* (input: ForkFilesMoveInput) {
+  const transfer = Effect.fnUntraced(function* (input: ForkFilesMoveInput, copying: boolean) {
     const { locate, locateMovable } = yield* open(input.cwd);
     const from = yield* locateMovable(input.path);
     const to = yield* locate(input.to);
-    if (from.file === to.file) return { path: to.path };
+    if (!copying && from.file === to.file) return { path: to.path };
     if (isWithin(to.file, from.file)) return yield* refusal("intoItself", from.path);
     if (!(yield* onDisk(from.path, () => isThere(from.file)))) {
       return yield* refusal("gone", from.path);
@@ -306,12 +315,17 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (yield* onDisk(to.path, () => isThere(to.file))) return yield* refusal("taken", to.path);
         yield* makeFolderOf(to);
-        yield* onDisk(from.path, () => NodeFSP.rename(from.file, to.file));
+        yield* onDisk(from.path, () =>
+          copying ? copyEntry(from.file, to.file) : NodeFSP.rename(from.file, to.file),
+        );
       }),
     );
     yield* refreshSearch(input.cwd);
     return { path: to.path };
   });
+
+  const move = Effect.fn("ForkFiles.move")((input: ForkFilesMoveInput) => transfer(input, false));
+  const copy = Effect.fn("ForkFiles.copy")((input: ForkFilesMoveInput) => transfer(input, true));
 
   /** The folder with the trash in it. Null: other systems lay theirs out in ways of their own. */
   const homeOfTrash = Effect.gen(function* () {
@@ -538,6 +552,7 @@ const make = Effect.gen(function* () {
   return ForkFiles.of({
     create,
     move,
+    copy,
     remove,
     deleted: document.changes.pipe(
       Stream.map((all) => all.map(Struct.pick(["id", "path", "kind", "deletedAt", "endsAt"]))),

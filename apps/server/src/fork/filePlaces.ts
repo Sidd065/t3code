@@ -64,3 +64,36 @@ export async function moveInto(part: string, target: string): Promise<void> {
     await NodeFSP.rm(part, { force: true });
   }
 }
+
+// Stage the whole tree beside its destination so a refused child leaves no partial copy.
+export async function copyEntry(source: string, target: string): Promise<void> {
+  const stage = await NodeFSP.mkdtemp(NodePath.join(NodePath.dirname(target), ".copy-"));
+  const part = NodePath.join(stage, "entry");
+  try {
+    await NodeFSP.cp(source, part, {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+      filter: async (path) => {
+        const stat = await NodeFSP.lstat(path);
+        if (
+          (!stat.isDirectory() && !stat.isFile()) ||
+          NodePath.basename(path).toLowerCase() === ".git" ||
+          (stat.isDirectory() &&
+            (await isThere(NodePath.join(path, "HEAD"))) &&
+            (await isThere(NodePath.join(path, "refs"))) &&
+            (await isThere(NodePath.join(path, "objects"))))
+        )
+          throw failure("EACCES");
+        return true;
+      },
+    });
+    if ((await NodeFSP.lstat(part)).isFile()) await NodeFSP.link(part, target);
+    else {
+      if (await isThere(target)) throw failure("EEXIST");
+      await NodeFSP.rename(part, target);
+    }
+  } finally {
+    await NodeFSP.rm(stage, { recursive: true, force: true });
+  }
+}

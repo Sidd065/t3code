@@ -11,7 +11,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
-import { type FilePanel, FileRowMenu } from "../../fork/FileMenu";
+import { type FilePanel, FileRowMenu, SelectionBar } from "../../fork/FileMenu";
 import { cn } from "../../lib/cn";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
 import {
@@ -283,7 +283,7 @@ export function FileTreeBrowser(props: {
   const extraData = { expandedPaths, loadingDirectories, selectedPath, panel: props.panel };
 
   // Keep the list as direct screen content so UIKit can apply header insets.
-  return (
+  const list = (
     <LegendList
       renderScrollComponent={NativeScrollView}
       nestedScrollEnabled={false}
@@ -358,5 +358,13 @@ export function FileTreeBrowser(props: {
         </View>
       }
     />
+  );
+  return Platform.OS === "android" && props.panel ? (
+    <>
+      <SelectionBar panel={props.panel} />
+      {list}
+    </>
+  ) : (
+    list
   );
 }
