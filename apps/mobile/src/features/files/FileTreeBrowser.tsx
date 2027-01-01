@@ -35,6 +35,7 @@ function cachedFileTree(entries: ReadonlyArray<ProjectEntry>): ReadonlyArray<Fil
 }
 
 interface FileTreeRowHandlers {
+  readonly enter: (path: string) => void;
   readonly onPressDirectory: (path: string, expand: boolean) => void;
   readonly onPreviewFile: (path: string) => void;
   readonly onPressFile: (path: string) => void;
@@ -52,11 +53,21 @@ const FileTreeRow = memo(function FileTreeRow(props: {
   readonly expanded: boolean;
   readonly loading: boolean;
   readonly handlers: FileTreeRowHandlers;
+  readonly canEnter: boolean;
   readonly panel: FilePanel | undefined;
 }) {
   const { path, name, kind, handlers } = props;
   const gt = useGT();
 
+  const chevron = (
+    <SymbolView
+      name={props.expanded ? "chevron.down" : "chevron.right"}
+      size={12}
+      tintColorClassName="accent-icon-muted"
+      type="monochrome"
+    />
+  );
+  const enter = props.canEnter && kind === "directory";
   const row = (
     <Pressable
       accessibilityRole="button"
@@ -69,27 +80,20 @@ const FileTreeRow = memo(function FileTreeRow(props: {
       }}
       onPress={() => {
         if (kind === "directory") {
-          handlers.onPressDirectory(path, !props.expanded);
+          if (props.canEnter) handlers.enter(path);
+          else handlers.onPressDirectory(path, !props.expanded);
           return;
         }
         handlers.onPressFile(path);
       }}
       className={cn(
-        "mx-2 min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle android:min-h-[48px]",
+        enter ? "mr-2" : "mx-2",
+        "min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle android:min-h-[48px]",
         props.selected && "bg-thread-selected",
       )}
-      style={{ paddingLeft: 8 + props.depth * 18 }}
+      style={{ paddingLeft: enter ? 0 : 8 + props.depth * 18 }}
     >
-      {kind === "directory" ? (
-        <SymbolView
-          name={props.expanded ? "chevron.down" : "chevron.right"}
-          size={12}
-          tintColorClassName="accent-icon-muted"
-          type="monochrome"
-        />
-      ) : (
-        <View className="w-3" />
-      )}
+      {enter ? null : kind === "directory" ? chevron : <View className="w-3" />}
       <PierreEntryIcon path={path} kind={kind} size={17} />
       <Text
         className={cn(
@@ -109,10 +113,25 @@ const FileTreeRow = memo(function FileTreeRow(props: {
       ) : null}
     </Pressable>
   );
-  return (
+  const menu = (
     <FileRowMenu panel={props.panel} path={path} kind={kind}>
       {row}
     </FileRowMenu>
+  );
+  if (!enter) return menu;
+  return (
+    <View className="flex-row items-center" style={{ paddingLeft: props.depth * 18 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={path}
+        accessibilityState={{ expanded: props.expanded }}
+        className="size-11 items-center justify-center"
+        onPress={() => handlers.onPressDirectory(path, !props.expanded)}
+      >
+        {chevron}
+      </Pressable>
+      <View className="min-w-0 flex-1">{menu}</View>
+    </View>
   );
 });
 
@@ -134,6 +153,7 @@ export function FileTreeBrowser(props: {
   readonly onLoadDirectory: (path: string, retry?: boolean) => void;
   readonly onPreviewFile?: (path: string) => void;
   readonly onRefresh: () => void;
+  readonly onEnter?: ((path: string) => void) | undefined;
   readonly onSelectFile: (path: string) => void;
   readonly bottomPadding?: number;
   /** For the menus of the rows. */
@@ -224,6 +244,7 @@ export function FileTreeBrowser(props: {
     onSelectFile(path);
   };
   const handlers: FileTreeRowHandlers = {
+    enter: (path) => props.onEnter?.(path),
     onPressDirectory: toggleDirectory,
     onPreviewFile: (path) => onPreviewFile?.(path),
     onPressFile: handleSelectFile,
@@ -234,6 +255,7 @@ export function FileTreeBrowser(props: {
     handlersRef.current = handlers;
   });
   const [rowHandlers] = useState<FileTreeRowHandlers>(() => ({
+    enter: (path) => handlersRef.current.enter(path),
     onPressDirectory: (path, expand) => handlersRef.current.onPressDirectory(path, expand),
     onPreviewFile: (path) => handlersRef.current.onPreviewFile(path),
     onPressFile: (path) => handlersRef.current.onPressFile(path),
@@ -252,6 +274,7 @@ export function FileTreeBrowser(props: {
           : expandedPaths.has(item.node.path)
       }
       loading={loadingDirectories.has(item.node.path)}
+      canEnter={props.onEnter !== undefined}
       handlers={rowHandlers}
       panel={props.panel}
     />

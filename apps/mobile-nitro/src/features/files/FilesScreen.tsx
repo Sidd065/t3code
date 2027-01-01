@@ -1,3 +1,6 @@
+import { useAtom } from "@effect/atom-react";
+import { fileLocation, folderHistory } from "@t3tools/client-runtime/fork/fileLocation";
+import { FileLocation } from "../../fork/FileLocation.tsx";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg } from "gt-i18n";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -232,7 +235,20 @@ function ThreadFilesBrowser(props: {
   const access = useFilesystemReadAccess(props.environmentId);
   const [query, setQuery] = useState("");
   const search = query.trim().slice(0, 256);
-  const readable = access.canReadFiles ? cwd : null;
+  const [history, setHistory] = useAtom(
+    folderHistory(JSON.stringify([props.environmentId, props.threadId, cwd])),
+  );
+  const location =
+    Platform.OS === "android" && access.canReadFiles && cwd?.startsWith("/")
+      ? fileLocation(cwd, cwd, history)
+      : null;
+  const changeFolder = (next: readonly string[]) => {
+    setQuery("");
+    setHistory(next);
+  };
+  const readable = access.canReadFiles ? (location?.path ?? cwd) : null;
+  const selectedPath = location ? location.selection(props.selectedPath) : props.selectedPath;
+  const initialDirectory = location && location.path !== cwd ? "" : props.initialDirectory;
   const workspaceKey = `${props.environmentId}:${readable ?? ""}`;
 
   const rootAtom =
@@ -248,8 +264,8 @@ function ThreadFilesBrowser(props: {
   const [treeState, setTreeState] = useState(() => ({
     workspaceKey,
     rootTimestamp: rootListing?.timestamp,
-    revealedSelectedPath: props.selectedPath ?? null,
-    expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
+    revealedSelectedPath: selectedPath ?? null,
+    expandedPaths: initialExpandedSet(initialDirectory, selectedPath),
     directoryEntries: new Map<string, ReadonlyArray<ProjectEntry>>() as ReadonlyMap<
       string,
       ReadonlyArray<ProjectEntry>
@@ -285,8 +301,8 @@ function ThreadFilesBrowser(props: {
     setTreeState({
       workspaceKey,
       rootTimestamp: rootListing?.timestamp,
-      revealedSelectedPath: props.selectedPath ?? null,
-      expandedPaths: initialExpandedSet(props.initialDirectory, props.selectedPath),
+      revealedSelectedPath: selectedPath ?? null,
+      expandedPaths: initialExpandedSet(initialDirectory, selectedPath),
       directoryEntries: new Map(),
       loadingDirectories: new Set(),
     });
@@ -295,13 +311,13 @@ function ThreadFilesBrowser(props: {
       ...pruneMissingDirectories(treeState, "", rootListing.value),
       rootTimestamp: rootListing.timestamp,
     });
-  } else if (treeState.revealedSelectedPath !== (props.selectedPath ?? null)) {
-    const ancestors = ancestorDirectories(props.selectedPath);
+  } else if (treeState.revealedSelectedPath !== (selectedPath ?? null)) {
+    const ancestors = ancestorDirectories(selectedPath);
     const nextExpanded = new Set(treeState.expandedPaths);
     for (const dir of ancestors) nextExpanded.add(dir);
     setTreeState({
       ...treeState,
-      revealedSelectedPath: props.selectedPath ?? null,
+      revealedSelectedPath: selectedPath ?? null,
       expandedPaths: nextExpanded,
     });
   }
@@ -418,6 +434,7 @@ function ThreadFilesBrowser(props: {
 
   const handlers: FileTreeHandlers = {
     onToggleDirectory: (path, expand) => {
+      if (location) return changeFolder(location.visit(location.child(path)));
       // Results always show folders open, so a toggle would only show after the search.
       if (search !== "") return;
       if (expand) loadDirectory(path);
@@ -428,7 +445,7 @@ function ThreadFilesBrowser(props: {
         return { ...current, expandedPaths: next };
       });
     },
-    onOpenFile: (path) => props.onOpenFile(projectPanelPath(path)),
+    onOpenFile: (path) => props.onOpenFile(projectPanelPath(location?.file(path) ?? path)),
   };
   const handlersRef = useRef(handlers);
   useLayoutEffect(() => {
@@ -516,7 +533,7 @@ function ThreadFilesBrowser(props: {
         depth,
         expanded: search !== "" ? node.kind === "directory" : expandedPaths.has(node.path),
         loading: loadingDirectories.has(node.path),
-        selected: node.kind === "file" && node.path === props.selectedPath,
+        selected: node.kind === "file" && node.path === selectedPath,
       },
     }));
 
@@ -553,7 +570,7 @@ function ThreadFilesBrowser(props: {
     loadingDirectories,
     rows,
     m,
-    props.selectedPath,
+    selectedPath,
   ]);
 
   const refresh = () => {
@@ -578,6 +595,7 @@ function ThreadFilesBrowser(props: {
         style={{ background: inspectorPane !== null ? theme.sheet : theme.screen }}
       >
         <NavigationBar
+          key={workspaceKey}
           title={{ text: title, subtitle }}
           search={{
             placeholder: m(msg("Search files")),
@@ -586,7 +604,17 @@ function ThreadFilesBrowser(props: {
             clearsAtOnce: true,
           }}
         />
+        {location && cwd ? (
+          <FileLocation
+            key={workspaceKey}
+            location={location}
+            workspace={cwd}
+            environmentId={props.environmentId}
+            change={changeFolder}
+          />
+        ) : null}
         <List
+          key={workspaceKey}
           dataSource={rows}
           renderers={renderers}
           estimatedItemSize={Platform.OS === "android" ? 48 : 46}

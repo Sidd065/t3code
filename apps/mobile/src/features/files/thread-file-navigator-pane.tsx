@@ -1,3 +1,4 @@
+import { useFileLocation } from "../../fork/FileLocation";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { environmentSession } from "../../state/session";
@@ -5,7 +6,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { AppBar } from "../../components/ui/AppBar";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+
 import { SheetPane } from "../../components/ui/SheetPane";
 
 import { SheetFileNotices } from "../../fork/FileNotices";
@@ -28,11 +29,6 @@ export function ThreadFileNavigatorPane(props: {
   readonly onSelectFile: (path: string) => void;
 }) {
   const gt = useGT();
-  const workspaceKey = JSON.stringify([props.environmentId, props.cwd]);
-  // The pane stays mounted across thread switches; a query only filters the workspace it was typed in.
-  const [search, setSearch] = useState({ workspaceKey, query: "" });
-  const searchQuery = search.workspaceKey === workspaceKey ? search.query : "";
-  const setSearchQuery = (query: string) => setSearch({ workspaceKey, query });
   const { themeAppearance: highlightTheme } = useAppearancePreferences();
   const messages = useMessages();
   const fileAccessSession = useEnvironmentQuery(
@@ -49,9 +45,17 @@ export function ThreadFileNavigatorPane(props: {
     messages,
   );
   const { canReadFiles } = fileAccess;
+  const browser = useFileLocation(
+    props.environmentId,
+    props.threadId ?? null,
+    props.workspace ?? props.cwd,
+    canReadFiles ? props.cwd : null,
+    true,
+  );
+  const { key: workspaceKey, searchQuery, setSearchQuery } = browser;
   const entriesQuery = useFileTreeEntries({
     environmentId: props.environmentId,
-    cwd: canReadFiles ? props.cwd : null,
+    cwd: browser.cwd,
     searchQuery,
   });
   const fileChanges = useFileChanges(
@@ -60,21 +64,22 @@ export function ThreadFileNavigatorPane(props: {
       threadId: props.threadId ?? null,
       workspace: props.workspace ?? props.cwd,
       projectName: props.projectName,
-      cwd: canReadFiles ? props.cwd : null,
+      cwd: browser.cwd,
     },
     entriesQuery,
   );
   const handlePreviewFile = (relativePath: string) => {
     preloadWorkspaceFileContents({
-      cwd: props.cwd,
+      cwd: browser.enter ? (props.workspace ?? props.cwd) : props.cwd,
       environmentId: props.environmentId,
-      relativePath: projectPanelPath(relativePath),
+      relativePath: projectPanelPath(browser.file(relativePath)),
       theme: highlightTheme,
     });
   };
   const fileTree = (
     <FileTreeBrowser
       key={workspaceKey}
+      onEnter={browser.enter}
       revealSelection={entriesQuery.revealSelection}
       expandedPaths={entriesQuery.expandedPaths}
       setExpandedPaths={entriesQuery.setExpandedPaths}
@@ -93,12 +98,12 @@ export function ThreadFileNavigatorPane(props: {
       searchQuery={searchQuery}
       searchResultPaths={entriesQuery.searchResultPaths}
       searchTruncated={entriesQuery.searchTruncated}
-      selectedPath={props.selectedPath ?? entriesQuery.selectedPath}
+      selectedPath={browser.selection(props.selectedPath) ?? entriesQuery.selectedPath}
       onPreviewFile={handlePreviewFile}
       onRefresh={entriesQuery.refresh}
       onSelectFile={(path) => {
         entriesQuery.selectPath(path);
-        props.onSelectFile(path);
+        props.onSelectFile(browser.file(path));
       }}
       panel={fileChanges.panel}
     />
@@ -118,6 +123,7 @@ export function ThreadFileNavigatorPane(props: {
         menus={fileChanges.menus}
       />
       <ScreenContent insetHorizontal avoidsKeyboard>
+        {browser.bar}
         {fileTree}
         <SheetFileNotices />
       </ScreenContent>

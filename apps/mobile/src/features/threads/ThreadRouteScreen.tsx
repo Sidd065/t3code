@@ -1,3 +1,4 @@
+import { fileRoutePathSegments } from "../files/filePath";
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -1044,9 +1045,7 @@ function ThreadRouteContent(
     const params = {
       environmentId: String(selectedThread.environmentId),
       threadId: String(selectedThread.id),
-      path: projectPanelPath(path)
-        .split("/")
-        .filter((segment) => segment.length > 0),
+      path: fileRoutePathSegments(projectPanelPath(path)),
     };
     navigation.navigate("ThreadFile", params);
   };

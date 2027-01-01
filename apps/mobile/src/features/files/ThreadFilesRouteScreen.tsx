@@ -1,3 +1,4 @@
+import { useFileLocation } from "../../fork/FileLocation";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -509,7 +510,6 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const { fileInspector } = useWorkspacePaneState();
-  const [searchQuery, setSearchQuery] = useState("");
   const bottomInset = useUnadjustedBottomInset();
   const { themeAppearance: highlightTheme } = useAppearancePreferences();
   const { cwd, environmentId, projectName, selectedThread, threadId } = useThreadFilesWorkspace(
@@ -531,7 +531,13 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     messages,
   );
   const { canReadFiles } = fileAccess;
-  const listedCwd = canReadFiles && !hasFileInspector ? cwd : null;
+  const browser = useFileLocation(
+    environmentId,
+    threadId,
+    cwd,
+    canReadFiles && !hasFileInspector ? cwd : null,
+  );
+  const { cwd: listedCwd, searchQuery, setSearchQuery } = browser;
   const entriesQuery = useFileTreeEntries({ environmentId, cwd: listedCwd, searchQuery });
   const fileChanges = useFileChanges(
     { environmentId, threadId, workspace: cwd, projectName, cwd: listedCwd },
@@ -589,7 +595,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     preloadWorkspaceFileContents({
       cwd,
       environmentId,
-      relativePath: projectPanelPath(relativePath),
+      relativePath: projectPanelPath(browser.file(relativePath)),
       theme: highlightTheme,
     });
   };
@@ -640,12 +646,16 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
         onRefresh={entriesQuery.refresh}
-        onBack={handleReturnToThread}
+        onBack={() => {
+          if (!browser.back()) handleReturnToThread();
+        }}
         menus={fileChanges.menus}
       />
       <ScreenContent avoidsKeyboard>
+        {browser.bar}
         <FileTreeBrowser
-          key={JSON.stringify([environmentId, cwd])}
+          onEnter={browser.enter}
+          key={browser.key}
           panel={fileChanges.panel}
           revealSelection={entriesQuery.revealSelection}
           expandedPaths={entriesQuery.expandedPaths}
@@ -664,7 +674,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
           onRefresh={entriesQuery.refresh}
           onSelectFile={(path) => {
             entriesQuery.selectPath(path);
-            handleSelectFile(path);
+            handleSelectFile(browser.file(path));
           }}
           bottomPadding={bottomInset}
         />
@@ -710,8 +720,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   );
   const metadataPending = !metadata.isSuccess && metadata.error === null;
   const directoryPath = metadata.data?.kind === "directory" ? targetPath : null;
-  const [searchQuery, setSearchQuery] = useState("");
-  const listedCwd = canReadFiles ? directoryPath : null;
+  const browser = useFileLocation(
+    environmentId,
+    threadId,
+    cwd,
+    canReadFiles ? directoryPath : null,
+  );
+  const { cwd: listedCwd, searchQuery, setSearchQuery } = browser;
   const entriesQuery = useFileTreeEntries({ environmentId, cwd: listedCwd, searchQuery });
   const fileChanges = useFileChanges(
     { environmentId, threadId, workspace: cwd, projectName, cwd: listedCwd },
@@ -940,7 +955,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   });
 
   const handleSelectFile = (path: string) => {
-    const hostPath = directoryPath === null ? null : resolveWorkspaceFilePath(directoryPath, path);
+    const hostPath =
+      directoryPath === null || browser.enter
+        ? null
+        : resolveWorkspaceFilePath(directoryPath, path);
     // A tree entry is already workspace-relative; resolving `~/` here would read it as home.
     const segments = fileRoutePathSegments(
       projectPanelPath(
@@ -1213,12 +1231,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           searchQuery={searchQuery}
           onSearchQueryChange={setSearchQuery}
           onRefresh={entriesQuery.refresh}
-          onBack={handleBack}
+          onBack={() => {
+            if (!browser.back()) handleBack();
+          }}
           menus={fileChanges.menus}
         />
         <ScreenContent avoidsKeyboard>
+          {browser.bar}
           <FileTreeBrowser
-            key={JSON.stringify([environmentId, directoryPath])}
+            onEnter={browser.enter}
+            key={browser.key}
             panel={fileChanges.panel}
             revealSelection={entriesQuery.revealSelection}
             expandedPaths={entriesQuery.expandedPaths}
@@ -1236,7 +1258,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             onRefresh={entriesQuery.refresh}
             onSelectFile={(path) => {
               entriesQuery.selectPath(path);
-              handleSelectFile(path);
+              handleSelectFile(browser.file(path));
             }}
             bottomPadding={bottomInset}
           />

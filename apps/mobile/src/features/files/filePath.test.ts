@@ -1,3 +1,4 @@
+import { fileLocation, folderPath } from "@t3tools/client-runtime/fork/fileLocation";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -53,5 +54,35 @@ describe("resolveWorkspaceRelativeFilePath", () => {
     expect(resolveWorkspaceRelativeFilePath("/repo", "../other/main.ts")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath("/repo", "/repo/../outside.txt")).toBeNull();
     expect(resolveWorkspaceRelativeFilePath(null, "/repo/main.ts")).toBeNull();
+  });
+});
+
+describe("Android folder navigation", () => {
+  it("keeps the project for file routes while browsing siblings and nested search results", () => {
+    const project = "/work/app";
+    const at = (history: readonly string[]) => fileLocation(project, project, history);
+    const start = at([]);
+    const parent = at(start.visit(start.parent!));
+    const sibling = at(parent.visit(parent.child("app docs")));
+    const file = sibling.file("drafts/one #1.md");
+    expect(fileRoutePathSegments(file).join("/")).toBe("/work/app docs/drafts/one #1.md");
+    expect(resolveWorkspaceRelativeFilePath(project, file)).toBeNull();
+    expect(at(sibling.back!).path).toBe("/work");
+    expect(at(sibling.visit("/work/app/src")).file("index.ts")).toBe("src/index.ts");
+    expect(at(sibling.visit(project)).path).toBe(project);
+  });
+
+  it("uses only the connected home, with absolute breadcrumb targets and no parent above root", () => {
+    expect(folderPath("~/docs")).toBeNull();
+    expect(folderPath("relative")).toBeNull();
+    expect(folderPath("~other")).toBeNull();
+    expect(folderPath("/wrong\npath")).toBeNull();
+    const path = folderPath("~/a folder//./child/../b", "/remote/home")!;
+    const here = fileLocation("/project", "/project", [path]);
+    expect(here.path).toBe("/remote/home/a folder/b");
+    expect(here.crumbs[2]?.path).toBe("/remote/home");
+    const root = fileLocation("/project", "/project", [folderPath("/../../")!]);
+    expect(root.parent).toBeUndefined();
+    expect(root.file("item")).toBe("/item");
   });
 });
