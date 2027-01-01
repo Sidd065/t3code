@@ -16,10 +16,12 @@ export function TerminalHeader(props: {
 }) {
   const navigation = useNavigation();
   const { width } = useWindowDimensions();
-  const { scale } = useAndroidControlSizing();
-  const compact = usePaneRole() === "sidebar" || width < 356 * scale;
+  const { scale, buttonSize } = useAndroidControlSizing();
+  // Compose reserves two 48dp actions plus insets. The full brand has a fixed width.
+  const titleWidth = width - 120 - buttonSize;
+  const compact = usePaneRole() === "sidebar" || titleWidth < 208 * scale;
   return (
-    <View className="flex-1 flex-row items-center">
+    <View className="flex-1 flex-row items-center" style={{ maxWidth: width - 120 }}>
       <View className="min-w-0 flex-1 overflow-hidden">
         {compact ? (
           <WorkspaceConnectionTitle
