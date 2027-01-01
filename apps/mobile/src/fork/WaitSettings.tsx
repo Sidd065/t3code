@@ -20,9 +20,9 @@ import * as Dialog from "../components/ui/Dialog";
 import { ListRowLayout } from "../components/ui/ListRowLayout";
 import { ListSection } from "../components/ui/ListSection";
 import { Menu } from "../components/ui/Menu";
-import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { Sheet } from "../components/ui/Sheet";
 import { SheetFormScrollView } from "../components/ui/SheetFormScrollView";
+import { cn } from "../lib/cn";
 import { useChangeForkSettings, useForkMachines } from "./state";
 
 const CHOICES: ReadonlyArray<ForkWaitMinutes> = [0, 5, 10, 30, 60, 240, 1440, null];
@@ -157,16 +157,44 @@ function Waits({ title, children }: { readonly title?: string; readonly children
                   </Text>
                   {savingPermission ? <AppActivityIndicator colorClassName="accent-icon" /> : null}
                 </View>
-                <SegmentedControl
-                  role="button"
-                  variant="card"
-                  options={PERMISSION_ACTIONS}
-                  selected={permission.action}
-                  onSelect={(permissionAction) => {
-                    if (permissionAction !== permission.action)
-                      void savePermission({ permissionAction });
-                  }}
-                />
+                <View className="flex-row gap-2" accessibilityRole="radiogroup">
+                  {PERMISSION_ACTIONS.map(({ value, label }) => {
+                    const selected = permission.action === value;
+                    return (
+                      <Pressable
+                        key={value}
+                        accessibilityLabel={label}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: selected, disabled: savingPermission }}
+                        disabled={savingPermission}
+                        className={cn(
+                          "min-h-12 flex-1 flex-row items-center justify-center gap-1.5 rounded-full px-2 active:opacity-70",
+                          selected ? "bg-primary" : "bg-secondary",
+                        )}
+                        onPress={() => {
+                          if (!selected) void savePermission({ permissionAction: value });
+                        }}
+                      >
+                        {selected ? (
+                          <SymbolView
+                            name="checkmark"
+                            size={16}
+                            tintColorClassName="accent-primary-foreground"
+                          />
+                        ) : null}
+                        <Text
+                          textRole="footnote"
+                          className={cn(
+                            "shrink text-center font-t3-medium",
+                            selected ? "text-primary-foreground" : "text-secondary-foreground",
+                          )}
+                        >
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </View>
             ) : null}
           </View>
