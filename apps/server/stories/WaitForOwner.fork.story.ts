@@ -268,6 +268,25 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     },
   );
 
+  it.effect("keeps Never waiting even with Approve selected and honors At once", () => {
+    const { story, pass, settings, waits } = makeForkStory("permission-never");
+    const { first } = story.providers;
+    const t = Thread.ref("permission");
+    return story(
+      settings({ waits: { permissionAction: "approve", permissionRequest: null } }),
+      Story.when(Thread.create(t, { runtimeMode: "approval-required" })),
+      Story.when(Thread.send(t, "check")),
+      Story.turnStarts(t, "check"),
+      Story.emit(Provider.approvalRequest(t, { id: "one" })),
+      pass("5 hours"),
+      waits(t),
+      settings({ waits: { permissionRequest: 0 } }),
+      pass("1 second"),
+      Story.call(first.respondToRuntimeRequest, { threadId: t, decision: "accept" }),
+      Story.succeed(first.respondToRuntimeRequest),
+    );
+  });
+
   it.effect("approves a plan only when the owner allowed it", () => {
     const { story, pass, settings, waits } = makeForkStory("go-on-plan");
     const { first } = story.providers;

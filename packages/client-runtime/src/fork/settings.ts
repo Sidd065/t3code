@@ -87,20 +87,24 @@ export function ownSettings(machines: ReadonlyArray<SettingsMachine>): OwnSettin
 }
 
 /** Old timers always rejected. Only offer approval when the connected servers understand it. */
-export function permissionTimer(own: OwnSettings, machines: ReadonlyArray<ForkMachine>) {
-  const { waits } = own.settings;
-  const supported = machines.every(
+export function supportsPermissionAction(own: OwnSettings, machines: ReadonlyArray<ForkMachine>) {
+  return machines.every(
     (machine) =>
       !own.reached.includes(machine.environmentId) ||
       (machine.config?.environment.capabilities.fork ?? 0) >= 8,
   );
+}
+
+export function permissionTimer(waits: ForkSettings["waits"], supported: boolean) {
   const action =
     waits.permissionAction ?? (waits.permissionRequest === null ? "approve" : "reject");
   return {
     supported,
     action,
     description: !supported
-      ? "Older servers reject timed requests. Update them to choose the action."
+      ? waits.permissionAction === "approve" && waits.permissionRequest !== null
+        ? "Updated servers approve and older servers reject. Changing the timer here selects Reject for all."
+        : "Older servers reject timed requests. Update them to choose the action."
       : waits.permissionRequest === null
         ? "No automatic response while set to Never."
         : action === "approve"
@@ -108,7 +112,11 @@ export function permissionTimer(own: OwnSettings, machines: ReadonlyArray<ForkMa
           : "Rejects each unanswered request.",
     // Send the action and delay together, including the first time Never changes to a timer.
     minutesPatch: (permissionRequest: ForkWaitMinutes) =>
-      supported ? { permissionRequest, permissionAction: action } : { permissionRequest },
+      supported
+        ? { permissionRequest, permissionAction: action }
+        : waits.permissionAction === "approve" && permissionRequest !== null
+          ? { permissionRequest, permissionAction: "reject" as const }
+          : { permissionRequest },
   };
 }
 

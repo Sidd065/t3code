@@ -1,6 +1,14 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { ownSettings, permissionTimer } from "@t3tools/client-runtime/fork/settings";
-import type { ForkWaitCategory, ForkWaitMinutes } from "@t3tools/contracts/fork/settings";
+import {
+  ownSettings,
+  permissionTimer,
+  supportsPermissionAction,
+} from "@t3tools/client-runtime/fork/settings";
+import type {
+  ForkSettingsPatch,
+  ForkWaitCategory,
+  ForkWaitMinutes,
+} from "@t3tools/contracts/fork/settings";
 import { PERMISSION_ACTIONS, WAIT_SETTINGS, waitTimeText } from "@t3tools/shared/fork/waitText";
 import { type ReactNode, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -109,9 +117,16 @@ function Waits({ title, children }: { readonly title?: string; readonly children
   const machines = useForkMachines();
   const own = ownSettings(machines);
   const changeSettings = useChangeForkSettings();
+  const [savingPermission, setSavingPermission] = useState(false);
   if (own === null) return children ?? null;
   const { waits } = own.settings;
-  const permission = permissionTimer(own, machines);
+  const permission = permissionTimer(waits, supportsPermissionAction(own, machines));
+  // A second change would otherwise copy the other control's previous value over the first.
+  const savePermission = (next: NonNullable<ForkSettingsPatch["waits"]>) => {
+    if (savingPermission) return Promise.resolve(false);
+    setSavingPermission(true);
+    return changeSettings({ waits: next }).finally(() => setSavingPermission(false));
+  };
   const categories = Object.keys(WAIT_SETTINGS) as Array<
     ForkWaitCategory & keyof typeof WAIT_SETTINGS
   >;
@@ -123,18 +138,25 @@ function Waits({ title, children }: { readonly title?: string; readonly children
     >
       {categories.map((category) =>
         category === "permissionRequest" ? (
-          <View key={category}>
+          <View
+            key={category}
+            pointerEvents={savingPermission ? "none" : "auto"}
+            accessibilityState={{ busy: savingPermission }}
+          >
             <WaitRow
               title={WAIT_SETTINGS[category].title}
               outcome={`${WAIT_SETTINGS[category].outcome} ${permission.description}`}
               minutes={waits.permissionRequest}
-              onChange={(minutes) => changeSettings({ waits: permission.minutesPatch(minutes) })}
+              onChange={(minutes) => savePermission(permission.minutesPatch(minutes))}
             />
             {permission.supported ? (
               <View className="gap-2 px-4 pb-3">
-                <Text textRole="footnote" className="text-foreground-muted">
-                  When time runs out
-                </Text>
+                <View className="flex-row items-center gap-2">
+                  <Text textRole="footnote" className="text-foreground-muted">
+                    When time runs out
+                  </Text>
+                  {savingPermission ? <AppActivityIndicator colorClassName="accent-icon" /> : null}
+                </View>
                 <SegmentedControl
                   role="button"
                   variant="card"
@@ -142,7 +164,7 @@ function Waits({ title, children }: { readonly title?: string; readonly children
                   selected={permission.action}
                   onSelect={(permissionAction) => {
                     if (permissionAction !== permission.action)
-                      void changeSettings({ waits: { permissionAction } });
+                      void savePermission({ permissionAction });
                   }}
                 />
               </View>

@@ -13,10 +13,22 @@ export function patchedSettings(before: ForkSettings, patch: ForkSettingsPatch):
     accounts[driver] = { ...(accounts[driver] ?? DEFAULT_ACCOUNT_LIST), ...change };
   }
   const shared = patch.shared ?? before.shared;
+  // An older client offers only rejection. A timer it enables or changes must never
+  // inherit approval from a previous choice it couldn't display.
+  const legacyTimer =
+    patch.replace === true &&
+    patch.waits?.permissionAction === undefined &&
+    patch.waits?.permissionRequest != null &&
+    patch.waits.permissionRequest !== before.waits.permissionRequest &&
+    before.waits.permissionAction === "approve";
   return {
     ...(shared === undefined ? {} : { shared }),
     // A wait that an older machine does not know keeps its own length, also in a copy.
-    waits: { ...before.waits, ...patch.waits },
+    waits: {
+      ...before.waits,
+      ...patch.waits,
+      ...(legacyTimer ? { permissionAction: "reject" } : {}),
+    },
     accounts,
   };
 }

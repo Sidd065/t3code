@@ -50,5 +50,27 @@ it.effect("keeps saved waits over a restart and fills in the ones never set", ()
       }),
     );
     expect(copied.waits).toMatchObject({ agentQuestion: 20, planApproval: 45 });
+
+    yield* restart(
+      Effect.flatMap(ForkSettings.ForkSettings, ({ update }) =>
+        update({ waits: { permissionRequest: 20, permissionAction: "approve" } }),
+      ),
+    );
+    const saved = yield* restart(Effect.flatMap(ForkSettings.ForkSettings, ({ get }) => get));
+    expect(saved.waits).toMatchObject({ permissionRequest: 20, permissionAction: "approve" });
+
+    // Older clients send full copies and promise rejection when changing the delay.
+    yield* restart(
+      Effect.gen(function* () {
+        const { update } = yield* ForkSettings.ForkSettings;
+        const same = yield* update({
+          replace: true,
+          waits: { permissionRequest: 20, agentQuestion: 5 },
+        });
+        expect(same.waits.permissionAction).toBe("approve");
+        const changed = yield* update({ replace: true, waits: { permissionRequest: 0 } });
+        expect(changed.waits.permissionAction).toBe("reject");
+      }),
+    );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

@@ -1,5 +1,14 @@
-import { ownSettings, permissionTimer } from "@t3tools/client-runtime/fork/settings";
-import type { ForkWaitCategory, ForkWaitMinutes } from "@t3tools/contracts/fork/settings";
+import {
+  ownSettings,
+  permissionTimer,
+  supportsPermissionAction,
+} from "@t3tools/client-runtime/fork/settings";
+import type {
+  ForkWaits,
+  ForkSettingsPatch,
+  ForkWaitCategory,
+  ForkWaitMinutes,
+} from "@t3tools/contracts/fork/settings";
 import { PERMISSION_ACTIONS, WAIT_SETTINGS } from "@t3tools/shared/fork/waitText";
 import { useState } from "react";
 
@@ -119,8 +128,31 @@ export function WaitSettings() {
   const own = ownSettings(machines);
   const changeSettings = useChangeForkSettings();
   if (own === null) return null;
-  const { waits } = own.settings;
-  const permission = permissionTimer(own, machines);
+  return (
+    <WaitSettingsForm
+      waits={own.settings.waits}
+      supportsAction={supportsPermissionAction(own, machines)}
+      changeSettings={changeSettings}
+    />
+  );
+}
+
+export function WaitSettingsForm({
+  waits,
+  supportsAction,
+  changeSettings,
+}: {
+  readonly waits: ForkWaits;
+  readonly supportsAction: boolean;
+  readonly changeSettings: (patch: Pick<ForkSettingsPatch, "waits">) => Promise<boolean>;
+}) {
+  const [savingPermission, setSavingPermission] = useState(false);
+  const permission = permissionTimer(waits, supportsAction);
+  const savePermission = (next: NonNullable<ForkSettingsPatch["waits"]>) => {
+    if (savingPermission) return Promise.resolve(false);
+    setSavingPermission(true);
+    return changeSettings({ waits: next }).finally(() => setSavingPermission(false));
+  };
   return (
     <SettingsSection
       id="waits"
@@ -137,16 +169,18 @@ export function WaitSettings() {
               title={title}
               description={isPermission ? `${outcome} ${permission.description}` : outcome}
               control={
-                <div className="flex flex-col items-end gap-2">
+                <div
+                  className="flex flex-col items-end gap-2 inert:opacity-50"
+                  inert={isPermission && savingPermission}
+                  aria-busy={isPermission && savingPermission}
+                >
                   <WaitControl
                     title={title}
                     minutes={waits[category]}
                     onChange={(minutes) =>
-                      changeSettings({
-                        waits: isPermission
-                          ? permission.minutesPatch(minutes)
-                          : { [category]: minutes },
-                      })
+                      isPermission
+                        ? savePermission(permission.minutesPatch(minutes))
+                        : changeSettings({ waits: { [category]: minutes } })
                     }
                   />
                   {isPermission && permission.supported ? (
@@ -155,7 +189,7 @@ export function WaitSettings() {
                       value={permission.action}
                       onValueChange={(permissionAction) => {
                         if (permissionAction !== null && permissionAction !== permission.action) {
-                          void changeSettings({ waits: { permissionAction } });
+                          void savePermission({ permissionAction });
                         }
                       }}
                     >
