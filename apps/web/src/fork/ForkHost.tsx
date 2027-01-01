@@ -1,3 +1,4 @@
+import TerminalManager from "./TerminalManager";
 import { linkOrigins } from "@t3tools/client-runtime/fork/machineUrls";
 import { setLinkOrigins } from "@t3tools/shared/fork/ownLinks";
 import { useRouter } from "@tanstack/react-router";
@@ -56,6 +57,7 @@ export function ForkHost() {
   return (
     <>
       <MoveThreadsDialogHost />
+      <TerminalManager />
       <FileDialogs />
     </>
   );

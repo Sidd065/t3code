@@ -260,7 +260,9 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
+import { SquareTerminalIcon } from "lucide-react";
+import { openTerminals, terminalsLabel } from "~/fork/terminalRequest";
+import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -4591,6 +4593,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
+      <div className="shrink-0 px-2">
+        <SidebarMenuButton
+          onClick={() => {
+            if (isMobile) setOpenMobile(false);
+            openTerminals();
+          }}
+        >
+          <SquareTerminalIcon />
+          <span>{terminalsLabel}</span>
+        </SidebarMenuButton>
+      </div>
       <SidebarChromeFooter isElectron={isElectron} />
     </SidebarFolderDrop>
   );

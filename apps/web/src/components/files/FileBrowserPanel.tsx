@@ -31,6 +31,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
+import { openTerminals, terminalHere, useTerminalCreation } from "~/fork/terminalRequest";
 import { enterFolderItem, FileLocationBar, type FileNavigation } from "~/fork/FileLocation";
 import { fileMenu, openFolders, useFileChanges } from "~/fork/useFileChanges";
 import { readLocalApi } from "~/localApi";
@@ -213,6 +214,7 @@ export default function FileBrowserPanel({
   const fileContextMenu = useFileContextMenu(environmentId);
   const downloadFile = useFileDownload(environmentId);
   const copyFile = useFileCopy(environmentId);
+  const canLaunchTerminal = useTerminalCreation(environmentId);
   const changeable = {
     environmentId,
     cwd: navigation?.workspace ?? cwd,
@@ -297,6 +299,7 @@ export default function FileBrowserPanel({
             ...(isFile ? [{ id: "open-in-new-tab", label: gt`Open in new tab` }] : []),
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
             ...(navigation && item.kind === "directory" ? [enterFolderItem] : []),
+            ...(canLaunchTerminal && item.kind === "directory" ? [terminalHere] : []),
             ...fileMenuItems,
             ...(downloadFile && item.kind !== "directory"
               ? [
@@ -326,6 +329,10 @@ export default function FileBrowserPanel({
           fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
         if (isFileMenuAction) {
           await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
+          return;
+        }
+        if (clicked === terminalHere.id && canLaunchTerminal) {
+          openTerminals({ environmentId, cwd: joinHostPath(cwd, relativePath) });
           return;
         }
         if (clicked === enterFolderItem.id && navigation) {

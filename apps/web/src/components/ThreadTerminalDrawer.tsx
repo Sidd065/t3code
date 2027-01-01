@@ -519,6 +519,8 @@ interface TerminalViewportProps {
   onAddTerminalContext?: (selection: TerminalContextSelection) => void;
   /** Focuses the viewport when it mounts; otherwise focus arrives through `focusTerminal`. */
   autoFocus?: boolean;
+  /** The manager can reconnect to a listed session but must never recreate a closed one. */
+  attachOnly?: boolean;
   visible: boolean;
   keybindings: ResolvedKeybindingsConfig;
 }
@@ -554,6 +556,7 @@ function TerminalSessionViewport({
   onSessionExited,
   onAddTerminalContext,
   autoFocus = false,
+  attachOnly = false,
   visible,
   keybindings,
 }: TerminalViewportProps) {
@@ -688,7 +691,7 @@ function TerminalSessionViewport({
   const terminalSessionAtom = attachedTerminalSessionAtom(environmentId, {
     threadId,
     terminalId,
-    cwd,
+    ...(attachOnly ? {} : { cwd }),
     ...(worktreePath !== undefined ? { worktreePath } : {}),
     ...(runtimeEnv ? { env: runtimeEnv } : {}),
     ...(providerInstanceId ? { providerInstanceId } : {}),
