@@ -4,6 +4,8 @@ Agent Companion is T3 Code's newest stable release with our own changes on top. 
 
 Read [Publishing](#publishing) before you take over a release of T3 Code: nothing is published without a yes from the owner.
 
+On a [T3OS host](t3os/README.md), Pi threads can use their own desktops alongside Claude and Codex.
+
 ## Rules that keep merges small
 
 - Merge T3 Code's stable tags. Never rebase, never merge `main` or a nightly.
