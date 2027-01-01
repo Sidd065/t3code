@@ -131,35 +131,38 @@ function Editor({ target, close }: { target: Target; close: () => void }) {
   };
   return (
     <Modal visible onRequestClose={cancel}>
-      <SafeAreaView className="flex-1 bg-sheet">
-        <View className="flex-row items-center gap-2 p-2">
-          <Button label="Cancel" tone="secondary" onPress={cancel} disabled={busy} />
-          <AppText className="flex-1 text-foreground" numberOfLines={1} ellipsizeMode="head">
-            {relativePath}
-          </AppText>
-          <Button
-            label={busy ? "Working…" : "Save"}
-            disabled={!writable || busy || text === base}
-            onPress={() => void save()}
+      <SafeAreaView style={{ flex: 1 }}>
+        <View className="flex-1 bg-sheet">
+          <View className="flex-row items-center gap-2 p-2">
+            <Button label="Cancel" tone="secondary" onPress={cancel} disabled={busy} />
+            <AppText className="flex-1 text-foreground" numberOfLines={1} ellipsizeMode="head">
+              {relativePath}
+            </AppText>
+            <Button
+              label={busy ? "Working…" : "Save"}
+              disabled={!writable || busy || text === base}
+              onPress={() => void save()}
+            />
+          </View>
+          {error || !writable ? (
+            <AppText accessibilityRole="alert" className="p-3 text-foreground">
+              {error || "Write access unavailable"}
+            </AppText>
+          ) : null}
+          <AppTextInput
+            accessibilityLabel="File contents"
+            multiline
+            autoFocus
+            autoCorrect={false}
+            autoCapitalize="none"
+            textAlignVertical="top"
+            editable={!busy}
+            value={text}
+            onChangeText={setText}
+            className="flex-1 min-h-0 rounded-none border-0 font-mono text-sm"
+            disableFullscreenUI
           />
         </View>
-        {error || !writable ? (
-          <AppText accessibilityRole="alert" className="p-3 text-foreground">
-            {error || "Write access unavailable"}
-          </AppText>
-        ) : null}
-        <AppTextInput
-          accessibilityLabel="File contents"
-          multiline
-          autoFocus
-          autoCorrect={false}
-          autoCapitalize="none"
-          textAlignVertical="top"
-          editable={!busy}
-          value={text}
-          onChangeText={setText}
-          className="flex-1 font-mono text-sm"
-        />
       </SafeAreaView>
     </Modal>
   );
