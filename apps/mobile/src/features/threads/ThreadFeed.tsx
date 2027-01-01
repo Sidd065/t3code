@@ -1,3 +1,4 @@
+import { Rewind } from "../../fork/Rewind";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
@@ -3159,6 +3160,18 @@ function renderFeedEntry(
                   ? m(msg({ context: "message not yet sent" })`Pending`)
                   : props.formatMessageTime(message.createdAt)}
               </Text>
+              {Platform.OS === "android" &&
+              !entry.pendingMessage &&
+              message.projectedItem?.visibility !== "inherited" &&
+              (message.inputIntent === "turn_start" || message.inputIntent === "queued_turn") ? (
+                <Rewind
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  messageId={message.id}
+                  text={message.text}
+                  attachments={Boolean(message.attachments?.length)}
+                />
+              ) : null}
               {props.onEditPendingMessage !== null &&
               entry.pendingMessage &&
               !entry.acknowledged &&
