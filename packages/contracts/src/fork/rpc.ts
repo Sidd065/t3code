@@ -7,6 +7,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import {
+  AuthTerminalOperateScope,
   AuthAccessWriteScope,
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
@@ -15,6 +16,8 @@ import {
   AuthSettingsWriteScope,
   EnvironmentAuthorizationError,
 } from "../auth.ts";
+import { TerminalOpenInput } from "../terminal.ts";
+import { TrimmedNonEmptyString } from "../baseSchemas.ts";
 import {
   ForkAccountMarks,
   ForkAccountsNews,
@@ -53,7 +56,7 @@ import { ForkWait, ForkWaitActInput } from "./waits.ts";
  * What a client can call on a server, as `capabilities.fork`. It goes up when a call is added that
  * a screen depends on, so that a newer client hides the screen of an older server.
  */
-export const FORK_FEATURE_LEVEL = 6;
+export const FORK_FEATURE_LEVEL = 7;
 
 export const FORK_WS_METHODS = {
   settingsSubscribe: "fork.settings.subscribe",
@@ -74,6 +77,8 @@ export const FORK_WS_METHODS = {
   trashSubscribe: "fork.trash.subscribe",
   trashRestore: "fork.trash.restore",
   trashDelete: "fork.trash.delete",
+  terminalsCreate: "fork.terminals.create",
+  terminalsRename: "fork.terminals.rename",
   filesCreate: "fork.files.create",
   filesMove: "fork.files.move",
   filesCopy: "fork.files.copy",
@@ -217,6 +222,29 @@ const WsForkTrashDeleteRpc = Rpc.make(FORK_WS_METHODS.trashDelete, {
   error: forkError,
 });
 
+const terminalName = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(80),
+  Schema.isPattern(/^[^\x00-\x1f\x7f]+$/),
+);
+const { threadId, terminalId, cwd, providerInstanceId } = TerminalOpenInput.fields;
+export const ForkTerminalCreate = Schema.Struct({
+  cwd,
+  providerInstanceId,
+  name: Schema.optional(terminalName),
+  shell: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
+  command: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(8192))),
+});
+const WsForkTerminalsCreateRpc = Rpc.make(FORK_WS_METHODS.terminalsCreate, {
+  payload: ForkTerminalCreate,
+  success: Schema.Struct({ threadId, terminalId }),
+  error: forkError,
+});
+const WsForkTerminalsRenameRpc = Rpc.make(FORK_WS_METHODS.terminalsRename, {
+  payload: Schema.Struct({ threadId, terminalId, name: terminalName }),
+  success: Schema.Void,
+  error: forkError,
+});
+
 const WsForkFilesCreateRpc = Rpc.make(FORK_WS_METHODS.filesCreate, {
   payload: ForkFilesCreateInput,
   success: ForkFilePlace,
@@ -296,6 +324,8 @@ export const ForkWsRpcGroup = RpcGroup.make(
   WsForkTrashSubscribeRpc,
   WsForkTrashRestoreRpc,
   WsForkTrashDeleteRpc,
+  WsForkTerminalsCreateRpc,
+  WsForkTerminalsRenameRpc,
   WsForkFilesCreateRpc,
   WsForkFilesMoveRpc,
   WsForkFilesCopyRpc,
@@ -319,6 +349,8 @@ export const FORK_CLIENT_GUARDED_RPC_SCOPES = {
   [FORK_WS_METHODS.pushRegister]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.trashRestore]: AuthOrchestrationOperateScope,
   [FORK_WS_METHODS.trashDelete]: AuthOrchestrationOperateScope,
+  [FORK_WS_METHODS.terminalsCreate]: AuthTerminalOperateScope,
+  [FORK_WS_METHODS.terminalsRename]: AuthTerminalOperateScope,
   [FORK_WS_METHODS.filesCreate]: AuthFilesystemWriteScope,
   [FORK_WS_METHODS.filesMove]: AuthFilesystemWriteScope,
   [FORK_WS_METHODS.filesCopy]: AuthFilesystemWriteScope,

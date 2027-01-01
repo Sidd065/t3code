@@ -89,6 +89,7 @@ import {
 } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
+import { TerminalLaunch } from "../fork/terminalLaunch.ts";
 import { KeptTerminals } from "../fork/KeptTerminals.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
@@ -209,6 +210,11 @@ export class TerminalManager extends Context.Service<
       options?: { readonly closeOnInterrupt?: boolean },
     ) => Effect.Effect<TerminalSessionSnapshot, TerminalError>;
 
+    readonly rename: (input: {
+      threadId: string;
+      terminalId: string;
+      name: string;
+    }) => Effect.Effect<void, { readonly message: string }>;
     readonly getShell: (input: TerminalObserveInput) => Effect.Effect<string, TerminalError>;
 
     /**
@@ -346,6 +352,7 @@ interface TerminalOutputDeltaEntry {
 }
 
 interface TerminalSessionState {
+  customName?: string | undefined;
   threadId: string;
   terminalId: string;
   cwd: string;
@@ -466,6 +473,7 @@ function normalizeChildCommandName(raw: string, platform: NodeJS.Platform): stri
 }
 
 function terminalWireLabel(session: TerminalSessionState): string {
+  if (session.customName) return truncateTerminalWireLabel(session.customName);
   if (session.hasRunningSubprocess && session.childCommandLabel) {
     const trimmed = session.childCommandLabel.trim();
     if (trimmed.length > 0) {
@@ -3663,9 +3671,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
+    const { command } = yield* TerminalLaunch;
+    const args =
+      command === undefined
+        ? (candidate.args ?? [])
+        : [platform === "win32" && /cmd(\.exe)?$/i.test(candidate.shell) ? "/c" : "-c", command];
     const kept = yield* keptTerminals.start(session, {
       command: lookup.success,
-      args: candidate.args ?? [],
+      args,
       env: spawnEnv,
       shell: candidate.shell,
       shellLabel: formatShellCandidate(candidate),
@@ -3675,7 +3688,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const launch = yield* agentScope
       .wrap({
         command: lookup.success,
-        args: candidate.args ?? [],
+        args,
         name: "terminal",
         env: spawnEnv,
         survivesRestart: true,
@@ -3757,15 +3770,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
         Effect.andThen(
           Effect.gen(function* () {
-            const shellCandidates = yield* resolveShellCandidates(
-              shellResolver,
-              platform,
-              baseEnv,
-              session.runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
-            ).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              withShellPreparationTimeout,
-            );
+            const { shell } = yield* TerminalLaunch;
+            const shellCandidates = shell
+              ? [{ shell }]
+              : yield* resolveShellCandidates(
+                  shellResolver,
+                  platform,
+                  baseEnv,
+                  session.runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
+                ).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  withShellPreparationTimeout,
+                );
             const terminalEnv = createTerminalSpawnEnv(
               baseEnv,
               session.runtimeEnv,
@@ -3948,6 +3964,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     yield* flushPersist(threadId, terminalId);
+    yield* fileSystem
+      .remove(historyPath(threadId, terminalId) + ".name", { force: true })
+      .pipe(Effect.ignore);
 
     // Stamped at removal: output drained while the process stopped has taken earlier sequences.
     const closedEventSequence = yield* modifyManagerState((state) => {
@@ -4245,7 +4264,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
       const cols = input.cols ?? DEFAULT_OPEN_COLS;
       const rows = input.rows ?? DEFAULT_OPEN_ROWS;
+      const customName = isLeft
+        ? yield* fileSystem
+            .readFileString(historyPath(input.threadId, terminalId) + ".name")
+            .pipe(Effect.orElseSucceed(() => undefined))
+        : (yield* TerminalLaunch).name;
+      if (!isLeft && customName)
+        yield* fileSystem
+          .writeFileString(historyPath(input.threadId, terminalId) + ".name", customName)
+          .pipe(Effect.ignore({ log: true }));
       const session: TerminalSessionState = {
+        customName,
         threadId: input.threadId,
         terminalId,
         cwd: input.cwd,
@@ -4400,6 +4429,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
     );
 
+  const rename: TerminalManager["Service"]["rename"] = ({ threadId, terminalId, name }) =>
+    withThreadLock(
+      threadId,
+      Effect.gen(function* () {
+        const session = yield* requireSession(threadId, terminalId);
+        yield* fileSystem
+          .writeFileString(historyPath(threadId, terminalId) + ".name", name)
+          .pipe(Effect.mapError(() => ({ message: "Could not save the terminal name." })));
+        session.customName = name;
+        enqueueMetadataChange({ type: "changed", threadId, terminalId });
+      }),
+    );
   const getShell = Effect.fn("terminal.getShell")(function* (input: TerminalObserveInput) {
     const session = yield* requireSession(input.threadId, input.terminalId);
     if (session.status !== "running" || session.shell === null) {
@@ -5337,6 +5378,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   return TerminalManager.of({
     open,
+    rename,
     getShell,
     attachStream,
     attachOutputStream,

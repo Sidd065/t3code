@@ -114,12 +114,14 @@ it.layer(Layer.mergeAll(layerNode, ProcessRunner.layer.pipe(Layer.provide(layerN
       );
       const text = yield* first.shows(/ready\r\n/);
       yield* first.resize({ ...terminal, cols: 90, rows: 20 });
+      yield* first.rename({ ...terminal, name: "Build shell" });
       yield* first.stop;
       yield* fs.writeFileString(`${cwd}/go`, "one\n");
       yield* fs.readFileString(`${cwd}/went`);
 
       const second = yield* startServer;
       expect(second.known).toEqual([first.pid]);
+      expect((yield* second.listMetadata)[0]?.label).toBe("Build shell");
       const longer = yield* second.shows(/one\r\n.*ready\r\n/s);
       expect(longer).toBe(`${text}heard-one\r\n\u001b[1mready\r\n`);
       yield* second.stop;

@@ -1,3 +1,4 @@
+import { createTerminal } from "../fork/terminalLaunch.ts";
 import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -735,6 +736,33 @@ it.layer(
 
         assert.isTrue(Option.isSome(opened), "terminal.open waited for the Git action");
       }).pipe(Effect.provide(layerRealGit));
+    }),
+  );
+
+  it.effect("names independent shells and runs only explicitly requested commands at spawn", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter, logsDir } = yield* createManager();
+      const target = yield* createTerminal(manager, {
+        cwd: logsDir,
+        name: "Tools",
+        shell: "/bin/sh",
+        command: "printf synthetic",
+      });
+      expect(target.threadId).toMatch(/^fork-terminal-/);
+      expect(ptyAdapter.spawnInputs[0]).toMatchObject({
+        shell: "/bin/sh",
+        args: ["-c", "printf synthetic"],
+        cwd: logsDir,
+      });
+      expect((yield* manager.listMetadata)[0]?.label).toBe("Tools");
+      yield* manager.rename({ ...target, name: "Review" });
+      expect((yield* manager.listMetadata)[0]?.label).toBe("Review");
+      const other = yield* createTerminal(manager, { cwd: logsDir, shell: "/bin/sh" });
+      expect(ptyAdapter.spawnInputs[1]?.args ?? []).toEqual([]);
+      expect(JSON.stringify(yield* manager.listMetadata)).not.toContain("printf synthetic");
+      yield* manager.close({ ...target, deleteHistory: true });
+      expect(yield* manager.listMetadata).toMatchObject([other]);
+      yield* Effect.flip(manager.rename({ ...target, name: "Gone" }));
     }),
   );
 

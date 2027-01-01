@@ -13,6 +13,8 @@ import * as Stream from "effect/Stream";
 
 import type { OrchestratorV2DispatchResult } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { TerminalManager } from "../terminal/Manager.ts";
+import { createTerminal } from "./terminalLaunch.ts";
 import * as ForkAccounts from "./ForkAccounts.ts";
 import * as ForkCommandStops from "./ForkCommandStops.ts";
 import * as ForkFiles from "./ForkFiles.ts";
@@ -68,6 +70,7 @@ export const withoutDeleted = Effect.fn("ForkWs.withoutDeleted")(function* (
 export const layer = (sessionId: AuthSessionId) =>
   ForkWsRpcGroup.toLayer(
     Effect.gen(function* () {
+      const terminals = yield* TerminalManager;
       const runtime = yield* Effect.serviceOption(ForkRuntime.ForkRuntime);
       const files = yield* Effect.serviceOption(ForkFiles.ForkFiles);
       const uploads = yield* Effect.serviceOption(ForkUploads.ForkUploads);
@@ -190,6 +193,22 @@ export const layer = (sessionId: AuthSessionId) =>
             FORK_WS_METHODS.trashDelete,
             Effect.flatMap(ForkTrash.ForkTrash, ({ deleteNow }) => deleteNow(threadIds)),
           ),
+        [FORK_WS_METHODS.terminalsCreate]: (input) =>
+          createTerminal(terminals, input).pipe(
+            Effect.mapError(
+              ({ message }) =>
+                new ForkRequestError({ method: FORK_WS_METHODS.terminalsCreate, message }),
+            ),
+          ),
+        [FORK_WS_METHODS.terminalsRename]: (input) =>
+          terminals
+            .rename(input)
+            .pipe(
+              Effect.mapError(
+                ({ message }) =>
+                  new ForkRequestError({ method: FORK_WS_METHODS.terminalsRename, message }),
+              ),
+            ),
         [FORK_WS_METHODS.filesCreate]: (input) =>
           run(
             FORK_WS_METHODS.filesCreate,
