@@ -47,6 +47,10 @@ function makeApp(names: ReadonlyArray<string>, answers: ReadonlyArray<TakenAnswe
   const commands: FilesApp["commands"] = {
     createFile: command(({ path }) => ({ path })),
     moveFile: command(({ to }) => ({ path: to })),
+    copyFile: command(({ to }) => {
+      files.add(to);
+      return { path: to };
+    }),
     restoreFiles: command(({ ids: paths }) => {
       paths.forEach((path) => files.add(path));
       return { paths, failed: [] };
@@ -179,4 +183,18 @@ it("does not call a change undone when only its answer got lost, and starts an u
   faults.push("refused");
   await actions.upload(root, "", { files: [fileOf("huge.iso")], unreadable: [], hasGit: false });
   expect(told().at(-1)).toBe("“huge.iso” was not uploaded: There is no room.");
+});
+
+it("pastes independent roots, keeps failures for retry and stops before the next item", async () => {
+  const { actions, files, faults, told } = makeApp([]);
+  const stop = new AbortController();
+  const chosen = [entry("docs", "directory"), entry("docs/a"), entry("a"), entry("b/a")];
+  faults.push("refused");
+  expect(await actions.paste(root, chosen, "target", false, stop.signal)).toEqual([chosen[0]]);
+  expect([...files]).toEqual(["target/a", "target/a (2)"]);
+  expect(told()[0]).toContain("Copied 2 of 3");
+  await actions.paste(root, [entry("a")], "", false, stop.signal);
+  expect(files.has("Copy of a")).toBe(true);
+  stop.abort();
+  expect(await actions.paste(root, chosen, "target", true, stop.signal)).toHaveLength(3);
 });

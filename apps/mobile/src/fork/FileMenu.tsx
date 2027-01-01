@@ -27,6 +27,8 @@ import {
 import { fileActions, tellAboutFile } from "./fileActions";
 import { canDownload, downloadFile, shareFile } from "./filesOnPhone";
 import { forkMachines } from "./machines";
+import { FileSelectionBar, useSelection } from "./FileSelection";
+import { AppText as Text } from "../components/ui/AppText";
 import { pickFiles } from "./pickedFiles";
 
 export interface FilePanel extends FilesRoot {
@@ -79,14 +81,22 @@ export const addItems = (root: FilesRoot, folder: string): ReadonlyArray<Item> =
 
 const absolute = ({ cwd }: FilePanel, path: string) => resolveWorkspaceFilePath(cwd, path);
 
-export const chatItems = (panel: FilePanel, path: string): ReadonlyArray<Item> => {
+export const chatItems = (
+  panel: FilePanel,
+  path: string,
+  paths: readonly string[] = [path],
+): ReadonlyArray<Item> => {
   const { environmentId, threadId, workspace, cwd } = panel;
   if (threadId === null) return [];
   const add = () => {
-    const file = cwd === workspace ? path : absolute(panel, path);
-    const link = serializeComposerFileLink(
-      projectPanelPath(pathInWorkspace(workspace, file) ?? file),
-    );
+    const link = paths
+      .map((path) => {
+        const file = cwd === workspace ? path : absolute(panel, path);
+        return serializeComposerFileLink(
+          projectPanelPath(pathInWorkspace(workspace, file) ?? file),
+        );
+      })
+      .join(" ");
     const draftKey = scopedThreadKey(environmentId, threadId);
     const target = captureComposerDraftInsertion(draftKey);
     insertComposerDraftText(
@@ -94,7 +104,10 @@ export const chatItems = (panel: FilePanel, path: string): ReadonlyArray<Item> =
       `${leadingBoundary(target.text, target.start)}${link} `,
       target,
     );
-    const title = `“${nameOf(path)}” is in your message`;
+    const title =
+      paths.length > 1
+        ? paths.length + " items added to your message"
+        : `“${nameOf(path)}” is in your message`;
     tellAboutFile({ title, detail: null, isError: false });
   };
   return [{ id: "fork-add-to-chat", title: "Add to chat", icon: "text.bubble", onPress: add }];
@@ -124,16 +137,43 @@ export const takeItems = (panel: FilePanel, path: string): ReadonlyArray<Item> =
   ];
 };
 
-const copyItem = (panel: FilePanel, path: string, isFolder: boolean): Item => ({
-  id: "fork-copy-path",
-  title: "Copy path",
-  icon: "doc.on.doc",
-  onPress: () => {
-    const hostPath = absolute(panel, path);
-    const text = isFolder && Platform.OS === "android" ? hostPath : path;
-    return copyTextWithHaptic(formatFilePathForClipboard(text, hostPath));
-  },
-});
+export const copyItems = (panel: FilePanel, path: string): readonly Item[] => {
+  const hostPath = absolute(panel, path);
+  const relative = pathInWorkspace(panel.workspace, hostPath);
+  return [
+    {
+      id: "fork-copy-path",
+      title: Platform.OS === "android" ? "Copy absolute path" : "Copy path",
+      icon: "doc.on.doc",
+      onPress: () => {
+        const text = Platform.OS === "android" ? hostPath : path;
+        return copyTextWithHaptic(formatFilePathForClipboard(text, hostPath));
+      },
+    },
+    ...(Platform.OS === "android" && relative !== null
+      ? [
+          {
+            id: "fork-relative",
+            title: "Copy project-relative path",
+            icon: "doc.on.doc",
+            onPress: () => copyTextWithHaptic(formatFilePathForClipboard(relative, hostPath)),
+          },
+        ]
+      : []),
+  ];
+};
+
+export function SelectionBar({ panel }: { panel: FilePanel }) {
+  const change =
+    useAtomValue(forkMachines.canChangeFilesAtom(panel.environmentId)) && isInWorkspace(panel);
+  return (
+    <FileSelectionBar
+      panel={panel}
+      change={change}
+      add={(paths) => chatItems(panel, "", paths)[0]?.onPress()}
+    />
+  );
+}
 
 export const changeItems = (
   root: FilesRoot,
@@ -158,7 +198,7 @@ export const changeItems = (
   },
 ];
 
-type Row = ReactElement<Pick<PressableProps, "onPressIn">>;
+type Row = ReactElement<PressableProps>;
 
 function RowMenu({
   panel,
@@ -177,11 +217,47 @@ function RowMenu({
   const canChange =
     useAtomValue(forkMachines.canChangeFilesAtom(panel.environmentId)) && isInWorkspace(panel);
   const isFolder = kind === "directory";
+  const [selection, set] = useSelection(panel);
+  const full = absolute(panel, path);
+  const entry = { path: full, kind };
+  const selectable =
+    Platform.OS === "android" && panel.workspace.startsWith("/") && !selection.busy;
+  if (selectable && selection.kind === "select" && selection.entries.length) {
+    const selected = selection.entries.some((e) => e.path === full);
+    const toggle = () =>
+      set({
+        kind: "select",
+        entries: selected
+          ? selection.entries.filter((e) => e.path !== full)
+          : [...selection.entries, entry],
+      });
+    return cloneElement(
+      row,
+      {
+        onPressIn: () => {},
+        onPress: toggle,
+        accessibilityRole: "checkbox",
+        accessibilityState: { checked: selected },
+      },
+      <Text className="text-foreground text-lg">{selected ? "☑" : "☐"}</Text>,
+      typeof row.props.children === "function" ? null : row.props.children,
+    );
+  }
   const items = [
+    ...(selectable
+      ? [
+          {
+            id: "fork-select",
+            title: "Select items",
+            icon: "checkmark.circle",
+            onPress: () => set({ kind: "select", entries: [entry] }),
+          },
+        ]
+      : []),
     ...(canChange && isFolder ? addItems(panel, path) : []),
     ...chatItems(panel, path),
     ...(isFolder ? [] : takeItems(panel, path)),
-    copyItem(panel, path, isFolder),
+    ...copyItems(panel, path),
     ...(canChange ? changeItems(panel, { path, kind }) : []),
   ];
   return (

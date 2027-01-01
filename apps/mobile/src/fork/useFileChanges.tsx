@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { useAtomValue } from "@effect/atom-react";
 import type { FileChanges } from "@t3tools/client-runtime/fork/fileActions";
 import { foldersToOpen, movedPath } from "@t3tools/client-runtime/fork/files";
@@ -15,6 +16,7 @@ import { fileActions } from "./fileActions";
 import {
   addItems,
   changeItems,
+  copyItems,
   chatItems,
   type FilePanel,
   isInWorkspace,
@@ -119,6 +121,7 @@ export function useOpenFileItems({
   const panel = { environmentId, threadId, workspace, cwd: workspace, name: projectName };
   return [
     ...chatItems(panel, path),
+    ...(Platform.OS === "android" ? copyItems(panel, path) : []),
     ...(isMedia ? [] : takeItems(panel, path)),
     ...(canChange && own !== null
       ? changeItems(panel, { path: own, kind: "file" }, onDeleted)

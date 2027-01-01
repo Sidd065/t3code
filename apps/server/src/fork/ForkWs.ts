@@ -200,6 +200,11 @@ export const layer = (sessionId: AuthSessionId) =>
             FORK_WS_METHODS.filesMove,
             ForkFiles.ForkFiles.use(({ move }) => move(input)),
           ),
+        [FORK_WS_METHODS.filesCopy]: (input) =>
+          run(
+            FORK_WS_METHODS.filesCopy,
+            ForkFiles.ForkFiles.use(({ copy }) => copy(input)),
+          ),
         [FORK_WS_METHODS.filesDelete]: (input) =>
           run(
             FORK_WS_METHODS.filesDelete,

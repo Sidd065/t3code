@@ -1077,7 +1077,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         : null,
       ...(mediaSource
         ? mediaActions.actions
-            .filter(({ id }) => id !== "open-file")
+            .filter(
+              ({ id }) =>
+                id !== "open-file" &&
+                (Platform.OS !== "android" ||
+                  (id !== "copy-full-path" && id !== "copy-relative-path")),
+            )
             .map((action) => ({
               id: action.id,
               title: action.title,
@@ -1090,21 +1095,23 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
               inline: false,
               onPress: action.run,
             }))
-        : [
-            {
-              id: "copy-path",
-              title: gt`Copy path`,
-              icon: "doc.on.doc",
-              inline: false,
-              onPress: () =>
-                copyTextWithHaptic(
-                  formatFilePathForClipboard(
-                    relativePath,
-                    resolvePathLinkTarget(relativePath, cwd ?? ""),
+        : Platform.OS === "android"
+          ? []
+          : [
+              {
+                id: "copy-path",
+                title: gt`Copy path`,
+                icon: "doc.on.doc",
+                inline: false,
+                onPress: () =>
+                  copyTextWithHaptic(
+                    formatFilePathForClipboard(
+                      relativePath,
+                      resolvePathLinkTarget(relativePath, cwd ?? ""),
+                    ),
                   ),
-                ),
-            } as const,
-          ]),
+              } as const,
+            ]),
       fileContents !== null
         ? ({
             id: "copy-contents",

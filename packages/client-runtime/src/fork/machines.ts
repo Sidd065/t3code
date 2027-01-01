@@ -270,6 +270,11 @@ export function createForkMachineAtoms<R, E>(
       tag: FORK_WS_METHODS.filesMove,
       ...filesInTurn,
     }),
+    copyFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:files:copy",
+      tag: FORK_WS_METHODS.filesCopy,
+      ...filesInTurn,
+    }),
     deleteFiles: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:fork:files:delete",
       tag: FORK_WS_METHODS.filesDelete,
@@ -407,6 +412,7 @@ export function createForkMachineAtoms<R, E>(
       thread === null ? NOT_DELETED_ATOM : deletedThreadAtomFamily(threadKey(thread)),
     trashMachinesAtom,
     canChangeFilesAtom,
+    levelAtom,
     fileCommands,
     deleteFilesForGood,
     canStopCommandsAtom,
