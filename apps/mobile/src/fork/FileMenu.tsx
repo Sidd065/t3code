@@ -8,7 +8,7 @@ import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/proj
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { cloneElement, type ReactElement, useState } from "react";
-import type { PressableProps } from "react-native";
+import { Platform, type PressableProps } from "react-native";
 
 import type { AppBarMenuItem } from "../components/ui/AppBar.types";
 import { Menu } from "../components/ui/Menu";
@@ -124,11 +124,15 @@ export const takeItems = (panel: FilePanel, path: string): ReadonlyArray<Item> =
   ];
 };
 
-const copyItem = (panel: FilePanel, path: string): Item => ({
+const copyItem = (panel: FilePanel, path: string, isFolder: boolean): Item => ({
   id: "fork-copy-path",
   title: "Copy path",
   icon: "doc.on.doc",
-  onPress: () => copyTextWithHaptic(formatFilePathForClipboard(path, absolute(panel, path))),
+  onPress: () => {
+    const hostPath = absolute(panel, path);
+    const text = isFolder && Platform.OS === "android" ? hostPath : path;
+    return copyTextWithHaptic(formatFilePathForClipboard(text, hostPath));
+  },
 });
 
 export const changeItems = (
@@ -177,7 +181,7 @@ function RowMenu({
     ...(canChange && isFolder ? addItems(panel, path) : []),
     ...chatItems(panel, path),
     ...(isFolder ? [] : takeItems(panel, path)),
-    copyItem(panel, path),
+    copyItem(panel, path, isFolder),
     ...(canChange ? changeItems(panel, { path, kind }) : []),
   ];
   return (
