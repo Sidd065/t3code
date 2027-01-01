@@ -1,4 +1,5 @@
 /** What a person can do with a file or a folder of a machine. */
+import { useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { FilesRoot } from "@t3tools/client-runtime/fork/fileCalls";
@@ -7,6 +8,7 @@ import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-action
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import * as Atom from "effect/reactivity/Atom";
 import { cloneElement, type ReactElement, useState } from "react";
 import { Platform, type PressableProps } from "react-native";
 
@@ -52,6 +54,29 @@ export const pathInWorkspace = (workspace: string, path: string) =>
     : projectEntryPath(path);
 
 /** What can come into a folder, "" for the top one. */
+export function useTerminalHere(environmentId: FilePanel["environmentId"] | null) {
+  const navigation = useNavigation();
+  const allowed = useAtomValue(
+    environmentId === null ? noTerminal : forkMachines.createTerminal.permissionAtom(environmentId),
+  );
+  const level = useAtomValue(
+    environmentId === null ? noLevel : forkMachines.levelAtom(environmentId),
+  );
+  return (cwd: string): readonly Item[] =>
+    Platform.OS === "android" && allowed && environmentId && level >= 7
+      ? [
+          {
+            id: "terminal-here",
+            title: "Open terminal here",
+            icon: "terminal",
+            onPress: () => navigation.navigate("Terminals", { environmentId, cwd }),
+          },
+        ]
+      : [];
+}
+const noTerminal = Atom.make(false);
+const noLevel = Atom.make(0);
+
 export const addItems = (root: FilesRoot, folder: string): ReadonlyArray<Item> => [
   {
     id: "fork-new-file",
@@ -217,6 +242,7 @@ function RowMenu({
   const canChange =
     useAtomValue(forkMachines.canChangeFilesAtom(panel.environmentId)) && isInWorkspace(panel);
   const isFolder = kind === "directory";
+  const terminalHere = useTerminalHere(panel.environmentId);
   const [selection, set] = useSelection(panel);
   const full = absolute(panel, path);
   const entry = { path: full, kind };
@@ -254,6 +280,7 @@ function RowMenu({
           },
         ]
       : []),
+    ...(isFolder && isInWorkspace(panel) ? terminalHere(full) : []),
     ...(canChange && isFolder ? addItems(panel, path) : []),
     ...chatItems(panel, path),
     ...(isFolder ? [] : takeItems(panel, path)),
