@@ -1,3 +1,4 @@
+import { rewindTarget } from "@t3tools/client-runtime/fork/rewind";
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
@@ -912,6 +913,38 @@ describe("deriveAvailableRevertTurnCounts", () => {
       ],
     } as unknown as ReturnType<typeof makeThreadProjectionFixture>;
   }
+
+  it("uses the preceding provider turn and refuses an active or stale timeline", () => {
+    const base = projection({ providerSessionId: ProviderSessionId.make("session") });
+    const state = {
+      ...base,
+      runs: base.runs.map((run) => ({
+        ...run,
+        userMessageId: MessageId.make("message-" + run.ordinal),
+        status: "completed" as const,
+        completedAt: base.thread.createdAt,
+      })),
+      checkpoints: base.checkpoints.map((c) => ({ ...c, files: [] })),
+    };
+    const message = state.runs[1]!.userMessageId;
+    expect(rewindTarget(state, message)?.turnCount).toBe(1);
+    expect(rewindTarget(state, state.runs[2]!.userMessageId)).toBeNull();
+    expect(
+      rewindTarget(
+        { ...state, runs: state.runs.map((r) => ({ ...r, completedAt: null })) },
+        message,
+      ),
+    ).toBeNull();
+    expect(
+      rewindTarget(
+        {
+          ...state,
+          checkpoints: state.checkpoints.map((c) => ({ ...c, status: "stale" as const })),
+        },
+        message,
+      ),
+    ).toBeNull();
+  });
 
   it.each([
     [false, "inline"],
