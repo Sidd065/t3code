@@ -1,3 +1,4 @@
+import { terminalAction } from "../../../fork/terminalAction";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
@@ -95,6 +96,11 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
           search.onActiveChange?.(true);
         },
       }}
+      actions={
+        connectionState.hasConnections
+          ? [terminalAction(() => navigation.navigate("Terminals", {}))]
+          : undefined
+      }
       menus={
         connectionState.hasConnections
           ? [

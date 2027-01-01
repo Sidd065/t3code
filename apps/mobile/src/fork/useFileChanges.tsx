@@ -22,6 +22,7 @@ import {
   isInWorkspace,
   pathInWorkspace,
   takeItems,
+  useTerminalHere,
 } from "./FileMenu";
 import { forkMachines } from "./machines";
 
@@ -72,6 +73,7 @@ export function useFileChanges(
     setExpandedPaths,
   }: Pick<ReturnType<typeof useFileTreeEntries>, "refresh" | "expandedPaths" | "setExpandedPaths">,
 ): { readonly panel?: FilePanel; readonly menus?: ReadonlyArray<AppBarMenu> } {
+  const terminalHere = useTerminalHere(environmentId);
   const canChange = useCanChange(environmentId);
   useNews(environmentId, async (news) => {
     if (cwd === null) return;
@@ -85,7 +87,16 @@ export function useFileChanges(
   const name = cwd === workspace ? projectName : fileBasename(cwd);
   const panel = { environmentId, threadId, workspace, cwd, name };
   if (!canChange || !isInWorkspace(panel)) return { panel };
-  return { panel, menus: [{ title: "New or upload", icon: "plus", items: addItems(panel, "") }] };
+  return {
+    panel,
+    menus: [
+      {
+        title: "New or upload",
+        icon: "plus",
+        items: [...addItems(panel, ""), ...terminalHere(cwd)],
+      },
+    ],
+  };
 }
 
 /** What the page of a file offers besides T3 Code's own items. */

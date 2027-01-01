@@ -61,6 +61,7 @@ import {
 } from "./features/keyboard/HardwareKeyboardCommandProvider";
 import { ReviewCommentComposerSheet } from "./features/review/ReviewCommentComposerSheet";
 import { ReviewSheet } from "./features/review/ReviewSheet";
+import { Terminals, ManagedTerminal } from "./fork/Terminals";
 import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRouteScreen";
 import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
 import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
@@ -875,6 +876,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: NewTaskThreadSettingsRouteScreen,
       linking: "new/draft/settings",
       options: THREAD_SETTINGS_ROUTE,
+    }),
+    Terminals: createNativeStackScreen({
+      screen: Terminals,
+      options: pageRoute({ header: "solid" }),
+    }),
+    ManagedTerminal: createNativeStackScreen({
+      screen: ManagedTerminal,
+      options: pageRoute({ header: "solid" }),
     }),
     ThreadTerminal: createNativeStackScreen({
       screen: ThreadTerminalRouteScreen,
