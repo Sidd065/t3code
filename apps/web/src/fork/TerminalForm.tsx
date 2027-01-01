@@ -61,9 +61,10 @@ export function TerminalForm({
         ...(account ? { command: account.command, providerInstanceId: account.instanceId } : {}),
       });
       if (problem) setError(problem);
-    } finally {
-      setBusy(false);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not reach this machine.");
     }
+    setBusy(false);
   };
   return (
     <div className="mx-auto grid w-full max-w-lg gap-4 p-5">

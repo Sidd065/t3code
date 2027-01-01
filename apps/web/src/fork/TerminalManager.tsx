@@ -126,7 +126,7 @@ function LiveSession({
   const thread = useThreadShell(threadRef);
   const { terminalId } = session;
   const confirm = async () => {
-    if (!canChange || busy || !action) return;
+    if (!canChange || busy || !action || (action === "rename" && !canRename)) return;
     setBusy(true);
     setError("");
     try {
@@ -137,13 +137,14 @@ function LiveSession({
       if (result._tag !== "Success") {
         const cause = squashAtomCommandFailure(result);
         setError(cause instanceof Error ? cause.message : "The terminal could not be updated.");
-        return;
+      } else {
+        if (action === "close") forget();
+        setAction(null);
       }
-      if (action === "close") forget();
-      setAction(null);
-    } finally {
-      setBusy(false);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not reach this machine.");
     }
+    setBusy(false);
   };
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
