@@ -1,3 +1,4 @@
+import { terminalTitle } from "@t3tools/client-runtime/fork/terminalTitle";
 import * as Dialog from "../../components/ui/Dialog";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
@@ -609,7 +610,10 @@ export function ThreadTerminal(props: {
   );
 
   const terminalTheme = getMobileTerminalTheme(themeId, appearanceScheme);
-  const headerSubtitle = selectedThreadProject?.title ?? "";
+  const headerSubtitle =
+    managed && terminal.summary
+      ? terminalTitle(terminal.summary)
+      : (selectedThreadProject?.title ?? "");
   const terminalToolbarActions = useMemo<ReadonlyArray<TerminalToolbarAction>>(() => {
     const modifierActions: ReadonlyArray<TerminalToolbarAction> =
       hostPlatform === "mac"

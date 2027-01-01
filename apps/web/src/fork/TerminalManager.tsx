@@ -1,3 +1,4 @@
+import { terminalTitle } from "@t3tools/client-runtime/fork/terminalTitle";
 import { useAtomValue } from "@effect/atom-react";
 import { accountGroups } from "@t3tools/client-runtime/fork/accounts";
 import { TerminalForm } from "./TerminalForm";
@@ -44,7 +45,7 @@ import { useNowMinuteMs } from "./useNowMinuteMs";
 
 type Ref = Pick<TerminalSummary, "threadId" | "terminalId">;
 const sessionKey = ({ threadId, terminalId }: Ref) => JSON.stringify([threadId, terminalId]);
-const title = (item: TerminalSummary) => item.label || item.terminalId;
+const title = terminalTitle;
 
 function NewSession({
   machine,

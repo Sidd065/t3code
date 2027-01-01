@@ -1,3 +1,4 @@
+import { terminalTitle } from "@t3tools/client-runtime/fork/terminalTitle";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { failureText } from "@t3tools/client-runtime/fork/failureText";
@@ -124,7 +125,8 @@ function Session({
 }) {
   const navigation = useNavigation();
   const open = useOpenThread();
-  const { threadId, terminalId, cwd, label, status } = session;
+  const { threadId, terminalId, cwd, status } = session;
+  const label = terminalTitle(session);
   const target = { threadId, terminalId };
   const thread = useThreadShell(
     threadId.startsWith("fork-terminal-")
