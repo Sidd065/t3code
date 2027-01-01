@@ -1,14 +1,12 @@
-import { terminalAction } from "../../../fork/terminalAction";
+import { TerminalHeader } from "../../../fork/TerminalHeader";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
-import { BackHandler, Keyboard, View, type TextInputInstance } from "react-native";
+import { BackHandler, Keyboard, type TextInputInstance } from "react-native";
 
-import { AndroidHeaderIconButton } from "../../../components/ui/AndroidScreenHeader.android";
 import { AppBar } from "../../../components/ui/AppBar";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
-import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import { useRememberThreadSearch } from "../../home/useThreadSearchHistory";
 import {
@@ -70,18 +68,11 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     <AppBar
       title="T3 Code"
       titleContent={
-        // The workspace app bar only projects its title, search and filter into the shared header.
-        <View className="flex-1 flex-row items-center">
-          <WorkspaceBrandTitle
-            accessibilityLabel={props.accessibilityLabel}
-            onOpenEnvironments={props.onOpenEnvironments}
-          />
-          {connectionState.hasConnections ? (
-            <AndroidHeaderIconButton
-              {...terminalAction(() => navigation.navigate("Terminals", {}))}
-            />
-          ) : null}
-        </View>
+        <TerminalHeader
+          connected={connectionState.hasConnections}
+          accessibilityLabel={props.accessibilityLabel}
+          onOpenEnvironments={props.onOpenEnvironments}
+        />
       }
       search={{
         inputRef: searchInputRef,
