@@ -15,6 +15,26 @@ import {
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Fork: phones hear of what threads need", () => {
+  it.effect("announces automatic approval and honors a manual decline instead", () => {
+    const { story, pass, phone, gets, answers, settings } = makeForkStory("push-permission");
+    const { first } = story.providers;
+    const t = Thread.ref("permission");
+    return story(
+      phone("mine"),
+      settings({ waits: { permissionRequest: 5, permissionAction: "approve" } }),
+      Story.when(Thread.create(t, { runtimeMode: "approval-required" })),
+      Story.when(Thread.send(t, "check")),
+      Story.turnStarts(t, "check"),
+      Story.emit(Provider.approvalRequest(t, { id: "permission" })),
+      pass("10 seconds"),
+      gets("mine", { threadId: t, text: /will be approved at/, buttons: ["Allow", "Decline"] }),
+      answers("mine", t, { tap: "Decline" }),
+      Story.call(first.respondToRuntimeRequest, { threadId: t, decision: "decline" }),
+      Story.succeed(first.respondToRuntimeRequest),
+      pass("6 minutes"),
+    );
+  });
+
   it.effect("asks on the phone, and takes the answer from there", () => {
     const { story, pass, phone, gets, answers } = makeForkStory("push-question");
     const { first } = story.providers;

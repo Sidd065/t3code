@@ -206,11 +206,8 @@ export const make = Effect.gen(function* () {
   const actions = yield* waitActions.make;
 
   /** When a stop of this kind has waited long enough. Null: it waits for the owner. */
-  const dueAt = Effect.fnUntraced(function* (category: ForkWaitCategory, since: number) {
-    const minutes = (yield* settings.get).waits[category];
-    if (minutes === null) return null;
-    return Math.max(since, yield* settings.waitSince(category)) + minutes * MINUTE_MS;
-  });
+  const dueAt = (category: ForkWaitCategory, since: number) =>
+    Effect.map(settings.schedule(category, since), ({ due }) => due);
 
   /** The accounts that the threads of a project may use. */
   const accountsOf = Effect.fnUntraced(function* (
@@ -252,7 +249,7 @@ export const make = Effect.gen(function* () {
       const id = `request:${request.id}`;
       const reason = isQuestion || isForm ? "agentQuestion" : "permissionRequest";
       const since = millis(request.createdAt);
-      const due = yield* dueAt(reason, Math.max(since, answeringAt(id)));
+      const { due, approve } = yield* settings.schedule(reason, Math.max(since, answeringAt(id)));
       if (due === null) continue;
       waits.push({
         id,
@@ -260,12 +257,12 @@ export const make = Effect.gen(function* () {
         reason,
         since: iso(since),
         goesOnAt: held(id) ? null : iso(due),
-        step: { type: isQuestion ? "answer" : "decline" },
+        step: { type: isQuestion ? "answer" : approve ? "allow" : "decline" },
         ...heldMark(held(id)),
         goOn: () =>
           isQuestion
             ? actions.answer(thread.id, request)
-            : actions.decide(thread.id, request, "decline"),
+            : actions.decide(thread.id, request, approve ? "accept" : "decline"),
       });
     }
     return { waits, chores } satisfies ThreadPlan;

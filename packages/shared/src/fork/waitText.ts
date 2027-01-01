@@ -30,8 +30,8 @@ export const WAIT_SETTINGS = {
     outcome: "Then the plan counts as approved.",
   },
   permissionRequest: {
-    title: "Permission to approve",
-    outcome: "Only in threads without full access. Then it counts as refused.",
+    title: "Permission requests",
+    outcome: "Only in threads without full access.",
   },
   guestMessage: {
     title: "Message of a guest",
@@ -39,6 +39,14 @@ export const WAIT_SETTINGS = {
       "Then the agent gets it, if the thread runs on OpenRouter or on a server of your own. In other threads it waits for you.",
   },
 } as const satisfies Record<ForkWaitCategory, object>;
+
+export const PERMISSION_ACTIONS = [
+  { value: "approve", label: "Approve" },
+  { value: "reject", label: "Reject" },
+] as const;
+
+export const permissionTimeoutText = (approve: boolean, at: string) =>
+  `Without an answer, this request will be ${approve ? "approved" : "rejected"} ${at}.`;
 
 /** "At once", "After 10 min", "After 2 hours", "After 1 day" or "Never". */
 export function waitTimeText(minutes: ForkWaitMinutes): string {
@@ -188,7 +196,8 @@ function plainText(wait: ForkWait, words: WaitWords): WaitText {
     case "permissionRequest":
       return {
         title: "The agent asks for permission",
-        detail: at === null ? "It waits for you." : `It counts as refused ${at}.`,
+        detail:
+          at === null ? "It waits for you." : permissionTimeoutText(step?.type === "allow", at),
       };
     case "guestMessage":
       return {

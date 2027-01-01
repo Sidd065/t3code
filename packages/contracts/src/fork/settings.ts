@@ -37,6 +37,9 @@ export type ForkWaitCategory = typeof ForkWaitCategory.Type;
 const waitOf = (minutes: number | null) =>
   ForkWaitMinutes.pipe(Schema.withDecodingDefault(Effect.succeed(minutes)));
 
+/** Before this option existed, every finite permission timer meant reject. */
+const permissionAction = Schema.optionalKey(Schema.Literals(["approve", "reject"]));
+
 /** How long each kind of stop waits before the thread goes on by itself. */
 export const ForkWaits = Schema.Struct({
   accountUsedUp: waitOf(10),
@@ -45,8 +48,9 @@ export const ForkWaits = Schema.Struct({
   agentQuestion: waitOf(10),
   planApproval: waitOf(null),
   permissionRequest: waitOf(null),
+  permissionAction,
   guestMessage: waitOf(null),
-} satisfies Record<ForkWaitCategory, unknown>);
+} satisfies Record<ForkWaitCategory | "permissionAction", unknown>);
 export type ForkWaits = typeof ForkWaits.Type;
 
 /** Machines with the same `group` belong to one owner, and the newest settings of them count. */
@@ -76,8 +80,9 @@ export const ForkSettingsPatch = Schema.Struct({
       agentQuestion: Schema.optionalKey(ForkWaitMinutes),
       planApproval: Schema.optionalKey(ForkWaitMinutes),
       permissionRequest: Schema.optionalKey(ForkWaitMinutes),
+      permissionAction,
       guestMessage: Schema.optionalKey(ForkWaitMinutes),
-    } satisfies Record<ForkWaitCategory, unknown>),
+    } satisfies Record<ForkWaitCategory | "permissionAction", unknown>),
   ),
   accounts: Schema.optionalKey(Schema.Record(ProviderDriverKind, ForkAccountListPatch)),
 });

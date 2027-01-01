@@ -8,6 +8,7 @@ import type {
   ForkSettings,
   ForkSettingsPatch,
   ForkSettingsShared,
+  ForkWaitMinutes,
 } from "@t3tools/contracts/fork/settings";
 import { patchedSettings } from "@t3tools/shared/fork/settings";
 
@@ -83,6 +84,32 @@ export function ownSettings(machines: ReadonlyArray<SettingsMachine>): OwnSettin
   const { first, joined, apart } = ownGroups(groupsOf(machines));
   if (first === undefined) return null;
   return { settings: first.newest.settings, apart: idsOf(apart), reached: idsOf(joined) };
+}
+
+/** Old timers always rejected. Only offer approval when the connected servers understand it. */
+export function permissionTimer(own: OwnSettings, machines: ReadonlyArray<ForkMachine>) {
+  const { waits } = own.settings;
+  const supported = machines.every(
+    (machine) =>
+      !own.reached.includes(machine.environmentId) ||
+      (machine.config?.environment.capabilities.fork ?? 0) >= 8,
+  );
+  const action =
+    waits.permissionAction ?? (waits.permissionRequest === null ? "approve" : "reject");
+  return {
+    supported,
+    action,
+    description: !supported
+      ? "Older servers reject timed requests. Update them to choose the action."
+      : waits.permissionRequest === null
+        ? "No automatic response while set to Never."
+        : action === "approve"
+          ? "Approves each unanswered request once."
+          : "Rejects each unanswered request.",
+    // Send the action and delay together, including the first time Never changes to a timer.
+    minutesPatch: (permissionRequest: ForkWaitMinutes) =>
+      supported ? { permissionRequest, permissionAction: action } : { permissionRequest },
+  };
 }
 
 /** What to write to which machine, so that a change reaches all that share the settings. */

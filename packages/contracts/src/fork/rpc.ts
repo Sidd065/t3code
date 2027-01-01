@@ -56,7 +56,7 @@ import { ForkWait, ForkWaitActInput } from "./waits.ts";
  * What a client can call on a server, as `capabilities.fork`. It goes up when a call is added that
  * a screen depends on, so that a newer client hides the screen of an older server.
  */
-export const FORK_FEATURE_LEVEL = 7;
+export const FORK_FEATURE_LEVEL = 8;
 
 export const FORK_WS_METHODS = {
   settingsSubscribe: "fork.settings.subscribe",

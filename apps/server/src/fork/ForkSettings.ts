@@ -33,11 +33,14 @@ export class ForkSettings extends Context.Service<
     readonly update: (
       patch: ForkSettingsPatch,
     ) => Effect.Effect<Settings, ForkDocument.ForkDocumentWriteError>;
-    /**
-     * Since when the wait has its present length. Threads that stopped earlier count from then on,
-     * so that a shorter wait does not start all of them in one go.
-     */
-    readonly waitSince: (category: ForkWaitCategory) => Effect.Effect<number>;
+    /** Read the deadline and its action from the same revision of the settings. */
+    readonly schedule: (
+      category: ForkWaitCategory,
+      since: number,
+    ) => Effect.Effect<{
+      readonly due: number | null;
+      readonly approve: boolean;
+    }>;
   }
 >()("t3/fork/ForkSettings") {}
 
@@ -62,7 +65,11 @@ const make = Effect.gen(function* () {
       if (isOlder(before, patch)) return before;
       const after = patchedSettings(before, patch);
       const changed = FORK_WAIT_CATEGORIES.filter(
-        (name) => after.waits[name] !== before.waits[name],
+        (name) =>
+          after.waits[name] !== before.waits[name] ||
+          (name === "permissionRequest" &&
+            (after.waits.permissionAction ?? "reject") !==
+              (before.waits.permissionAction ?? "reject")),
       );
       return {
         ...after,
@@ -74,14 +81,24 @@ const make = Effect.gen(function* () {
     });
     return settingsOf(next);
   });
-  const waitSince = Effect.fn("ForkSettings.waitSince")(function* (category: ForkWaitCategory) {
-    return (yield* document.get).waitsSince[category] ?? 0;
+  const schedule = Effect.fn("ForkSettings.schedule")(function* (
+    category: ForkWaitCategory,
+    since: number,
+  ) {
+    const { waits, waitsSince } = yield* document.get;
+    const minutes = waits[category];
+    // A new duration or decision gives pending requests their full response window.
+    const start = Math.max(since, waitsSince[category] ?? 0);
+    return {
+      due: minutes === null ? null : start + minutes * 60_000,
+      approve: category === "permissionRequest" && waits.permissionAction === "approve",
+    };
   });
   return ForkSettings.of({
     get: Effect.map(document.get, settingsOf),
     changes: Stream.map(document.changes, settingsOf),
     update,
-    waitSince,
+    schedule,
   });
 });
 

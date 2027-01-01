@@ -1,6 +1,6 @@
-import { ownSettings } from "@t3tools/client-runtime/fork/settings";
+import { ownSettings, permissionTimer } from "@t3tools/client-runtime/fork/settings";
 import type { ForkWaitCategory, ForkWaitMinutes } from "@t3tools/contracts/fork/settings";
-import { WAIT_SETTINGS } from "@t3tools/shared/fork/waitText";
+import { PERMISSION_ACTIONS, WAIT_SETTINGS } from "@t3tools/shared/fork/waitText";
 import { useState } from "react";
 
 import { commitNumberFieldOnEnter } from "../components/settings/commitNumberFieldOnEnter";
@@ -115,10 +115,12 @@ export function useSearchItemsInUse(items: ReadonlyArray<SettingsSearchItem>) {
 
 /** How long a thread that stopped waits for the owner, one time for each kind of stop. */
 export function WaitSettings() {
-  const own = ownSettings(useForkMachines());
+  const machines = useForkMachines();
+  const own = ownSettings(machines);
   const changeSettings = useChangeForkSettings();
   if (own === null) return null;
   const { waits } = own.settings;
+  const permission = permissionTimer(own, machines);
   return (
     <SettingsSection
       id="waits"
@@ -128,17 +130,52 @@ export function WaitSettings() {
       {(Object.keys(WAIT_SETTINGS) as Array<ForkWaitCategory & keyof typeof WAIT_SETTINGS>).map(
         (category) => {
           const { title, outcome } = WAIT_SETTINGS[category];
+          const isPermission = category === "permissionRequest";
           return (
             <SettingsRow
               key={category}
               title={title}
-              description={outcome}
+              description={isPermission ? `${outcome} ${permission.description}` : outcome}
               control={
-                <WaitControl
-                  title={title}
-                  minutes={waits[category]}
-                  onChange={(minutes) => changeSettings({ waits: { [category]: minutes } })}
-                />
+                <div className="flex flex-col items-end gap-2">
+                  <WaitControl
+                    title={title}
+                    minutes={waits[category]}
+                    onChange={(minutes) =>
+                      changeSettings({
+                        waits: isPermission
+                          ? permission.minutesPatch(minutes)
+                          : { [category]: minutes },
+                      })
+                    }
+                  />
+                  {isPermission && permission.supported ? (
+                    <Select
+                      items={PERMISSION_ACTIONS}
+                      value={permission.action}
+                      onValueChange={(permissionAction) => {
+                        if (permissionAction !== null && permissionAction !== permission.action) {
+                          void changeSettings({ waits: { permissionAction } });
+                        }
+                      }}
+                    >
+                      <SelectTrigger
+                        aria-label="Permission timeout action"
+                        size="sm"
+                        className="min-w-24"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectPopup align="end" alignItemWithTrigger={false}>
+                        {PERMISSION_ACTIONS.map(({ value, label }) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  ) : null}
+                </div>
               }
             />
           );

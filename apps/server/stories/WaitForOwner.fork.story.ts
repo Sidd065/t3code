@@ -240,6 +240,34 @@ describe("Fork: threads do not wait for the owner without an end", () => {
     );
   });
 
+  it.effect(
+    "gives a pending permission the full wait after switching from reject to approve",
+    () => {
+      const { story, pass, settings, waits, act } = makeForkStory("permission-timeout-choice");
+      const { first } = story.providers;
+      const t = Thread.ref("permission");
+      return story(
+        settings({ waits: { permissionRequest: 5, permissionAction: "reject" } }),
+        Story.when(Thread.create(t, { runtimeMode: "approval-required" })),
+        Story.when(Thread.send(t, "check")),
+        Story.turnStarts(t, "check"),
+        Story.emit(Provider.approvalRequest(t, { id: "one" })),
+        pass("4 minutes"),
+        waits(t, { reason: "permissionRequest", inMinutes: 1, step: { type: "decline" } }),
+        settings({ waits: { permissionAction: "approve" } }),
+        pass("1 minute"),
+        waits(t, { reason: "permissionRequest", inMinutes: 4, step: { type: "allow" } }),
+        act(t, { type: "hold" }),
+        pass("6 minutes"),
+        waits(t, { reason: "permissionRequest", inMinutes: null, held: true }),
+        act(t, { type: "release" }),
+        pass("5 minutes"),
+        Story.call(first.respondToRuntimeRequest, { threadId: t, decision: "accept" }),
+        Story.succeed(first.respondToRuntimeRequest),
+      );
+    },
+  );
+
   it.effect("approves a plan only when the owner allowed it", () => {
     const { story, pass, settings, waits } = makeForkStory("go-on-plan");
     const { first } = story.providers;

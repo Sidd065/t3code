@@ -1,7 +1,12 @@
 /** Puts a thread's news into words for a notification, with what one tap can do about it. */
 import type { ForkPushAction, ForkPushMessage } from "@t3tools/contracts/fork/push";
 import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
-import { waitButtons, waitText, type WaitWords } from "@t3tools/shared/fork/waitText";
+import {
+  permissionTimeoutText,
+  waitButtons,
+  waitText,
+  type WaitWords,
+} from "@t3tools/shared/fork/waitText";
 import { truncate } from "@t3tools/shared/String";
 
 import { plainText } from "./plainText.ts";
@@ -146,7 +151,7 @@ function write(news: ThreadNews, words: WaitWords): PushText {
           news.text,
           news.goesOnAt === null
             ? ""
-            : `Without an answer, it counts as refused ${words.at(news.goesOnAt)}.`,
+            : permissionTimeoutText(news.approve, words.at(news.goesOnAt)),
         ),
         buttons: [decide("accept", "Allow"), decide("decline", "Decline")],
         reply: null,

@@ -52,7 +52,12 @@ export type ThreadNews = {
       /** When the agent goes on without an answer. */
       readonly goesOnAt: string | null;
     }
-  | { readonly kind: "approval"; readonly text: string; readonly goesOnAt: string | null }
+  | {
+      readonly kind: "approval";
+      readonly text: string;
+      readonly goesOnAt: string | null;
+      readonly approve: boolean;
+    }
   /** Something that only the app can show, such as a form or a sign-in. */
   | { readonly kind: "card"; readonly text: string }
   | { readonly kind: "plan"; readonly markdown: string; readonly goesOnAt: string | null }
@@ -115,7 +120,8 @@ export const make = Effect.gen(function* () {
     if (request === null || request.kind === "auth_refresh") return null;
     const id = requestNewsId(request.id);
     const since = millis(request.createdAt);
-    const goesOnAt = waits.find((wait) => wait.id === id)?.goesOnAt ?? null;
+    const wait = waits.find((wait) => wait.id === id);
+    const goesOnAt = wait?.goesOnAt ?? null;
     const base = { thread, id, readyAt: since + QUESTION_READY_MS, staleAt: since + 7 * DAY_MS };
     if (request.userOnly === true) {
       const { item } = yield* threads.getTurnItem({
@@ -146,7 +152,7 @@ export const make = Effect.gen(function* () {
       readyAt: since + RESULT_READY_MS,
       ...(request.kind === "mcp-elicitation" || request.kind === "dynamic_tool_call"
         ? { kind: "card", text }
-        : { kind: "approval", text, goesOnAt }),
+        : { kind: "approval", text, goesOnAt, approve: wait?.step?.type === "allow" }),
     } satisfies ThreadNews;
   });
 

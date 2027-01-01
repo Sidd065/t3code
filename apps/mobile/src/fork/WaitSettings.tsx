@@ -1,11 +1,7 @@
 import type { MenuAction } from "@react-native-menu/menu";
-import { ownSettings } from "@t3tools/client-runtime/fork/settings";
-import type {
-  ForkSettings,
-  ForkWaitCategory,
-  ForkWaitMinutes,
-} from "@t3tools/contracts/fork/settings";
-import { WAIT_SETTINGS, waitTimeText } from "@t3tools/shared/fork/waitText";
+import { ownSettings, permissionTimer } from "@t3tools/client-runtime/fork/settings";
+import type { ForkWaitCategory, ForkWaitMinutes } from "@t3tools/contracts/fork/settings";
+import { PERMISSION_ACTIONS, WAIT_SETTINGS, waitTimeText } from "@t3tools/shared/fork/waitText";
 import { type ReactNode, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -16,6 +12,7 @@ import * as Dialog from "../components/ui/Dialog";
 import { ListRowLayout } from "../components/ui/ListRowLayout";
 import { ListSection } from "../components/ui/ListSection";
 import { Menu } from "../components/ui/Menu";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { Sheet } from "../components/ui/Sheet";
 import { SheetFormScrollView } from "../components/ui/SheetFormScrollView";
 import { useChangeForkSettings, useForkMachines } from "./state";
@@ -108,14 +105,13 @@ function WaitRow({
   );
 }
 
-function Waits({
-  waits,
-  title,
-}: {
-  readonly waits: ForkSettings["waits"];
-  readonly title?: string;
-}) {
+function Waits({ title, children }: { readonly title?: string; readonly children?: ReactNode }) {
+  const machines = useForkMachines();
+  const own = ownSettings(machines);
   const changeSettings = useChangeForkSettings();
+  if (own === null) return children ?? null;
+  const { waits } = own.settings;
+  const permission = permissionTimer(own, machines);
   const categories = Object.keys(WAIT_SETTINGS) as Array<
     ForkWaitCategory & keyof typeof WAIT_SETTINGS
   >;
@@ -125,15 +121,43 @@ function Waits({
       footer="How long a thread waits for you before it continues by itself. The same on all your machines."
       separated
     >
-      {categories.map((category) => (
-        <WaitRow
-          key={category}
-          title={WAIT_SETTINGS[category].title}
-          outcome={WAIT_SETTINGS[category].outcome}
-          minutes={waits[category]}
-          onChange={(minutes) => changeSettings({ waits: { [category]: minutes } })}
-        />
-      ))}
+      {categories.map((category) =>
+        category === "permissionRequest" ? (
+          <View key={category}>
+            <WaitRow
+              title={WAIT_SETTINGS[category].title}
+              outcome={`${WAIT_SETTINGS[category].outcome} ${permission.description}`}
+              minutes={waits.permissionRequest}
+              onChange={(minutes) => changeSettings({ waits: permission.minutesPatch(minutes) })}
+            />
+            {permission.supported ? (
+              <View className="gap-2 px-4 pb-3">
+                <Text textRole="footnote" className="text-foreground-muted">
+                  When time runs out
+                </Text>
+                <SegmentedControl
+                  role="button"
+                  variant="card"
+                  options={PERMISSION_ACTIONS}
+                  selected={permission.action}
+                  onSelect={(permissionAction) => {
+                    if (permissionAction !== permission.action)
+                      void changeSettings({ waits: { permissionAction } });
+                  }}
+                />
+              </View>
+            ) : null}
+          </View>
+        ) : (
+          <WaitRow
+            key={category}
+            title={WAIT_SETTINGS[category].title}
+            outcome={WAIT_SETTINGS[category].outcome}
+            minutes={waits[category]}
+            onChange={(minutes) => changeSettings({ waits: { [category]: minutes } })}
+          />
+        ),
+      )}
     </ListSection>
   );
 }
@@ -142,16 +166,14 @@ const TITLE = "When you don't answer";
 
 /** How long a stopped thread waits for the owner. T3 Code's own servers keep its settings about limits. */
 export function WaitSettings({ children }: { readonly children: ReactNode }) {
-  const own = ownSettings(useForkMachines());
-  return own === null ? children : <Waits title={TITLE} waits={own.settings.waits} />;
+  return <Waits title={TITLE}>{children}</Waits>;
 }
 
 export function WaitSettingsSheet({ onClose }: { readonly onClose: () => void }) {
-  const own = ownSettings(useForkMachines());
   return (
     <Sheet title={TITLE} onClose={onClose} fullHeight>
       <SheetFormScrollView>
-        {own === null ? null : <Waits waits={own.settings.waits} />}
+        <Waits />
       </SheetFormScrollView>
     </Sheet>
   );
