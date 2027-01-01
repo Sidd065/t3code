@@ -84,33 +84,34 @@ export function Rewind({
       if (
         !live ||
         live.checkpoint.id !== checkpoint.id ||
+        live.checkpoint.scopeId !== checkpoint.scopeId ||
+        live.checkpoint.status !== checkpoint.status ||
+        live.turnCount !== target.turnCount ||
+        live.projection.thread.activeProviderThreadId !==
+          projection.thread.activeProviderThreadId ||
         live.last !== target.last ||
         live.worktreePath !== worktreePath
       )
         return Alert.alert("Thread changed", "Review the rewind again.");
       pending.add(key);
-      try {
-        const result = await revert({
-          environmentId,
-          input: {
-            threadId,
-            turnCount: target.turnCount,
-            checkpointId: checkpoint.id,
-            scopeId: checkpoint.scopeId,
-            restoreFiles,
-          },
-        });
-        if (result._tag !== "Success") {
-          const reason = squashAtomCommandFailure(result);
-          return Alert.alert(
-            "Rewind failed",
-            reason instanceof Error ? reason.message : "Reconnect and check the conversation.",
-          );
-        }
-        insertIntoMessage(key, text);
-      } finally {
-        pending.delete(key);
+      const result = await revert({
+        environmentId,
+        input: {
+          threadId,
+          turnCount: target.turnCount,
+          checkpointId: checkpoint.id,
+          scopeId: checkpoint.scopeId,
+          restoreFiles,
+        },
+      }).finally(() => pending.delete(key));
+      if (result._tag !== "Success") {
+        const reason = squashAtomCommandFailure(result);
+        return Alert.alert(
+          "Rewind failed",
+          reason instanceof Error ? reason.message : "Reconnect and check the conversation.",
+        );
       }
+      insertIntoMessage(key, text);
     };
     Alert.alert(
       "Rewind before this message?",
