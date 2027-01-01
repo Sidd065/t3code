@@ -24,12 +24,15 @@ export function useFileLocation(
   inspector = false,
 ) {
   const route = useRoute();
+  const fileRoute = route.name === "ThreadFile" || route.name === "NewTaskFile";
+  // A phone unmounts the sheet during preview. Keep its folder history alive even for long reads.
+  const keepSheet = Platform.OS === "android" && fileRoute && initial === null;
   const scope = JSON.stringify([
     environmentId,
     threadId,
     workspace,
-    initial,
-    inspector ? "pane" : route.key,
+    keepSheet ? workspace : initial,
+    inspector || keepSheet ? "pane" : route.key,
   ]);
   const [history, setHistory] = useAtom(folderHistory(scope));
   const enabled =
@@ -67,6 +70,7 @@ export function useFileLocation(
     bar: enabled ? (
       <LocationBar
         key={key}
+        handlesHardwareBack={!inspector || !fileRoute}
         environmentId={environmentId}
         workspace={workspace}
         location={location}
@@ -78,12 +82,14 @@ export function useFileLocation(
 }
 
 function LocationBar({
+  handlesHardwareBack,
   environmentId,
   workspace,
   location,
   visit,
   back,
 }: {
+  handlesHardwareBack: boolean;
   environmentId: EnvironmentId;
   workspace: string;
   location: ReturnType<typeof fileLocation>;
@@ -95,6 +101,7 @@ function LocationBar({
   const [draft, setDraft] = useState(location.path);
   const [error, setError] = useState(false);
   useFocusEffect(() => {
+    if (!handlesHardwareBack) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (draft === location.path) return back();
       setDraft(location.path);

@@ -1,3 +1,4 @@
+import { restoreFilesSheet } from "../../fork/filePreviewBack";
 import * as NodeModule from "node:module";
 import * as React from "react";
 import { act, useLayoutEffect } from "react";
@@ -249,5 +250,45 @@ it.each([{ confirmFrom: "parent", routes: ["Home", "Thread"] }])(
       params: { ...screen.source, prompt: "retained prompt", inspector },
     });
     expect(screen.state.routes.at(-1)?.params).toMatchObject(thread);
+  },
+);
+
+it.each(["same chat", "different thread", "different environment"])(
+  "restores the Android Files sheet only once when returning to the %s",
+  (destination) => {
+    using screen = setup(false, false, false);
+    const show = vi.fn();
+    const listeners = new Set<() => void>();
+    const focus = () => listeners.forEach((listener) => listener());
+    restoreFilesSheet(
+      {
+        getState: () => screen.state,
+        addListener: (_, listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+      screen.source,
+      show,
+    );
+    screen.dispatch(
+      StackActions.push("ThreadFile", { ...screen.source, path: ["", "work", "docs", "file.txt"] }),
+    );
+    expect(show).not.toHaveBeenCalled();
+    screen.dispatch(StackActions.pop());
+    if (destination !== "same chat") {
+      screen.dispatch(
+        StackActions.replace("Thread", {
+          ...screen.source,
+          [destination === "different thread" ? "threadId" : "environmentId"]: "other",
+        }),
+      );
+    }
+    focus();
+    expect(listeners.size).toBe(0);
+    screen.dispatch(StackActions.push("ThreadFile", { ...screen.source, path: ["link.txt"] }));
+    screen.dispatch(StackActions.pop());
+    focus();
+    expect(show).toHaveBeenCalledTimes(destination === "same chat" ? 1 : 0);
   },
 );

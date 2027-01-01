@@ -1,3 +1,4 @@
+import { restoreFilesSheet } from "../../fork/filePreviewBack";
 import { fileRoutePathSegments } from "../files/filePath";
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
@@ -1038,7 +1039,7 @@ function ThreadRouteContent(
       return true;
     },
   );
-  const handleSelectInspectorFile = (path: string) => {
+  const handleSelectInspectorFile = (path: string, fromSheet = false) => {
     if (selectedThread === null) {
       return;
     }
@@ -1047,6 +1048,9 @@ function ThreadRouteContent(
       threadId: String(selectedThread.id),
       path: fileRoutePathSegments(projectPanelPath(path)),
     };
+    if (fromSheet && Platform.OS === "android") {
+      restoreFilesSheet(navigation, params, showInspector);
+    }
     navigation.navigate("ThreadFile", params);
   };
   const renderGitInspector = () => (
@@ -1076,7 +1080,7 @@ function ThreadRouteContent(
             selectedPath={null}
             onSelectFile={(path) =>
               closeInspectorSheet
-                ? closeInspectorSheet(() => handleSelectInspectorFile(path))
+                ? closeInspectorSheet(() => handleSelectInspectorFile(path, true))
                 : handleSelectInspectorFile(path)
             }
           />
