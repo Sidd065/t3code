@@ -1,5 +1,4 @@
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
 import { View, useWindowDimensions } from "react-native";
 import { AndroidHeaderIconButton } from "../components/ui/AndroidScreenHeader.android";
 import { AppText } from "../components/ui/AppText";
@@ -16,7 +15,6 @@ export function TerminalHeader(props: {
   onOpenEnvironments: () => void;
 }) {
   const navigation = useNavigation();
-  const gt = useGT();
   const { width } = useWindowDimensions();
   const { scale } = useAndroidControlSizing();
   const compact = usePaneRole() === "sidebar" || width < 356 * scale;
@@ -34,7 +32,9 @@ export function TerminalHeader(props: {
                 numberOfLines={1}
                 accessibilityLabel={props.accessibilityLabel}
                 className="text-header-foreground"
-              >{gt`Chats`}</AppText>
+              >
+                Chats
+              </AppText>
             }
           />
         ) : (
