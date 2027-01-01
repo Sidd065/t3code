@@ -412,6 +412,16 @@ export function createForkMachineAtoms<R, E>(
       thread === null ? NOT_DELETED_ATOM : deletedThreadAtomFamily(threadKey(thread)),
     trashMachinesAtom,
     canChangeFilesAtom,
+    createTerminal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:terminal:create",
+      tag: FORK_WS_METHODS.terminalsCreate,
+      ...inTurn,
+    }),
+    renameTerminal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:fork:terminal:rename",
+      tag: FORK_WS_METHODS.terminalsRename,
+      ...inTurn,
+    }),
     levelAtom,
     fileCommands,
     deleteFilesForGood,
