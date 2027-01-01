@@ -1,3 +1,4 @@
+import { useFileEditor } from "../../fork/FileEditor";
 import { useFileLocation } from "../../fork/FileLocation";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
@@ -783,6 +784,19 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       : null,
   );
   const fileData = fileQuery.data as ProjectReadFileResult | null;
+  const editor = useFileEditor(
+    environmentId,
+    cwd,
+    relativePath,
+    fileQuery.isSuccess &&
+      !fileQuery.isPending &&
+      !isImageFile &&
+      !isVideoFile &&
+      !isAudioFile &&
+      !isEpubFile
+      ? fileData
+      : null,
+  );
   const [fileRefreshCount, setFileRefreshCount] = useState(0);
   const fullText = useFullFileText({
     environmentId,
@@ -1279,7 +1293,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         fileInspectorSupported={fileInspector.supported}
         onBack={handleBack}
         onReturnToThread={handleReturnToThread}
-        actions={[...fileMenuActions, ...ownFileItems]}
+        actions={[...editor.items, ...fileMenuActions, ...ownFileItems]}
       />
       <ScreenContent>
         <FileContent
@@ -1319,6 +1333,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           />
         ) : null}
       </ScreenContent>
+      {editor.dialog}
       <FilePreviewModal
         source={fullScreenPreview}
         onRequestClose={() => setFullScreenPreview(null)}
