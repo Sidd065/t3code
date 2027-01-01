@@ -144,9 +144,23 @@ export class KeptProcess implements PtyAdapter.PtyProcess {
     this.exitListeners.clear();
   }
 
-  /** The server stops, the terminal does not. */
-  leave(): void {
-    this.socket.end();
+  /** Finish detaching before a replacement server can try to collect a shell's exit.
+   * Returning at socket.end() can leave the keeper sending that exit to a dead listener. */
+  leave(): Effect.Effect<void> {
+    const socket = this.socket;
+    return Effect.callback<void>((resume) => {
+      if (socket.closed) return resume(Effect.void);
+      const done = () => resume(Effect.void);
+      socket.once("close", done);
+      socket.end();
+      return Effect.sync(() => {
+        socket.off("close", done);
+        socket.destroy();
+      });
+    }).pipe(
+      Effect.interruptible,
+      Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.void }),
+    );
   }
 
   write(data: string | Buffer): void {

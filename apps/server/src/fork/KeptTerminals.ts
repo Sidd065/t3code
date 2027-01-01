@@ -111,7 +111,12 @@ const make = Effect.gen(function* () {
     kept.onExit(() => all.delete(kept.pid));
     return kept;
   };
-  yield* Effect.addFinalizer(() => Effect.sync(() => all.forEach((kept) => kept.leave())));
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach([...all.values()], (kept) => kept.leave(), {
+      concurrency: "unbounded",
+      discard: true,
+    }),
+  );
 
   const keyOf = ({ threadId, terminalId }: Pick<Session, "threadId" | "terminalId">) =>
     `${threadId}\u0000${terminalId}`;

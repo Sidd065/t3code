@@ -159,6 +159,7 @@ it.layer(Layer.mergeAll(layerNode, ProcessRunner.layer.pipe(Layer.provide(layerN
       yield* fs.writeFileString(`${cwd}/go`, "now\n");
 
       const after = yield* startServer;
+      expect(after.known).toHaveLength(1);
       expect(yield* after.shows(/exited/)).toBe(`${text}bye-now\r\n[exited 3]`);
     }).pipe(Effect.provide(layerService)),
   );

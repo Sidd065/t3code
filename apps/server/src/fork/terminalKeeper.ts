@@ -172,11 +172,14 @@ export async function runTerminalKeeper(socketPath: string): Promise<void> {
     );
     socket.on("drain", () => terminal.resume());
     socket.on("error", () => socket.destroy());
-    socket.on("close", () => {
+    const detach = () => {
       if (server !== socket) return;
       server = undefined;
       terminal.resume();
-    });
+    };
+    // A FIN retires this listener before Node finishes closing its side of the socket.
+    socket.once("end", detach);
+    socket.once("close", detach);
     terminal.resume();
     send({
       hello: 1,
