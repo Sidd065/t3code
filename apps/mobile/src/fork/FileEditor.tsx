@@ -1,4 +1,4 @@
-import { usePreventRemove } from "@react-navigation/native";
+import { useFocusEffect, usePreventRemove } from "@react-navigation/native";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -6,9 +6,10 @@ import { ProjectWriteFileError, type ProjectReadFileResult } from "@t3tools/cont
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
-import { Alert, Modal, Platform, View } from "react-native";
+import { Alert, BackHandler, Platform, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AppText, AppTextInput } from "../components/ui/AppText";
+import { KeyboardPaddedBody } from "../components/ui/KeyboardPaddedBody";
 import { Button } from "../components/ui/Button";
 import { isAbsolutePath } from "../features/files/filePath";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -84,6 +85,13 @@ function Editor({ target, close }: { target: Target; close: () => void }) {
     ]);
   };
   usePreventRemove(busy || text !== base, cancel);
+  useFocusEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      cancel();
+      return true;
+    });
+    return () => subscription.remove();
+  });
   const reload = async () => {
     setBusy(true);
     appAtomRegistry.refresh(query);
@@ -130,25 +138,25 @@ function Editor({ target, close }: { target: Target; close: () => void }) {
       );
   };
   return (
-    <Modal visible onRequestClose={cancel}>
-      <SafeAreaView style={{ flex: 1 }}>
-        <View className="flex-1 bg-sheet">
-          <View className="flex-row items-center gap-2 p-2">
-            <Button label="Cancel" tone="secondary" onPress={cancel} disabled={busy} />
-            <AppText className="flex-1 text-foreground" numberOfLines={1} ellipsizeMode="head">
-              {relativePath}
-            </AppText>
-            <Button
-              label={busy ? "Working…" : "Save"}
-              disabled={!writable || busy || text === base}
-              onPress={() => void save()}
-            />
-          </View>
-          {error || !writable ? (
-            <AppText accessibilityRole="alert" className="p-3 text-foreground">
-              {error || "Write access unavailable"}
-            </AppText>
-          ) : null}
+    <SafeAreaView style={{ flex: 1 }}>
+      <View className="flex-1 bg-sheet">
+        <View className="flex-row items-center gap-2 p-2">
+          <Button label="Cancel" tone="secondary" onPress={cancel} disabled={busy} />
+          <AppText className="flex-1 text-foreground" numberOfLines={1} ellipsizeMode="head">
+            {relativePath}
+          </AppText>
+          <Button
+            label={busy ? "Working…" : "Save"}
+            disabled={!writable || busy || text === base}
+            onPress={() => void save()}
+          />
+        </View>
+        {error || !writable ? (
+          <AppText accessibilityRole="alert" className="p-3 text-foreground">
+            {error || "Write access unavailable"}
+          </AppText>
+        ) : null}
+        <KeyboardPaddedBody>
           <AppTextInput
             accessibilityLabel="File contents"
             multiline
@@ -162,8 +170,8 @@ function Editor({ target, close }: { target: Target; close: () => void }) {
             className="flex-1 min-h-0 rounded-none border-0 font-mono text-sm"
             disableFullscreenUI
           />
-        </View>
-      </SafeAreaView>
-    </Modal>
+        </KeyboardPaddedBody>
+      </View>
+    </SafeAreaView>
   );
 }

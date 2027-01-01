@@ -1206,6 +1206,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     },
   });
 
+  // Keep the editor mounted while permissions and file metadata refresh. Sharing the screen's
+  // native window lets Android report the keyboard insets for a multiline edit.
+  if (editor.dialog) return editor.dialog;
   if (environmentId === null || (threadId !== null && selectedThread === null)) {
     return withInspector(
       <LoadingScreen message={gt`Opening file...`} messagePlacement="above-spinner" />,
@@ -1340,7 +1343,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           />
         ) : null}
       </ScreenContent>
-      {editor.dialog}
       <FilePreviewModal
         source={fullScreenPreview}
         onRequestClose={() => setFullScreenPreview(null)}
