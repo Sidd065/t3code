@@ -45,9 +45,13 @@ export function filePreviewReadErrorMessage(
 export function shouldShowFileExplorer(input: {
   readonly relativePath: string | null;
   readonly explorerOpen: boolean;
+  readonly browsingHostFile?: boolean;
   readonly attachmentOpen: boolean;
 }): boolean {
-  if (input.attachmentOpen || (input.relativePath && isHostPath(input.relativePath))) {
+  if (
+    input.attachmentOpen ||
+    (!input.browsingHostFile && input.relativePath && isHostPath(input.relativePath))
+  ) {
     return false;
   }
   return input.explorerOpen || input.relativePath === null;

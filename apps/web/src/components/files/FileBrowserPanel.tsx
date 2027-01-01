@@ -31,6 +31,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
+import { enterFolderItem, FileLocationBar, type FileNavigation } from "~/fork/FileLocation";
 import { fileMenu, openFolders, useFileChanges } from "~/fork/useFileChanges";
 import { readLocalApi } from "~/localApi";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
@@ -76,6 +77,7 @@ interface FileBrowserPanelProps {
   /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
    * loaded folders. */
   hostFolder?: boolean;
+  navigation?: FileNavigation | undefined;
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
@@ -196,12 +198,13 @@ export default function FileBrowserPanel({
   onRefreshSelectedFile,
   workspaceMutationId,
   hostFolder = false,
+  navigation,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
   const selectedPath =
-    requestedPath && !hostFolder ? projectEntryPath(requestedPath) : requestedPath;
+    requestedPath && !hostFolder && !navigation ? projectEntryPath(requestedPath) : requestedPath;
   const hostEntryPath = (path: string) => joinHostPath(cwd, path);
-  const panelPath = hostFolder ? hostEntryPath : projectPanelPath;
+  const panelPath = navigation?.panelPath ?? (hostFolder ? hostEntryPath : projectPanelPath);
   const gt = useGT();
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
@@ -212,7 +215,8 @@ export default function FileBrowserPanel({
   const copyFile = useFileCopy(environmentId);
   const changeable = {
     environmentId,
-    cwd,
+    cwd: navigation?.workspace ?? cwd,
+    base: navigation?.base ?? "",
     name: projectName,
     thread: hostFolder ? undefined : threadRef,
     view,
@@ -292,6 +296,7 @@ export default function FileBrowserPanel({
           [
             ...(isFile ? [{ id: "open-in-new-tab", label: gt`Open in new tab` }] : []),
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
+            ...(navigation && item.kind === "directory" ? [enterFolderItem] : []),
             ...fileMenuItems,
             ...(downloadFile && item.kind !== "directory"
               ? [
@@ -321,6 +326,10 @@ export default function FileBrowserPanel({
           fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
         if (isFileMenuAction) {
           await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
+          return;
+        }
+        if (clicked === enterFolderItem.id && navigation) {
+          navigation.visit(navigation.child(relativePath));
           return;
         }
         if (clicked === "open-in-new-tab") {
@@ -721,7 +730,7 @@ export default function FileBrowserPanel({
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col bg-background"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background"
       {...fileChanges.dropZone}
       data-file-browser-panel={`${environmentId}:${cwd}`}
       data-panel-find-responder={answersPanelFind ? "" : undefined}
@@ -749,6 +758,7 @@ export default function FileBrowserPanel({
         focusSearch();
       }}
     >
+      {navigation ? <FileLocationBar nav={navigation} /> : null}
       <div
         className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-1 in-data-[preview-panel-mode=inline]:h-9 in-data-[preview-panel-mode=inline]:min-h-9 in-data-[preview-panel-mode=inline]:border-b-transparent"
         data-surface-subheader
@@ -839,6 +849,12 @@ export default function FileBrowserPanel({
             const path = row instanceof HTMLElement ? row.getAttribute("data-item-path") : null;
             if (!path) return;
             if (path.endsWith("/")) {
+              if (navigation && event.detail >= 2) {
+                event.preventDefault();
+                event.stopPropagation();
+                navigation.visit(navigation.child(path.slice(0, -1)));
+                return;
+              }
               loadDirectoryOpenedInSearch(path);
               return;
             }

@@ -31,9 +31,13 @@ interface FilePanel extends FilesRoot {
   readonly thread: ScopedThreadRef | undefined;
   /** The window that shows it. */
   readonly view: Window;
+  readonly base?: string;
 }
 
-function changesTo({ environmentId, cwd, name: top, view }: FilePanel, thread: ScopedThreadRef) {
+function changesTo(
+  { environmentId, cwd, name: top, view, base = "" }: FilePanel,
+  thread: ScopedThreadRef,
+) {
   const root = { environmentId, cwd, name: top };
 
   const create = (kind: ForkFileKind, folder: string) =>
@@ -83,7 +87,15 @@ function changesTo({ environmentId, cwd, name: top, view }: FilePanel, thread: S
       },
     });
   };
-  return { create, rename, remove, drop, pick };
+  const resolve = (path: string) => (!base ? path : !path ? base : base + "/" + path);
+  const resolveEntry = (entry: FileEntry) => ({ ...entry, path: resolve(entry.path) });
+  return {
+    create: (kind: ForkFileKind, folder: string) => create(kind, resolve(folder)),
+    rename: (entry: FileEntry) => rename(resolveEntry(entry)),
+    remove: (entries: ReadonlyArray<FileEntry>) => remove(entries.map(resolveEntry)),
+    drop: (folder: string, files: DataTransfer) => drop(resolve(folder), files),
+    pick: (kind: "files" | "folder", folder: string) => pick(kind, resolve(folder)),
+  };
 }
 
 function AddFiles({ changes }: { readonly changes: ReturnType<typeof changesTo> }) {
@@ -217,7 +229,20 @@ export function useFileChanges(panel: FilePanel, onNews: (news: FileNews) => voi
   const [target, setTarget] = useState<string | null>(null);
   const changes = canChange && thread !== undefined ? changesTo(panel, thread) : null;
   const showNews = useEffectEvent(() => {
-    if (news?.cwd === cwd) onNews(news);
+    if (news?.cwd !== cwd || !thread) return;
+    if (!panel.base) return onNews(news);
+    const prefix = panel.base + "/";
+    if (news.folder !== panel.base && !news.folder.startsWith(prefix)) return;
+    const { moved, folder, paths } = news;
+    const relative = (path: string) => path.slice(prefix.length);
+    onNews({
+      cwd,
+      folder: relative(folder),
+      paths: paths.filter((path) => path.startsWith(prefix)).map(relative),
+      ...(moved?.from.startsWith(prefix) && moved.to.startsWith(prefix)
+        ? { moved: { from: relative(moved.from), to: relative(moved.to) } }
+        : {}),
+    });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the tree is a model of its own, and has to open the folder in which something new lies
   useEffect(() => {

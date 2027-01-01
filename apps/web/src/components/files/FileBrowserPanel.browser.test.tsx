@@ -1,4 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useFileLocation } from "~/fork/FileLocation";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -98,6 +99,82 @@ function openContextMenu(row: HTMLElement) {
     }),
   );
 }
+
+vi.mock(import("~/state/server"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const config = Atom.make({ homeDirectory: "/remote user" });
+  return {
+    ...actual,
+    serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => config) as never },
+  };
+});
+
+function Explorer({ open }: { open: (path: string) => void }) {
+  const environmentId = EnvironmentId.make("env-folder");
+  const threadRef = { environmentId, threadId: ThreadId.make("location-test") };
+  const nav = useFileLocation(threadRef, "/repo", null, () => {});
+  if (!nav) return null;
+  return (
+    <div style={{ width: 230, height: 500, display: "flex" }}>
+      <FileBrowserPanel
+        key={nav.path}
+        environmentId={environmentId}
+        cwd={nav.path}
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={open}
+        workspaceMutationId={null}
+        hostFolder={nav.outside}
+        navigation={nav}
+      />
+    </div>
+  );
+}
+
+describe("Folder location", () => {
+  it("visits absolute and remote home paths, maps file opens, and goes back without changing the project", async () => {
+    const open = vi.fn();
+    await using _screen = await render(<Explorer open={open} />);
+    const location = page.getByRole("textbox", { name: "Folder location" });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await expect.element(location).toHaveValue("/repo");
+    await userEvent.fill(location, "relative");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(location).toHaveValue("/repo");
+    await userEvent.fill(location, "~/my files/../my files");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(location).toHaveValue("/remote user/my files");
+    await expect.element(page.getByText("Read only")).toBeVisible();
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    findTreeRow("README.md")!.click();
+    await vi.waitFor(() =>
+      expect(open).toHaveBeenCalledWith("/remote user/my files/README.md", "preview"),
+    );
+    await button("remote user").click();
+    await expect.element(location).toHaveValue("/remote user");
+    await button("Parent folder").click();
+    await expect.element(location).toHaveValue("/");
+    await expect.element(button("Parent folder")).toBeDisabled();
+    await button("Back to previous folder").click();
+    await expect.element(location).toHaveValue("/remote user");
+    await userEvent.fill(location, "/repo/nested");
+    await button("Go to folder").click();
+    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    findTreeRow("README.md")!.click();
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith("nested/README.md", "preview"));
+    await button("Project folder").click();
+    await expect.element(location).toHaveValue("/repo");
+    await vi.waitFor(() => expect(findTreeRow("src/")).not.toBeNull());
+    await userEvent.dblClick(findTreeRow("src/")!);
+    await expect.element(location).toHaveValue("/repo/src");
+    await button("Home folder").click();
+    await expect.element(location).toHaveValue("/remote user");
+  });
+});
 
 describe("FileBrowserPanel", () => {
   it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {

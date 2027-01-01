@@ -110,6 +110,7 @@ import { useFilesRevision } from "~/fork/useFileChanges";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { previewEnvironment } from "~/state/preview";
+import { useFileLocation } from "~/fork/FileLocation";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -1822,8 +1823,11 @@ function FilePreviewPanelContent({
   const [selectedFiles, setSelectedFiles] = useState<readonly string[]>([]);
   const [savingFiles, setSavingFiles] = useState<readonly string[] | null>(null);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
+  const navigation = useFileLocation(threadRef, cwd, hostFolderPath, () => setSelectedFiles([]));
+  const browsingHostFile = Boolean(navigation?.outside && navigation.selected(previewPath));
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
+    browsingHostFile,
     explorerOpen,
     attachmentOpen: attachment !== undefined,
   });
@@ -2260,7 +2264,7 @@ function FilePreviewPanelContent({
           ) : null}
           {/* Document previews render their actions here instead of a second header row. */}
           <div ref={setDocumentActionsSlot} className="contents" />
-          {!isHostFile && previewPath !== null ? (
+          {(!isHostFile || browsingHostFile) && previewPath !== null ? (
             <FileSurfaceAction
               label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
               pressed={explorerOpen}
@@ -2592,16 +2596,23 @@ function FilePreviewPanelContent({
               }}
             >
               <FileBrowserPanel
-                key={`${environmentId}:${hostFolderPath ?? cwd}`}
+                key={
+                  navigation
+                    ? JSON.stringify([navigation.scope, navigation.path])
+                    : `${environmentId}:${hostFolderPath ?? cwd}`
+                }
+                navigation={navigation}
                 environmentId={environmentId}
                 threadRef={threadRef}
-                cwd={hostFolderPath ?? cwd}
+                cwd={navigation?.path ?? hostFolderPath ?? cwd}
                 projectName={hostFolderPath ?? projectName}
-                hostFolder={hostFolderPath !== null}
+                hostFolder={navigation?.outside ?? hostFolderPath !== null}
                 selectedPath={
-                  hostFolderPath === null
-                    ? relativePath
-                    : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
+                  navigation && hostFolderPath === null
+                    ? navigation.selected(relativePath)
+                    : hostFolderPath === null
+                      ? relativePath
+                      : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
                 }
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
