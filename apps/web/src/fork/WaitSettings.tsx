@@ -46,16 +46,18 @@ function WaitControl({
   readonly minutes: ForkWaitMinutes;
   readonly onChange: (minutes: ForkWaitMinutes) => Promise<boolean>;
 }) {
-  // Shown at once, and put back when no machine took it.
+  // Show the edit only while saving. A later change from another device can restore
+  // the old duration and must not bring the draft back with it.
   const [draft, setDraft] = useState<{
     readonly of: ForkWaitMinutes;
     readonly to: ForkWaitMinutes;
-  }>({ of: minutes, to: minutes });
-  const shown = draft.of === minutes ? draft.to : minutes;
+  } | null>(null);
+  const shown = draft?.of === minutes ? draft.to : minutes;
   const change = async (to: ForkWaitMinutes) => {
     if (to === minutes) return;
-    setDraft({ of: minutes, to });
-    if (!(await onChange(to))) setDraft({ of: minutes, to: minutes });
+    const edit = { of: minutes, to };
+    setDraft(edit);
+    await onChange(to).finally(() => setDraft((current) => (current === edit ? null : current)));
   };
   const kind = kindOf(shown);
   return (

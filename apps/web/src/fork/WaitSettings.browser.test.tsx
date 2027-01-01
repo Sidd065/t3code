@@ -9,15 +9,18 @@ import { WaitSettingsForm } from "./WaitSettings";
 const decodeWaits = Schema.decodeSync(ForkWaits);
 const change = vi.fn(async () => true);
 
-function settings(waits: Partial<ForkWaits>, supportsAction = true) {
-  change.mockClear();
-  return render(
+function form(waits: Partial<ForkWaits>, supportsAction = true) {
+  return (
     <WaitSettingsForm
       waits={decodeWaits(waits)}
       supportsAction={supportsAction}
       changeSettings={change}
-    />,
+    />
   );
+}
+function settings(waits: Partial<ForkWaits>, supportsAction = true) {
+  change.mockClear();
+  return render(form(waits, supportsAction));
 }
 const action = () => page.getByRole("combobox", { name: "Permission timeout action" });
 const duration = () => page.getByRole("combobox", { name: "Permission requests" });
@@ -34,6 +37,17 @@ describe("Permission requests", () => {
     expect(change).toHaveBeenCalledExactlyOnceWith({
       waits: { permissionRequest: 10, permissionAction: "approve" },
     });
+  });
+
+  it("shows Never when another device disables the timer after a local change", async () => {
+    await using screen = await settings({});
+    await duration().click();
+    await choose("After");
+    await screen.rerender(form({ permissionRequest: 10, permissionAction: "approve" }));
+    await expect.element(duration()).toHaveTextContent("After");
+    await screen.rerender(form({ permissionRequest: null, permissionAction: "approve" }));
+    expect(duration().element()).toHaveTextContent("Never");
+    expect(change).toHaveBeenCalledTimes(1);
   });
 
   it("keeps an existing timer on Reject until the owner chooses Approve", async () => {
